@@ -39,6 +39,10 @@ Rowset attributes to set (* = server-only):
 		can_remove_rows  : false         allow removing rows
 		can_change_rows  : false         allow editing existing rows
 		can_move_rows    : false         allos changing rows' position in the rowset
+		no_focus_col     : 'col'         column representing per-row no-focus flag
+		readonly_col     : 'col'         column representing per-row readonly flag
+		no_remove_col    : 'col'         column representing per-row no-remove flag
+		no_save_col      : 'col'         column representing no-save flag
 	ACTIONS
 		actions          : [{name = 'foo', label = 'Foo', reload = false,
 		                     fn = fn(rs, pks, params)},...]
@@ -260,7 +264,8 @@ local function make_translatable_fields_attrs(t)
 	resolve_enum_texts(t, 'en_enum_info', 'enum_info', 'enum_info')
 end
 
-local col_attrs = {'id_col', 'parent_col', 'tree_col', 'has_children_col'}
+local col_attrs = {'id_col', 'parent_col', 'tree_col', 'has_children_col',
+	'no_focus_col', 'readonly_col', 'no_remove_col', 'no_save_col'}
 
 local function assert_field(rs, attr, col)
 	assertf(rs.fields[col], 'rowset %s: %s: no field named %s',
@@ -547,6 +552,10 @@ function virtual_rowset(init, ...)
 			parent_col = rs.parent_col,
 			tree_col = rs.tree_col,
 			has_children_col = rs.has_children_col,
+			no_focus_col = rs.no_focus_col,
+			readonly_col = rs.readonly_col,
+			no_remove_col = rs.no_remove_col,
+			no_save_col = rs.no_save_col,
 		})
 		return res
 	end

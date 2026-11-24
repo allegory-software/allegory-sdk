@@ -126,11 +126,6 @@ ROW EDITING STATE
 	is_new         ROW_NEW         inserted, not saved yet
 	is_removed     ROW_REMOVED     marked for deletion
 	is_invalid     ROW_INVALID     row or one of its cells failed validation
-ROW OPTIONS
-	no_focus       ROW_NO_FOCUS    row can't be focused
-	readonly       ROW_READONLY    row's cells can't be edited
-	no_remove      ROW_NO_REMOVE   row can't be deleted
-	no_save        ROW_NO_SAVE     row is never saved
 
 Other state:
 
@@ -462,21 +457,10 @@ const ROW_PASS_DESC = 2**2  // a descendant passes current filters
 const ROW_INVALID   = 2**3  // row or one of its cells failed validation
 const ROW_NEW       = 2**4  // inserted, not saved yet
 const ROW_REMOVED   = 2**5  // marked for deletion
-const ROW_NO_FOCUS  = 2**6  // row can't be focused
-const ROW_READONLY  = 2**7  // row's cells can't be edited
-const ROW_NO_REMOVE = 2**8  // row can't be deleted
-const ROW_NO_SAVE   = 2**9  // row is never saved
-const ROW_GROUP     = 2**10 // row is a synthetic group row
-const ROW_PINNED    = 2**11 // row stays where the user left it
-const ROW_CHILDREN_LOADED    = 2**13 // partial load: row's children are loaded
+const ROW_GROUP     = 2**6 // row is a synthetic group row
+const ROW_PINNED    = 2**7 // row stays where the user left it
+const ROW_CHILDREN_LOADED = 2**8 // partial load: row's children are loaded
 
-// bit names accepted by set_row_flag()
-let row_config_bits = {
-	no_focus : ROW_NO_FOCUS,
-	readonly : ROW_READONLY,
-	no_remove: ROW_NO_REMOVE,
-	no_save  : ROW_NO_SAVE,
-}
 
 //// COMMON HELPERS ----------------------------------------------------------
 
@@ -911,12 +895,17 @@ ui.nav = function(id, opt) {
 	e.id_field = null
 	e.parent_field = null
 	e.has_children_field = null
+	e.no_focus_field = null // rowset's no_focus_col
+	e.readonly_field = null // rowset's readonly_col
+	e.no_remove_field = null // rowset's no_remove_col
+	e.no_save_field = null // rowset's no_save_col
 	e.tree_field = null
 	e.display_field = null
 	e.mask_word_n = null // how many 32-bit words per row for bitmasks
 	let rowset_fields = null // fields loaded from the rowset
 	let rowset_cols = null // visible cols when the cols option is not set
 	let rowset_tree_col = null // tree col when tree_col is not set
+	let rowset_def = null // rowset_def_json() of the loaded rowset
 	let group_field = null
 
 	// fields (dynamic with column hiding and moving)
@@ -1217,7 +1206,7 @@ ui.nav = function(id, opt) {
 	// exclude rows with no_focus from the selection rectangle. When
 	// can_select_non_siblings is false, include only siblings of the anchor.
 	function is_rect_row(ri) {
-		return !(e.row_flags[ri] & ROW_NO_FOCUS)
+		return !has_row_option(ri, e.no_focus_field)
 			&& (e.can_select_non_siblings
 				|| e.parent_ri[ri] == e.parent_ri[sel_anchor_ri])
 	}
@@ -1458,7 +1447,7 @@ ui.nav = function(id, opt) {
 	}
 
 	e.can_focus_cell = function(ri, fi) {
-		return !(e.row_flags[ri] & ROW_NO_FOCUS)
+		return !has_row_option(ri, e.no_focus_field)
 			&& (!e.cell_select_mode || e.all_fields[fi].focusable != false)
 	}
 
@@ -1508,7 +1497,7 @@ ui.nav = function(id, opt) {
 		let last_vri = null // last focusable row reached
 		while (vri >= 0 && vri < e.visible_n) {
 			let ri1 = e.visible_ris[vri]
-			if (!(e.row_flags[ri1] & ROW_NO_FOCUS)
+			if (!has_row_option(ri1, e.no_focus_field)
 				&& (!editable || can_change_row(ri1))
 			) {
 				last_vri = vri
@@ -2848,7 +2837,7 @@ ui.nav = function(id, opt) {
 			+ (offset ?? 0) + n // index into visible_ris, before % n
 		for (let k = 0; k < n; k++, i += dir) {
 			let ri = e.visible_ris[i % n]
-			if (!(e.row_flags[ri] & ROW_NO_FOCUS)
+			if (!has_row_option(ri, e.no_focus_field)
 				&& fold_text(e.cell_text(ri, fi)).startsWith(s_folded)
 			) {
 				e.focus_cell(ri, fi)
@@ -3177,6 +3166,11 @@ ui.nav = function(id, opt) {
 		return e.all_fields[fi].col_storage.get(e.col_vals[fi], ri)
 	}
 
+	// the row has a true value in the rowset's column for an option.
+	function has_row_option(ri, field) {
+		return !!field && !!col_val(ri, field.fi)
+	}
+
 	// -> the server value of the row's col.
 	e.cell_val = function(ri, col) {
 		return col_val(ri, e.all_fields_map[col].fi)
@@ -3484,7 +3478,7 @@ ui.nav = function(id, opt) {
 	// the user may edit some cells of the row.
 	function can_change_row(ri) {
 		let flags = e.row_flags[ri]
-		if (flags & (ROW_READONLY | ROW_REMOVED | ROW_GROUP))
+		if (flags & (ROW_REMOVED | ROW_GROUP) || has_row_option(ri, e.readonly_field))
 			return false
 		// Check can_change_rows only for saved rows.
 		return !!(flags & ROW_NEW)
@@ -3494,7 +3488,7 @@ ui.nav = function(id, opt) {
 
 	e.can_remove_row = function(ri) {
 		let flags = e.row_flags[ri]
-		if (flags & ROW_NO_REMOVE)
+		if (has_row_option(ri, e.no_remove_field))
 			return false
 		return !!(flags & (ROW_NEW | ROW_GROUP))
 			|| e.can_remove_rows && e.rowset_can_remove_rows
@@ -3507,12 +3501,6 @@ ui.nav = function(id, opt) {
 	}
 
 	/// row state -------------------------------------------------------------
-
-	// name: 'no_focus' | 'readonly' | 'no_remove' | 'no_save'
-	e.set_row_flag = function(ri, name, on) {
-		let bit = assert(row_config_bits[name], 'unknown row flag: ', name)
-		set_bits(e.row_flags, ri, bit, on)
-	}
 
 	e.is_new       = function(ri) { return !!(e.row_flags[ri] & ROW_NEW      ) }
 	e.is_removed   = function(ri) { return !!(e.row_flags[ri] & ROW_REMOVED  ) }
@@ -4271,7 +4259,10 @@ ui.nav = function(id, opt) {
 
 	function add_batch_row(batch, ri) {
 		let flags = e.row_flags[ri]
-		if (flags & (ROW_GROUP | ROW_NO_SAVE) || !is_row_modified(ri))
+		if (flags & ROW_GROUP
+			|| has_row_option(ri, e.no_save_field)
+			|| !is_row_modified(ri)
+		)
 			return
 		if (!(flags & ROW_REMOVED) && !e.validate_row(ri))
 			return
@@ -4477,7 +4468,8 @@ ui.nav = function(id, opt) {
 		let new_ris = [] // new rows without an id
 		for (let i = 0; i < e.row_n; i++) {
 			let ri = e.base_ris[i]
-			if ((e.row_flags[ri] & (ROW_NEW | ROW_NO_SAVE)) == ROW_NEW
+			if (e.row_flags[ri] & ROW_NEW
+				&& !has_row_option(ri, e.no_save_field)
 				&& e.cell_input_val(ri, pk_fi) == null
 			) {
 				new_ris.push(ri)
@@ -4639,41 +4631,18 @@ ui.nav = function(id, opt) {
 
 	/// merging ---------------------------------------------------------------
 
-	// Check whether rs has the same columns and keys as the loaded rowset.
+	// rs's definition as json: rs without its row data, and the field_attrs
+	// that override its fields. JSON leaves out functions, like save().
+	function rowset_def_json(rs) {
+		return json([rs, e.field_attrs ?? null], function(k, v) {
+			let is_row_data = k == 'rows' || k == 'col_vals' || k == 'txn_id'
+			return this == rs && is_row_data ? undefined : v
+		})
+	}
+
+	// Check whether rs has the same definition as the loaded rowset.
 	function is_same_rowset(rs) {
-		if (!isobj(rs) || !isarray(rs.fields))
-			return false
-		if (rs.fields.length != rowset_fields.length)
-			return false
-		for (let fi = 0; fi < rs.fields.length; fi++) {
-			let rs_field = rs.fields[fi]
-			if (!isobj(rs_field))
-				return false
-			let attrs = e.field_attrs?.[rs_field.name]
-			let type = attrs?.type !== undefined ? attrs.type : rs_field.type
-			type ??= ui.all_field_types.type
-			if (rs_field.name !== rowset_fields[fi].name
-				|| type !== rowset_fields[fi].type
-			) {
-				return false
-			}
-		}
-		let pk = rs.pk
-		if (isarray(pk)) {
-			if (!check_cols(pk, e.all_fields_map))
-				return false
-			pk = pk.join(' ')
-		} else if (!isstr(pk)) {
-			return false
-		}
-		let id_col = rs.id_col === false ? null
-			: rs.id_col ?? (e.pk_fields.length == 1
-				? e.pk_fields[0].name : null)
-		return pk === e.pk
-			&& (rs.pos_col ?? null) === (e.pos_field?.name ?? null)
-			&& (rs.parent_col ?? null) === (e.parent_field?.name ?? null)
-			&& id_col === (e.id_field?.name ?? null)
-			&& json(rs.params ?? null) == json(e.params)
+		return rowset_def_json(rs) == rowset_def
 	}
 
 	// Add a row that the server sent and the nav doesn't have, with cells in
@@ -5308,6 +5277,10 @@ ui.nav = function(id, opt) {
 		let display_field = rs.display_col != null
 			? col_field(rs.display_col, all_fields_map) : all_fields_map.name
 		let has_children_field = col_field(rs.has_children_col, all_fields_map)
+		let no_focus_field  = col_field(rs.no_focus_col , all_fields_map)
+		let readonly_field  = col_field(rs.readonly_col , all_fields_map)
+		let no_remove_field = col_field(rs.no_remove_col, all_fields_map)
+		let no_save_field   = col_field(rs.no_save_col  , all_fields_map)
 
 		if (
 			   rs.pos_col     != null && !pos_field
@@ -5315,6 +5288,10 @@ ui.nav = function(id, opt) {
 			|| rs.parent_col  != null && !parent_field
 			|| rs.display_col != null && !display_field
 			|| rs.has_children_col != null && !has_children_field
+			|| rs.no_focus_col  != null && !no_focus_field
+			|| rs.readonly_col  != null && !readonly_field
+			|| rs.no_remove_col != null && !no_remove_field
+			|| rs.no_save_col   != null && !no_save_field
 		)
 			return
 
@@ -5371,6 +5348,7 @@ ui.nav = function(id, opt) {
 		client_rowset = is_server_rowset ? null : rs
 		if (!is_server_rowset)
 			e.loaded = true
+		rowset_def = rowset_def_json(rs)
 
 		e.label = opt?.label ?? rs.label
 			?? (e.rowset_name && display_name(e.rowset_name))
@@ -5419,6 +5397,10 @@ ui.nav = function(id, opt) {
 		e.parent_field = parent_field
 		e.display_field = display_field
 		e.has_children_field = has_children_field
+		e.no_focus_field = no_focus_field
+		e.readonly_field = readonly_field
+		e.no_remove_field = no_remove_field
+		e.no_save_field = no_save_field
 		parent_param = rs_parent_param
 
 		group_field = ui.create_field({
