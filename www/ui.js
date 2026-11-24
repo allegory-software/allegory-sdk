@@ -13482,9 +13482,9 @@ ui.toolbox = function(
 ) {
 
 	ui.state(id)
-	 align =  parse_align( align || '[')
+	align = align || '[' // popup align: ui.popup() parses it
 	valign = parse_valign(valign || 't')
-	let  align_start  =  align == ALIGN_START
+	let  align_start  = parse_align(align) == ALIGN_START
 	let valign_start  = valign == ALIGN_START
 	let valign_center = valign == ALIGN_CENTER
 	let tid = assert(toolbox_stack.at(-1), 'begin_toolboxes missing')

@@ -21,8 +21,8 @@
 
 const {
 	floor, abs, sign, min, clamp, sqrt, PI, rad, format_base,
-	noop, pr, assert, log, property,
-	extend, array_set, array_equals, insert, remove_value, array_move,
+	pr, assert, log, property,
+	extend, array_set, array_equals, insert, remove_value,
 	assign, freelist, time, timer, copy_to_clipboard,
 	profile_time, day, format_date, isnum,
 } = glue
@@ -111,6 +111,27 @@ function freelist_stack(create) {
 }
 
 let glue_log = log
+
+// material field type --------------------------------------------------------
+
+// the value is the material object. the cell draws its swatch.
+ui.field_types.material = {
+	w: 2, builds_text: false, has_editor: false, no_cell_pad: true,
+	sortable: false, groupable: false,
+	build: function(m, opt) {
+		if (!opt)
+			return m.name
+		if (m.diffuse_color == null)
+			return
+		ui.stack('', 0, 's', 's')
+			ui.m(ui.em(ui.color_swatch_margin_em))
+			ui.min_w(ui.em(1))
+			ui.stack('', 1, 's', 's')
+				ui.bb(':#' + format_base(m.diffuse_color, 16, 6))
+			ui.end_stack()
+		ui.end_stack()
+	},
+}
 
 // the widget's box command ---------------------------------------------------
 
@@ -441,6 +462,8 @@ function model3_editor(e) {
 	let redo_stack  = [] // same
 	let edit_no = 0 // count of recorded model changes, undo and redo included
 	let value_edit_no = 0 // edit_no of the value loaded or published
+	let lists_change_no = 0 // count of changes to layers, materials and comps
+	let lists_rowset_no = -1 // lists_change_no the toolbox rowsets were built at
 
 	// open a group for a new edit: what was undone can't be redone after it.
 	function start_undo() {
@@ -525,17 +548,28 @@ function model3_editor(e) {
 		mat.name = mat.name ?? 'material ' + (next_material_num++)
 		mat.opacity = clamp(mat.opacity, 0, 1)
 		materials.push(mat)
+		lists_change_no++
 		return mat
 	}
 
 	function insert_material(mat) {
 		materials.push(mat)
+		lists_change_no++
 		push_undo(remove_material, mat)
 	}
 
 	function remove_material(mat) {
 		assert(materials.pop() == mat)
+		lists_change_no++
 		push_undo(insert_material, mat)
+	}
+
+	// layer, material or component name.
+	function set_name(t, name) {
+		let name0 = t.name
+		t.name = name
+		lists_change_no++
+		push_undo(set_name, t, name0)
 	}
 
 	let default_material = add_material({name: 'white', diffuse_color: 0xffffff})
@@ -566,19 +600,13 @@ function model3_editor(e) {
 		let layer = ev && ev.layer || assign({visible: true, can_hide: true}, opt)
 		insert(layers, ev && ev.index, layer)
 		instances_valid = false
+		lists_change_no++
 
 		let i = (ev && ev.index) ?? layers.length - 1
 
 		log('add_layer', opt, ev, layer, i)
 
 		push_undo(remove_layer, layer, {index: i})
-
-		if (layers_list && !(ev && ev.input == layers_list)) {
-			layers_list.insert_row({
-					name: layer.name,
-					visible: layer.visible,
-				}, {input: e, row_index: i, layer: layer})
-		}
 
 		return layer
 	}
@@ -589,31 +617,24 @@ function model3_editor(e) {
 
 		let i = assert(remove_value(layers, layer))
 		instances_valid = false
+		lists_change_no++
 
 		log('remove_layer', layer, ev, i)
 
 		assert(!ev || ev.index == null || ev.index == i)
 
 		push_undo(add_layer, null, {layer: layer, index: i})
-
-		if (layers_list && !(ev && ev.input == layers_list)) {
-			let row = layers_list.rows[i]
-			assert(row.layer == layer)
-			layers_list.remove_row(row, {input: e})
-		}
 	}
 
-	function move_layers(i, n, insert_i, ev) {
+	function set_layers_order(new_layers) {
 
-		log('move_layers', i, n, insert_i, ev)
+		log('set_layers_order', new_layers)
 
-		array_move(layers, i, n, insert_i, ev)
+		let layers0 = layers.slice()
+		array_set(layers, new_layers)
+		lists_change_no++
 
-		push_undo(move_layers, insert_i, n, i)
-
-		if (layers_list && !(ev && ev.input == layers_list)) {
-			layers_list.move_rows(i, n, insert_i, null, {input: e})
-		}
+		push_undo(set_layers_order, layers0)
 	}
 
 	function layer_set_visibile(layer, visible) {
@@ -622,6 +643,7 @@ function model3_editor(e) {
 
 		layer.visible = !!visible
 		instances_valid = false
+		lists_change_no++
 
 		push_undo(layer_set_visibile, layer, !visible)
 
@@ -637,6 +659,7 @@ function model3_editor(e) {
 		let comp = new_component(opt, comps.length, default_material,
 			default_layer)
 		comps.push(comp)
+		lists_change_no++
 		return comp
 	}
 
@@ -665,6 +688,7 @@ function model3_editor(e) {
 		assert(comp.id == comps.length)
 		comps.push(comp)
 		instances_valid = false
+		lists_change_no++
 		push_undo(remove_component, comp)
 	}
 
@@ -676,6 +700,7 @@ function model3_editor(e) {
 			comp.davib = null
 		}
 		instances_valid = false
+		lists_change_no++
 		push_undo(add_component, comp)
 	}
 
@@ -798,6 +823,8 @@ function model3_editor(e) {
 		redo_groups.length = 0
 		redo_stack.length = 0
 		init()
+		lists_change_no++
+		paint_material = default_material
 		enter_edit([e.root])
 		update_all()
 		if (tool.bind)
@@ -809,6 +836,9 @@ function model3_editor(e) {
 	}
 
 	e.free = function() {
+		delete ui.rowsets[e.id+'.layers']
+		delete ui.rowsets[e.id+'.materials']
+		delete ui.rowsets[e.id+'.comps']
 		free_model()
 		canvas.remove()
 		canvas = null
@@ -2642,8 +2672,7 @@ function model3_editor(e) {
 	tools.paint.update = function(cs) {
 		if (!cs?.drag)
 			return
-		let row = materials_list && materials_list.focused_row
-		let material = row && row.material || default_material
+		let material = paint_material
 		let p = mouse_hit_faces()
 		if (!p || p.snap != 'face')
 			return
@@ -2744,7 +2773,7 @@ function model3_editor(e) {
 			return false
 		}
 		if (key == 'f2') {
-			toogle_toolboxes()
+			toolboxes_on = !toolboxes_on
 			return false
 		}
 		if (key == 'g') {
@@ -2825,242 +2854,181 @@ function model3_editor(e) {
 	let menu_items // items of the open context menu
 	let want_menu // right-click on the editor this pass
 
-	// materials list ---------------------------------------------------------
+	// toolboxes --------------------------------------------------------------
 
-	let materials_list, materials_toolbox
+	let toolboxes_on // F2 shows and hides the toolboxes
+	let paint_material = default_material // focused in the materials toolbox
 
-	function format_material(m) {
-		if (m.diffuse_color == null)
-			return ''
-		return div({
-			style: `
-				width  : 48px;
-				height : 48px;
-				background-color: #${format_base(m.diffuse_color, 16, 6)};
-				pointer-events: none; /* dblclick pass-through */
-			`
-		})
+	function gen_layer_name() {
+		let nav = ui.state_of(e.id+'.layers_grid', 'nav')
+		let i = 1
+		while (1) {
+			let s = 'Layer '+(i++)
+			if (nav.lookup('name', [s]) == null)
+				return s
+		}
 	}
 
-	function init_materials_list() {
-
-		let rows = []
-		for (let m of materials) {
-			let row = [m, m.name]
-			row.material = m
-			rows.push(row)
-		}
-
-		rows[0].can_remove = false
-
-		materials_list = grid({
-
-			cell_h: 50,
-
-			rowset: {
-				fields: [
-					{name: 'thumbnail', max_w: 50, format: format_material, type: 'thumbnail', readonly: true},
-					{name: 'name', w: 50},
-				],
-				rows: rows,
-			},
-
-			header_visible: false,
-			stay_in_edit_mode: false,
-			can_exit_edit_on_errors: false,
-			enable_context_menu: false,
-			can_select_widget: false,
-
-		})
-
-		materials_list.on('focused_row_changed', function(row) {
-			if (material_props)
-				material_props.set_material(row && row.material)
-		})
-
-		materials_list.on('cell_click', function(ev) {
-			e.tool = 'paint'
-		})
-
-		materials_list.on('cell_dblclick', function(ev) {
-			material_toolbox.show()
-		})
-
-		materials_toolbox = toolbox({
-			text: 'Materials',
-			content: materials_list,
-			target: e, side: 'right', py: 10,
-			w: 160, h: 200,
-		})
-
-	}
-
-	// material properties ----------------------------------------------------
-
-	let material_toolbox, material_props
-
-	function init_material_props() {
-
-		let img = image()
-
-		material_props = div({
-			style: `
-				display: flex;
-			`,
-		},
-			img,
-		)
-
-		material_props.set_material = function(m) {
-			//thumb_ct.set(m ? format_material(m) : '')
-		}
-
-		material_toolbox = toolbox({
-			text: 'Material',
-			content: material_props,
-			target: e, side: 'right', py: 10, px: 180,
-			w: 160, h: 200,
-		})
-
-	}
-
-	// layers list ------------------------------------------------------------
-
-	let layers_list, layers_toolbox
-
-	function init_layers_list() {
-
-		let rows = []
-		for (let layer of layers) {
-			let row = [true, layer.name]
-			row.layer = layer
-			rows.push(row)
-		}
-
-		rows[0].can_remove = false
-
-		function format_visible(v) {
-			return v ? div({class: 'fa fa-eye'}, '') : ''
-		}
-
-		function gen_layer_name() {
-			let i = 1
-			while (1) {
-				let s = 'Layer '+(i++)
-				if (!layers_list.lookup('name', [s]).length)
-					return s
+	// the layers grid's changes, in rowset.lua's save format.
+	function save_layers(changes) {
+		start_undo()
+		let results = []
+		let layer_pos = new Map() // {layer -> pos}
+		for (let i = 0; i < layers.length; i++)
+			layer_pos.set(layers[i], i + 1)
+		for (let row of changes.rows) {
+			let vals = row.values
+			let layer = row.type != 'new'
+				? find_by_name(layers, vals['name:old']) : null
+			if (row.type == 'remove') {
+				remove_layer(layer)
+				results.push({remove: true})
+				continue
 			}
-		}
-
-		layers_list = grid({
-
-			rowset: {
-				fields: [
-					{name: 'visible', type: 'bool', format: format_visible, default: true},
-					{name: 'name', client_default: gen_layer_name, not_null: true},
-				],
-				rows: rows,
-				pk: 'name',
-			},
-
-			header_visible: false,
-			stay_in_edit_mode: false,
-			can_exit_edit_on_errors: false,
-			save_new_row_on: 'insert',
-			enable_context_menu: false,
-			can_select_widget: false,
-
-			init_row: function(row, ri, ev) {
-				if (ev && ev.input == e) {
-					row.layer = ev.layer
-					return
-				}
-				start_undo()
-				row.layer = add_layer({
-					name    : this.cell_val(row, 'name'),
-					visible : this.cell_val(row, 'visible')
-				}, assign({index: ri}, ev))
-			},
-
-			free_row: function(row, ev) {
-				if (ev && ev.input == e)
-					return
-				start_undo()
-				remove_layer(row.layer, ev)
-			},
-
-			rows_moved: function(ri, n, insert_ri, ev) {
-				if (ev && ev.input == e)
-					return
-				start_undo()
-				move_layers(ri, n, insert_ri, ev)
+			let name = vals.name
+			if (name != null && name != layer?.name
+				&& find_by_name(layers, name)
+			) {
+				results.push({field_errors: {
+					name: S('layer_name_taken', 'Layer name already taken'),
+				}})
+				continue
 			}
-
-		})
-
-		layers_list.on('cell_val_changed_for_visible', function(row, field, val) {
-			layer_set_visibile(row.layer, val)
-		})
-
-		layers_list.on('cell_val_changed_for_name', function(row, field, val) {
-			row.layer.name = val
-		})
-
-		let can_change_val = layers_list.can_change_val
-		layers_list.can_change_val = function(row, field) {
-			if (can_change_val(row, field))
-				if (field && row && row.layer == default_layer)
-					return false
-			return true
+			if (row.type == 'new') {
+				layer = add_layer({name: name, visible: vals.visible})
+			} else {
+				if (name != null)
+					set_name(layer, name)
+				if (vals.visible != null)
+					layer_set_visibile(layer, vals.visible)
+			}
+			if (vals.pos != null)
+				layer_pos.set(layer, vals.pos)
+			results.push({})
 		}
-
-		layers_toolbox = toolbox({
-			text: 'Layers',
-			content: layers_list,
-			target: e, side: 'right', py: 220,
-			w: 160, h: 200,
-		})
-
+		let new_layers = layers.slice()
+		new_layers.sort((a, b) => layer_pos.get(a) - layer_pos.get(b))
+		if (!array_equals(new_layers, layers))
+			set_layers_order(new_layers)
+		return {rows: results}
 	}
 
-	// components list --------------------------------------------------------
+	function save_materials(changes) {
+		start_undo()
+		let results = []
+		for (let row of changes.rows) {
+			set_name(materials[row.values['i:old']], row.values.name)
+			results.push({})
+		}
+		return {rows: results}
+	}
 
-	let comp_list, comp_toolbox
+	function save_comps(changes) {
+		start_undo()
+		let results = []
+		for (let row of changes.rows) {
+			set_name(comps[row.values['id:old']], row.values.name)
+			results.push({})
+		}
+		return {rows: results}
+	}
 
-	function init_comp_list() {
+	// the toolbox grids edit these rowsets and save back through them.
+	function update_rowsets(id) {
 
-		let rows = []
+		let layer_rows = []
+		let layer_flags = []
+		for (let i = 0; i < layers.length; i++) {
+			let layer = layers[i]
+			layer_rows.push([i + 1, layer.visible, layer.name])
+			layer_flags.push(layer == default_layer
+				? ui.ROW_READONLY | ui.ROW_NO_REMOVE : null)
+		}
+		ui.rowsets[id+'.layers'] = {
+			fields: [
+				{name: 'pos', type: 'number', hidden: true},
+				{name: 'visible', type: 'bool', icon: 'eye',
+					client_default: true},
+				{name: 'name', not_null: true, client_default: gen_layer_name},
+			],
+			pk: 'name',
+			pos_col: 'pos',
+			rows: layer_rows,
+			row_flags: layer_flags,
+			save: save_layers,
+		}
+
+		let material_rows = []
+		for (let i = 0; i < materials.length; i++)
+			material_rows.push([i, materials[i], materials[i].name])
+		ui.rowsets[id+'.materials'] = {
+			fields: [
+				{name: 'i', type: 'number', hidden: true},
+				{name: 'material', type: 'material', readonly: true},
+				{name: 'name', not_null: true},
+			],
+			pk: 'i',
+			rows: material_rows,
+			can_add_rows: false,
+			can_remove_rows: false,
+			can_move_rows: false,
+			save: save_materials,
+		}
+
+		let comp_rows = []
 		for (let comp of comps)
 			if (comp != e.root.comp)
-				rows.push([null, comp.name])
+				comp_rows.push([comp.id, comp.name])
+		ui.rowsets[id+'.comps'] = {
+			fields: [
+				{name: 'id', type: 'number', hidden: true},
+				{name: 'name', not_null: true},
+			],
+			pk: 'id',
+			rows: comp_rows,
+			can_add_rows: false,
+			can_remove_rows: false,
+			can_move_rows: false,
+			save: save_comps,
+		}
 
-		comp_list = grid({
+		// a grid has no nav while its toolbox is hidden.
+		ui.state_of(id+'.layers_grid'   , 'nav')?.reload()
+		ui.state_of(id+'.materials_grid', 'nav')?.reload()
+		ui.state_of(id+'.comps_grid'    , 'nav')?.reload()
 
-			rowset: {
-				fields: [
-					{name: 'thumbnail', w: 50, type: 'image'},
-					{name: 'name', w: 50},
-				],
-				rows: rows,
-			},
+		lists_rowset_no = lists_change_no
+	}
 
-			cell_h: 50,
+	// k: the toolbox's slot from the top of the editor.
+	function build_toolbox(id, name, title, k, box_i) {
+		let h = ui.em(10)
+		ui.toolbox(id+'.'+name+'_toolbox', title, ']', 't',
+			ui.sp(), ui.sp() + k * (h + ui.em(3)), box_i)
+			ui.min_wh(ui.em(10), h)
+			ui.grid(id+'.'+name+'_grid', {
+				rowset_name: id+'.'+name,
+				can_add_rows: !e.readonly,
+				can_remove_rows: !e.readonly,
+				can_change_rows: !e.readonly,
+				can_move_rows: !e.readonly,
+			})
+		ui.end_toolbox()
+	}
 
-			header_visible: false,
-			stay_in_edit_mode: false,
-			can_exit_edit_on_errors: false,
-			enable_context_menu: false,
-			can_select_widget: false,
-
-		})
-
-		comp_toolbox = toolbox({
-			text: 'Components',
-			content: comp_list,
-			target: e, side: 'right', py: 430,
-			w: 160, h: 200,
-		})
-
+	function build_toolboxes(id, box_i) {
+		if (lists_rowset_no != lists_change_no)
+			update_rowsets(id)
+		build_toolbox(id, 'materials', S('materials', 'Materials'), 0, box_i)
+		let nav = ui.state_of(id+'.materials_grid', 'nav')
+		let ri = nav.focused_ri
+		if (ri != null && !nav.is_group_row(ri))
+			paint_material = nav.cell_input_val(ri,
+				nav.all_fields_map.material.fi)
+		if (ui.clicked(id+'.materials_grid.cells'))
+			e.tool = 'paint'
+		build_toolbox(id, 'layers', S('layers', 'Layers'), 1, box_i)
+		build_toolbox(id, 'comps', S('components', 'Components'), 2, box_i)
 	}
 
 	function prompt_component_name() {
@@ -3094,28 +3062,6 @@ function model3_editor(e) {
 		start_undo()
 		cur_comp.explode_selection()
 		update_all()
-	}
-
-	// toolboxes --------------------------------------------------------------
-
-	function init_toolboxes() {
-		init_layers_list()
-		init_materials_list()
-		init_material_props()
-		init_comp_list()
-		init_toolboxes = noop
-	}
-
-	let toolboxes_on
-
-	function toogle_toolboxes() {
-		init_toolboxes()
-		let on = !toolboxes_on
-		layers_toolbox.show(on)
-		materials_toolbox.show(on)
-		material_toolbox.show(on)
-		comp_toolbox.show(on)
-		toolboxes_on = on
 	}
 
 	// scripting API ----------------------------------------------------------
@@ -3252,7 +3198,7 @@ function model3_editor(e) {
 		if (ui.captured_or_hit(id))
 			ui.set_cursor(e.cursor_url)
 		ui.stack('', fr, align, valign)
-			ui.cmd_box(CMD_MODEL3_EDITOR, 1, 's', 's', id)
+			let box_i = ui.cmd_box(CMD_MODEL3_EDITOR, 1, 's', 's', id)
 			ui.p(ui.sp())
 			ui.stack()
 				if (ui.popup_button(id+'.settings', 'settings', null,
@@ -3280,6 +3226,8 @@ function model3_editor(e) {
 			picked_item.on_pick(picked_item)
 		if (!ui.state_of(menu_id, 'open') && ui.focus_inside(menu_id))
 			ui.focus(id)
+		if (toolboxes_on)
+			build_toolboxes(id, box_i)
 		let modal_id = id+'.component'
 		if (ui.modal(modal_id, 'Make component')) {
 			ui.m(ui.sp2())
