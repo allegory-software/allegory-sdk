@@ -2605,10 +2605,13 @@ ui.focusing = function(id) {
 ui.window_focused = () => document.hasFocus()
 
 window.addEventListener('blur', function(ev) {
-	ui.local_pointer.key_state.clear()
 	key_downs.clear()
 	key_ups.clear()
 	ui.key_events.length = 0
+	// keys released while the window is unfocused send no keyup event:
+	// release the held keys now so that widgets get their keyup.
+	for (let key of ui.local_pointer.key_state)
+		process_key(null, 'up', key)
 	// NOTE: won't always fire an animation frame when tabbing out!
 	animate()
 })
