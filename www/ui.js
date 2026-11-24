@@ -56,6 +56,7 @@ CONTENT
   BACKGROUND    ui.bb  ui.bg  ui.border
   SHADOW        ui.shadow  ui.shadow_def  ui.set_shadow  ui.reset_shadow
   TOOLTIP BB    ui.bb_tooltip
+  POINTER TOOLTIP ui.pointer_tooltip
   POLYLINE      ui.polyline
   DOTS          ui.bg_dots
 
@@ -5473,6 +5474,46 @@ draw[CMD_BB_TOOLTIP] = function(a, i) {
 		cx.lineCap = 'butt'
 	}
 
+}
+
+//// POINTER TOOLTIP ---------------------------------------------------------
+
+/*
+
+	ui.pointer_tooltip (text, delay=.2)
+
+	Show `text` under the pointer once the pointer rests for `delay` seconds.
+	Call it on every frame while the text applies. Hidden on pointer move.
+
+*/
+
+let pointer_tooltip_mx = null // pointer position at its last move
+let pointer_tooltip_my = null
+let pointer_tooltip_t0 = 0 // clock() at the pointer's last move
+let pointer_tooltip_after = timer(animate) // frame for the end of the delay
+
+ui.pointer_tooltip = function(text, delay) {
+	if (ui.mx == null)
+		return
+	if (ui.mx != pointer_tooltip_mx || ui.my != pointer_tooltip_my) {
+		pointer_tooltip_mx = ui.mx
+		pointer_tooltip_my = ui.my
+		pointer_tooltip_t0 = clock()
+	}
+	if (!text)
+		return
+	let wait = pointer_tooltip_t0 + (delay ?? .2) - clock()
+	if (wait > 0) {
+		pointer_tooltip_after(wait)
+		return
+	}
+	ui.p(ui.sp2(), ui.sp())
+	ui.popup('', 'tooltip', 'screen', 'it', '[', 'constrain', null,
+		ui.mx, ui.my + ui.em(1.5))
+		ui.nohit()
+		ui.bb('info', null, 1, 'light', null, ui.sp05())
+		ui.text('', text)
+	ui.end_popup()
 }
 
 //// BOX SHADOW --------------------------------------------------------------
