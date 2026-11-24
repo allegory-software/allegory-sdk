@@ -134,6 +134,7 @@ API
 		set assign to clone equals reset add
 		to_array to[_box3]_array from_array from[_box3]_array
 		is_empty center delta contains_point contains_box intersects_box
+		intersects_ray
 		transform translate
 
 	camera[3]
@@ -4223,6 +4224,26 @@ let box3_class = class bb3 extends Array {
 			b[1][1] < this[0][1] || b[0][1] > this[1][1] ||
 			b[1][2] < this[0][2] || b[0][2] > this[1][2]
 		)
+	}
+
+	// the ray starts at line[0] and goes through line[1].
+	intersects_ray(line) {
+		let t0 = 0
+		let t1 = inf
+		for (let i = 0; i < 3; i++) {
+			let p = line[0][i]
+			let d = line[1][i] - p
+			if (d == 0) {
+				if (p < this[0][i] || p > this[1][i])
+					return false
+				continue
+			}
+			let ta = (this[0][i] - p) / d
+			let tb = (this[1][i] - p) / d
+			t0 = max(t0, min(ta, tb))
+			t1 = min(t1, max(ta, tb))
+		}
+		return t0 <= t1
 	}
 
 	transform(m) {

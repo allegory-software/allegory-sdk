@@ -26,7 +26,9 @@ const {
 	extend, insert, remove, remove_value, map, set, assign, attr, json,
 } = glue
 
-const {NEAR, v3, mat4, line3, box3, poly3, pseudo_angle, angle_sweep} = Math3D
+const {
+	NEAR, v2, v3, v4, mat4, line3, box3, poly3, pseudo_angle, angle_sweep,
+} = Math3D
 
 window.DEBUG_MODEL3 ??= 0
 
@@ -1202,6 +1204,178 @@ window.model3_component = function(opt, editor) {
 	e.selected_face_count = () => sel_face_count
 	e.selected_line_count = () => sel_lines.size
 	e.selected_child_count = () => sel_child_count
+
+	// rectangle selection ----------------------------------------------------
+
+	{
+	let clip_ps = [] // [x1, y1, z1, w1, ...]; points in clip space, by pi.
+	let box_clip_ps = [] // [x1, y1, z1, w1, ...]; child bbox corners.
+	let rx1, ry1, rx2, ry2 // the rectangle, in normalized device coordinates.
+	let _v0 = v3()
+	let _v2_0 = v2()
+	let _v4_0 = v4()
+	let _m0 = mat4()
+	let _m1 = mat4()
+	let _l0 = line3()
+
+	// signed distance of a clip-space point to one of the four planes through
+	// the rectangle's sides (k = 0..3) or to the near plane (k = 4).
+	function rect_plane_distance(a, i, k) {
+		let x = a[i+0]
+		let y = a[i+1]
+		let w = a[i+3]
+		return (
+			k == 0 ? x - rx1 * w :
+			k == 1 ? rx2 * w - x :
+			k == 2 ? y - ry1 * w :
+			k == 3 ? ry2 * w - y :
+			a[i+2] + w
+		)
+	}
+
+	function is_clip_point_inside(a, i) {
+		for (let k = 0; k < 5; k++)
+			if (rect_plane_distance(a, i, k) < 0)
+				return false
+		return true
+	}
+
+	// the segment is clipped against the five planes; a part of it is left
+	// only if that part is inside the rectangle and in front of the camera.
+	function clip_segment_crosses(a, i, j) {
+		let t0 = 0
+		let t1 = 1
+		for (let k = 0; k < 5; k++) {
+			let d0 = rect_plane_distance(a, i, k)
+			let d1 = rect_plane_distance(a, j, k)
+			if (d0 < 0 && d1 < 0)
+				return false
+			if (d0 < 0)
+				t0 = max(t0, d0 / (d0 - d1))
+			else if (d1 < 0)
+				t1 = min(t1, d0 / (d0 - d1))
+		}
+		return t0 <= t1
+	}
+
+	// with no edge crossing the rectangle, the rectangle is either entirely
+	// inside the face or entirely outside it, so only its center is tested.
+	function is_face_crossed(face, center_ray) {
+		for (let i = 0, n = face.length; i < n; i++)
+			if (clip_segment_crosses(clip_ps, 4*face[i], 4*face[face.next_i(i)]))
+				return true
+		let plane = face.plane()
+		let p = plane.intersect_line(center_ray, _v0)
+		if (!p || p.t < 0)
+			return false
+		let [x, y] = plane.transform32(p, _v2_0)
+		return face.hit(x, y)
+	}
+
+	function is_face_inside(face) {
+		for (let pi of face)
+			if (!is_clip_point_inside(clip_ps, 4*pi))
+				return false
+		return true
+	}
+
+	// child bbox: all corners inside, or any side crossing the rectangle, or
+	// the rectangle entirely inside the bbox.
+	function is_child_in_rect(child, mvp, center_ray, crossing) {
+		if (!child.layer.visible)
+			return false
+		let bb = child.comp.bbox()
+		if (bb.is_empty())
+			return false
+		let child_mvp = mat4.mul(mvp, child, _m0)
+		for (let c = 0; c < 8; c++) {
+			let p = _v4_0.set(
+				box3.points[3*c+0] < 0 ? bb.min[0] : bb.max[0],
+				box3.points[3*c+1] < 0 ? bb.min[1] : bb.max[1],
+				box3.points[3*c+2] < 0 ? bb.min[2] : bb.max[2],
+				1).transform(child_mvp)
+			p.to_v4_array(box_clip_ps, c)
+		}
+		if (!crossing) {
+			for (let c = 0; c < 8; c++)
+				if (!is_clip_point_inside(box_clip_ps, 4*c))
+					return false
+			return true
+		}
+		let line_pis = box3.line_pis
+		for (let i = 0, n = line_pis.length; i < n; i += 2)
+			if (clip_segment_crosses(box_clip_ps,
+					4*line_pis[i], 4*line_pis[i+1]))
+				return true
+		let child_ray = _l0.set(center_ray).transform(_m1.set(child).invert())
+		return bb.intersects_ray(child_ray)
+	}
+
+	function rect_selected_state(was_selected, is_in_rect, mode) {
+		return (
+			mode == 'add'    ? was_selected || is_in_rect :
+			mode == 'remove' ? was_selected && !is_in_rect :
+			mode == 'toggle' ? was_selected != is_in_rect :
+			is_in_rect
+		)
+	}
+
+	// mvp: this component's space -> clip space. x1, y1, x2, y2: the
+	// rectangle's corners in normalized device coordinates. center_ray: the
+	// ray from the camera through the rectangle's center, in this
+	// component's space. crossing: items touching the rectangle are
+	// selected, else items fully inside it. mode: as in select_face(), or
+	// null to select only items in the rectangle.
+	e.select_rect = function(mvp, x1, y1, x2, y2, center_ray, crossing, mode) {
+
+		rx1 = min(x1, x2)
+		ry1 = min(y1, y2)
+		rx2 = max(x1, x2)
+		ry2 = max(y1, y2)
+
+		for (let pi = 0, n = point_count(); pi < n; pi++)
+			if (prc[pi])
+				_v4_0.set(points[3*pi+0], points[3*pi+1], points[3*pi+2], 1)
+					.transform(mvp).to_v4_array(clip_ps, pi)
+
+		for (let li = 0, n = line_count(); li < n; li++) {
+			if (!line_rc(li))
+				continue
+			let i1 = 4*lines[5*li+0]
+			let i2 = 4*lines[5*li+1]
+			let is_visible = e.show_invisible_lines || line_opacity(li) > 0
+			let is_in_rect = is_visible && (crossing
+				? clip_segment_crosses(clip_ps, i1, i2)
+				: is_clip_point_inside(clip_ps, i1)
+					&& is_clip_point_inside(clip_ps, i2))
+			let was_selected = sel_lines.has(li)
+			let sel = rect_selected_state(was_selected, is_in_rect, mode)
+			if (sel == was_selected)
+				continue
+			if (sel)
+				sel_lines.add(li)
+			else
+				sel_lines.delete(li)
+			sel_lines_changed = true
+		}
+
+		for (let face of faces) {
+			if (!face.length)
+				continue
+			let is_in_rect = crossing
+				? is_face_crossed(face, center_ray)
+				: is_face_inside(face)
+			face_set_selected(face,
+				rect_selected_state(!!face.selected, is_in_rect, mode))
+		}
+
+		for (let child of children) {
+			let is_in_rect = is_child_in_rect(child, mvp, center_ray, crossing)
+			let sel = rect_selected_state(!!child.selected, is_in_rect, mode)
+			e.select_child(child, sel ? 'add' : 'remove')
+		}
+	}
+	}
 
 	// grouping and exploding -------------------------------------------------
 

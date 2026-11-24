@@ -431,6 +431,9 @@ function model3_editor(e) {
 		cx.clip()
 		cx.translate(x, y)
 		draw_helper_points()
+		let cs = ui.captured(e.id)
+		if (cs?.select_x1 != null && !cs.drop)
+			draw_select_rect(cs)
 		cx.restore()
 		profile_time('model.draw', t0)
 	}
@@ -1884,6 +1887,10 @@ function model3_editor(e) {
 	}
 
 	tools.select.update = function(cs) {
+		if (cs?.moved) {
+			select_rect(cs)
+			return
+		}
 		let nclicks = ui.tripleclick ? 3 : ui.dblclick ? 2 : cs?.drop ? 1 : 0
 		if (nclicks && ui.hit(e.id))
 			select_at_pointer(nclicks)
@@ -1926,6 +1933,47 @@ function model3_editor(e) {
 			}
 		}
 		update()
+	}
+
+	// on a left-to-right drag, items fully inside the rectangle are selected;
+	// on a right-to-left drag, items touching the rectangle are selected.
+	let select_rect
+	{
+	let _m0 = mat4()
+	let _l0 = line3()
+	select_rect = function(cs) {
+		cs.select_x1 = ui.mx0 - cx
+		cs.select_y1 = ui.my0 - cy
+		cs.select_x2 = mouse.x
+		cs.select_y2 = mouse.y
+		cs.select_crossing = cs.select_x2 < cs.select_x1
+		if (!cs.drop)
+			return
+		let [w, h] = camera.view_size
+		let center_ray = camera.raycast(
+			(cs.select_x1 + cs.select_x2) / 2,
+			(cs.select_y1 + cs.select_y2) / 2,
+			_l0).transform(cur_inv_model)
+		let mvp = mat4.mul(camera.view_proj, cur_model, _m0)
+		cur_comp.select_rect(mvp,
+			2 * cs.select_x1 / w - 1, 1 - 2 * cs.select_y1 / h,
+			2 * cs.select_x2 / w - 1, 1 - 2 * cs.select_y2 / h,
+			center_ray, cs.select_crossing, update_select_mode())
+		update()
+	}}
+
+	let select_rect_dash = [4, 4] // the crossing rectangle's line dash.
+
+	function draw_select_rect(cs) {
+		let cx = ui.cx
+		cx.beginPath()
+		cx.rect(cs.select_x1, cs.select_y1,
+			cs.select_x2 - cs.select_x1, cs.select_y2 - cs.select_y1)
+		if (cs.select_crossing)
+			cx.setLineDash(select_rect_dash)
+		cx.lineWidth = 1
+		cx.strokeStyle = 'black'
+		cx.stroke()
 	}
 
 	tools.select.context_menu = function() {
