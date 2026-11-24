@@ -1616,28 +1616,6 @@ function model3_editor(e) {
 	})
 	}
 
-	// cursor tooltip ---------------------------------------------------------
-
-	if (0) {
-	let tt = tooltip({kind: 'cursor', //timeout: 'auto',
-		side: 'inner-top', align: 'start',
-		target: e})
-	tt.hide()
-
-	let show_after = timer(function() {
-		tt.show()
-	})
-
-	property(e, 'tooltip', () => tt.text, function(s) {
-		tt.hide()
-		tt.text = s
-		tt.px = mouse.x
-		tt.py = mouse.y
-		tt.update()
-		show_after(s ? .2 : false)
-	})
-	}
-
 	// 2D-rendered helper points ----------------------------------------------
 
 	let helper_points = []
@@ -1747,6 +1725,11 @@ function model3_editor(e) {
 
 	e.prop('readonly', {default: false})
 	e.prop('model_name', {default: null})
+
+	// readonly is stored in the toolbox rowsets' can_* options.
+	e.set_readonly = function() {
+		lists_change_no++
+	}
 
 	let tool // current tool
 	{
@@ -2968,6 +2951,10 @@ function model3_editor(e) {
 			pos_col: 'pos',
 			readonly_col: 'is_default',
 			no_remove_col: 'is_default',
+			can_add_rows: !e.readonly,
+			can_remove_rows: !e.readonly,
+			can_change_rows: !e.readonly,
+			can_move_rows: !e.readonly,
 			rows: layer_rows,
 			save: save_layers,
 		}
@@ -2985,6 +2972,7 @@ function model3_editor(e) {
 			rows: material_rows,
 			can_add_rows: false,
 			can_remove_rows: false,
+			can_change_rows: !e.readonly,
 			can_move_rows: false,
 			save: save_materials,
 		}
@@ -3002,6 +2990,7 @@ function model3_editor(e) {
 			rows: comp_rows,
 			can_add_rows: false,
 			can_remove_rows: false,
+			can_change_rows: !e.readonly,
 			can_move_rows: false,
 			save: save_comps,
 		}
@@ -3022,10 +3011,6 @@ function model3_editor(e) {
 			ui.min_wh(ui.em(10), h)
 			ui.grid(id+'.'+name+'_grid', {
 				rowset_name: id+'.'+name,
-				can_add_rows: !e.readonly,
-				can_remove_rows: !e.readonly,
-				can_change_rows: !e.readonly,
-				can_move_rows: !e.readonly,
 			})
 		ui.end_toolbox()
 	}
@@ -3210,8 +3195,10 @@ function model3_editor(e) {
 		}
 		apply_options(opt)
 		ui.focusable(id)
-		if (ui.captured_or_hit(id))
+		if (ui.captured_or_hit(id)) {
 			ui.set_cursor(e.cursor_url)
+			ui.pointer_tooltip(e.tooltip)
+		}
 		ui.stack('', fr, align, valign)
 			let box_i = ui.cmd_box(CMD_MODEL3_EDITOR, 1, 's', 's', id)
 			ui.p(ui.sp())
