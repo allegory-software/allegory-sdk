@@ -713,10 +713,11 @@ window.model3_component = function(opt, editor) {
 
 	// component children
 
-	function add_child(comp, mat, layer) {
+	function add_child(comp, mat, layer, material) {
 		assert(mat.is_mat4)
 		mat.comp = comp
 		mat.layer = layer ?? editor.default_layer
+		mat.material = material ?? null // drawn on faces of default material
 		children.push(mat)
 		bbox_changed = true
 		editor.child_added(e, mat)
@@ -730,14 +731,31 @@ window.model3_component = function(opt, editor) {
 		assert(remove_value(children, mat) >= 0)
 		bbox_changed = true
 		editor.child_removed(e, mat)
-		push_undo(add_child, mat.comp, mat, mat.layer)
+		push_undo(add_child, mat.comp, mat, mat.layer, mat.material)
 	}
 
 	function set_child_layer(node, layer) {
 		assert(children.includes(node))
+		let layer0 = node.layer
+		if (layer == layer0)
+			return node
 		node.layer = layer
 		editor.layer_changed(e, node)
+		push_undo(set_child_layer, node, layer0)
 		return node
+	}
+
+	function set_child_material(node, material) {
+		assert(children.includes(node))
+		// the default material is no material: the node inherits.
+		if (material == editor.default_material)
+			material = null
+		let material0 = node.material
+		if (material == material0)
+			return
+		node.material = material
+		editor.child_changed(node)
+		push_undo(set_child_material, node, material0)
 	}
 
 	// primitive: set the position of `child` in this component.
@@ -784,6 +802,7 @@ window.model3_component = function(opt, editor) {
 	e.add_child       = add_child
 	e.remove_child    = remove_child
 	e.set_child_layer = set_child_layer
+	e.set_child_material = set_child_material
 
 	e.add = function(t) {
 
@@ -1186,7 +1205,9 @@ window.model3_component = function(opt, editor) {
 
 	// grouping and exploding -------------------------------------------------
 
-	function copy_geometry(source, target, transform, selected_only) {
+	// material: replaces the default material of the copied faces and fills in
+	// the copied children with no material of their own.
+	function copy_geometry(source, target, transform, selected_only, material) {
 		let copied_lis = set()
 		let copied_faces = []
 		for (let face of source.faces) {
@@ -1229,7 +1250,10 @@ window.model3_component = function(opt, editor) {
 				pis.push(point_indices[pi])
 			for (let li of face.lis)
 				lis.push(line_indices[li])
-			target.add_face(pis, lis, face.mat_inst.material, face.holes)
+			let face_material = face.mat_inst.material
+			if (material && face_material == editor.default_material)
+				face_material = material
+			target.add_face(pis, lis, face_material, face.holes)
 		}
 		for (let li of copied_lis)
 			target.set_line_smoothness(line_indices[li],
@@ -1242,7 +1266,8 @@ window.model3_component = function(opt, editor) {
 				mat4.mul(transform, child, m)
 			else
 				m.set(child)
-			target.add_child(child.comp, m, child.layer)
+			target.add_child(child.comp, m, child.layer,
+				child.material ?? material)
 		}
 		return copied_lis
 	}
@@ -1269,7 +1294,7 @@ window.model3_component = function(opt, editor) {
 			if (child.selected)
 				selected_children.push(child)
 		for (let child of selected_children) {
-			copy_geometry(child.comp, e, child, false)
+			copy_geometry(child.comp, e, child, false, child.material)
 			remove_child(child)
 		}
 		repair()
@@ -3057,7 +3082,9 @@ window.model3_component = function(opt, editor) {
 		return sel_lines.size + sel_child_count * 12
 	}
 
-	function update(models_buf, disabled_buf) {
+	// material_i_buf: per instance, an index in inst_materials, the materials
+	// that the instances draw on faces of default material (null: default).
+	function update(models_buf, disabled_buf, material_i_buf, inst_materials) {
 
 		let points_changed = points_dab.invalid
 
@@ -3185,6 +3212,10 @@ window.model3_component = function(opt, editor) {
 		blue_dashed_lines_rr  .disabled = disabled_buf
 		black_fat_lines_rr    .disabled = disabled_buf
 		blue_fat_lines_rr     .disabled = disabled_buf
+
+		faces_rr.material_i = material_i_buf
+		faces_rr.inst_materials = inst_materials
+		faces_rr.inherited_material = editor.default_material
 
 		let mouse_invalid = points_changed || faces_changed
 

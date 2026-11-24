@@ -3268,11 +3268,11 @@ let poly2_class = class poly2 extends Array {
 		return out
 	}
 
-	// (tex_uv) are 1 / (texture's (u, v) in world space).
-	uv_at(i, uvm, tex_uv, out) {
+	// uv in world units, before the material's uv scale is applied.
+	uv_at(i, uvm, out) {
 		let p0 = this.get_point(0, _v2_0)
 		let pi = this.get_point(i, _v2_1)
-		pi.sub(p0).mul(tex_uv)
+		pi.sub(p0)
 		if (uvm)
 			pi.transform(uvm)
 		out[0] = pi[0]

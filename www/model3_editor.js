@@ -591,8 +591,8 @@ function model3_editor(e) {
 		default_layer = add_layer({name: 'Default', can_hide: false})
 	}
 
-	function layer_changed(node, layer) {
-		// TODO
+	function layer_changed(comp, node) {
+		instances_valid = false
 	}
 
 	function add_layer(opt, ev) {
@@ -613,9 +613,13 @@ function model3_editor(e) {
 
 	function remove_layer(layer, ev) {
 
-		// TODO: move tbis layer's instances to the default layer.
+		for (let comp of comps)
+			for (let child of comp.children)
+				if (child.layer == layer)
+					comp.set_child_layer(child, default_layer)
 
-		let i = assert(remove_value(layers, layer))
+		let i = remove_value(layers, layer)
+		assert(i >= 0)
 		instances_valid = false
 		lists_change_no++
 
@@ -708,7 +712,9 @@ function model3_editor(e) {
 		if (
 			comp.update(
 				comp.davib.dabs.model.buffer,
-				comp.davib.dabs.disabled.buffer)
+				comp.davib.dabs.disabled.buffer,
+				comp.davib.dabs.material_i.buffer,
+				comp.davib.materials)
 		)
 			mouse.valid = false
 	}
@@ -737,7 +743,11 @@ function model3_editor(e) {
 
 	let mstack = freelist_stack(() => mat4())
 	let disabled_arr = [0]
-	function update_instances_for(node, parent, path_depth, on_cur_path) {
+	let material_i_arr = [0]
+	// material: inherited from the nearest ancestor with a material, or null.
+	function update_instances_for(node, parent, path_depth, on_cur_path,
+		material
+	) {
 
 		let davib = node.comp.davib
 		let i = davib.len
@@ -752,6 +762,15 @@ function model3_editor(e) {
 		disabled_arr[0] = !on_cur_path || cur_path.length-1 > path_depth
 		davib.dabs.disabled.set(i, disabled_arr)
 
+		material = node.material ?? material
+		let material_i = davib.materials.indexOf(material)
+		if (material_i == -1) {
+			material_i = davib.materials.length
+			davib.materials.push(material)
+		}
+		material_i_arr[0] = material_i
+		davib.dabs.material_i.set(i, material_i_arr)
+
 		node.parent = parent
 		let children = node.comp.children
 		if (children) {
@@ -760,7 +779,8 @@ function model3_editor(e) {
 				if (child.layer.visible) {
 					update_instances_for(child, node,
 						path_depth + 1,
-						cur_child == null || cur_child == child
+						cur_child == null || cur_child == child,
+						material
 					)
 				}
 		}
@@ -773,13 +793,19 @@ function model3_editor(e) {
 		if (instances_valid)
 			return
 
-		for (let comp of comps)
-			if (comp.davib)
+		for (let comp of comps) {
+			if (comp.davib) {
 				comp.davib.len = 0
-			else
-				comp.davib = gl.dyn_arr_vertex_instance_buffer({model: 'mat4', disabled: 'i8'})
+			} else {
+				comp.davib = gl.dyn_arr_vertex_instance_buffer({
+					model: 'mat4', disabled: 'i8', material_i: 'i32',
+				})
+				comp.davib.materials = [] // [material|null, ...] by material_i
+			}
+			comp.davib.materials.length = 0
+		}
 
-		update_instances_for(e.root, null, 0, true)
+		update_instances_for(e.root, null, 0, true, null)
 
 		for (let comp of comps)
 			comp.davib.upload()
@@ -882,8 +908,11 @@ function model3_editor(e) {
 			}
 			for (let child of comp.children) {
 				let layer = save_index(model_layers, layer_indices, child.layer)
+				let material = child.material
+					? material_index(child.material) : null
 				data.children.push({
 					component: child.comp.id, transform: Array.from(child), layer,
+					material,
 				})
 			}
 			components.push(data)
@@ -938,7 +967,9 @@ function model3_editor(e) {
 				for (let child of data.components[ci].children)
 					comp.add_child(assert(components[child.component]),
 						mat4().from_array(child.transform, 0),
-						assert(model_layers[child.layer]))
+						assert(model_layers[child.layer]),
+						child.material != null
+							? assert(model_materials[child.material]) : null)
 			}
 		} catch (err) {
 			free_components(components)
@@ -1942,9 +1973,10 @@ function model3_editor(e) {
 		update()
 
 		function move_to_layer(item) {
+			start_undo()
 			for (let child of cur_comp.children)
 				if (child.selected)
-					child.comp.set_child_layer(child, item.layer)
+					cur_comp.set_child_layer(child, item.layer)
 		}
 		let layer_items = []
 		for (let i = 0; i < layers.length; i++) {
@@ -2662,13 +2694,6 @@ function model3_editor(e) {
 
 	tools.paint = {edits_model: true}
 
-	function paint_node(node, material) {
-		for (let face of node.comp.faces)
-			if (face.mat_inst.material == default_material)
-				node.comp.set_material(face, material)
-		update_comp(node.comp)
-	}
-
 	tools.paint.update = function(cs) {
 		if (!cs?.drag)
 			return
@@ -2689,12 +2714,11 @@ function model3_editor(e) {
 			p.path, cur_path, 0, cur_path.length
 		)) { // we've hit a child
 
-			paint_node(p.path[p.path.length-1], material)
-			update_comp(p.path[p.path.length-1].comp)
+			cur_comp.set_child_material(p.path[cur_path.length], material)
 
 			for (let child of cur_comp.children)
 				if (child.selected)
-					paint_node(child, material)
+					cur_comp.set_child_material(child, material)
 
 		}
 		update()
@@ -2840,19 +2864,9 @@ function model3_editor(e) {
 			return false
 	}
 
-	// TODO
-	// [alt+][ctrl+][shift+]tab switches the tab/window and makes us lose
-	// keyup events on shift/ctrl/alt, so we force some keyup events on blur.
-	// window.on('blur', function(ev) {
-	// 	keyup('shift')
-	// 	keyup('control')
-	// 	keyup('alt')
-	// })
-
 	// context menu -----------------------------------------------------------
 
 	let menu_items // items of the open context menu
-	let want_menu // right-click on the editor this pass
 
 	// toolboxes --------------------------------------------------------------
 
@@ -2937,12 +2951,10 @@ function model3_editor(e) {
 	function update_rowsets(id) {
 
 		let layer_rows = []
-		let layer_flags = []
 		for (let i = 0; i < layers.length; i++) {
 			let layer = layers[i]
-			layer_rows.push([i + 1, layer.visible, layer.name])
-			layer_flags.push(layer == default_layer
-				? ui.ROW_READONLY | ui.ROW_NO_REMOVE : null)
+			layer_rows.push([i + 1, layer.visible, layer.name,
+				layer == default_layer])
 		}
 		ui.rowsets[id+'.layers'] = {
 			fields: [
@@ -2950,11 +2962,13 @@ function model3_editor(e) {
 				{name: 'visible', type: 'bool', icon: 'eye',
 					client_default: true},
 				{name: 'name', not_null: true, client_default: gen_layer_name},
+				{name: 'is_default', type: 'bool', internal: true},
 			],
 			pk: 'name',
 			pos_col: 'pos',
+			readonly_col: 'is_default',
+			no_remove_col: 'is_default',
 			rows: layer_rows,
-			row_flags: layer_flags,
 			save: save_layers,
 		}
 
@@ -3025,7 +3039,7 @@ function model3_editor(e) {
 		if (ri != null && !nav.is_group_row(ri))
 			paint_material = nav.cell_input_val(ri,
 				nav.all_fields_map.material.fi)
-		if (ui.clicked(id+'.materials_grid.cells'))
+		if (ui.state_of(id+'.materials_grid', 'clicked_ri') != null)
 			e.tool = 'paint'
 		build_toolbox(id, 'layers', S('layers', 'Layers'), 1, box_i)
 		build_toolbox(id, 'comps', S('components', 'Components'), 2, box_i)
@@ -3120,9 +3134,10 @@ function model3_editor(e) {
 				tool.update(cs)
 		}
 
-		want_menu = ui.rightclicked(id) && !!tool.context_menu
-		if (want_menu)
+		if (ui.rightclicked(id) && tool.context_menu) {
 			menu_items = tool.context_menu()
+			ui.set_menu_open(id+'.menu', true)
+		}
 
 		if (ui.hit_leave(id))
 			e.pointerleave()
@@ -3220,7 +3235,7 @@ function model3_editor(e) {
 			ui.end_stack()
 		ui.end_stack()
 		let menu_id = id+'.menu'
-		ui.menu(menu_id, menu_items, want_menu)
+		ui.menu(menu_id, menu_items)
 		let picked_item = ui.state_of(menu_id, 'picked_item')
 		if (picked_item)
 			picked_item.on_pick(picked_item)

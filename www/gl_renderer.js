@@ -707,11 +707,19 @@ gl.faces_renderer = function() {
 		#include phong.vs
 
 		in int selected;
+		in int material_i;
+		uniform int draw_material_i;
+		uniform vec2 uv_scale;
 		flat out int v_selected;
 
 		void main() {
 			do_phong();
+			// uvs are in world units: scale them by the drawn material.
+			v_uv = uv * uv_scale;
 			v_selected = selected;
+			// instances of another material: clipped.
+			if (draw_material_i >= 0 && material_i != draw_material_i)
+				gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 		}
 
 	`, `
@@ -792,7 +800,7 @@ gl.faces_renderer = function() {
 				for (i = 0, n = face.length; i < n; i++, j++) {
 					let p  = face.get_point3(i, _v0)
 					let np = face.get_normal(i, _v1)
-					face.uv_at(i, face.uvm, mat.uv, _uv)
+					face.uv_at(i, face.uvm, _uv)
 					pos[3*j+0] = p[0]
 					pos[3*j+1] = p[1]
 					pos[3*j+2] = p[2]
@@ -834,16 +842,35 @@ gl.faces_renderer = function() {
 			vao.use()
 			vao.set_attrs(davb)
 			vao.set_index(index_dab.buffer)
-			vao.set_attr('model'    , e.model)
-			vao.set_attr('disabled' , e.disabled)
+			vao.set_attr('model'      , e.model)
+			vao.set_attr('disabled'   , e.disabled)
+			vao.set_attr('material_i' , e.material_i)
+			// faces of the inherited material are drawn with each instance's
+			// material: once per material, for that material's instances.
+			let inst_materials = e.inst_materials
 			for (let [mat, offset, len] of draw_ranges) {
-				prog.set_uni('specular_strength' , mat.specular_strength ?? e.specular_strength)
-				prog.set_uni('shininess'         , 1 << (mat.shininess ?? e.shininess)) // keep this a pow2.
-				prog.set_uni('diffuse_color'     , mat.diffuse_color ?? e.diffuse_color)
-				prog.set_uni('diffuse_map'       , mat.diffuse_map)
-				gl.draw_triangles(offset, len)
+				if (mat == e.inherited_material && inst_materials?.length > 1) {
+					for (let i = 0; i < inst_materials.length; i++) {
+						set_material_unis(inst_materials[i] ?? mat, i)
+						gl.draw_triangles(offset, len)
+					}
+				} else {
+					let inst_mat = mat == e.inherited_material
+						? inst_materials?.[0] : null
+					set_material_unis(inst_mat ?? mat, -1)
+					gl.draw_triangles(offset, len)
+				}
 			}
 		}
+	}
+
+	function set_material_unis(mat, material_i) {
+		prog.set_uni('specular_strength' , mat.specular_strength ?? e.specular_strength)
+		prog.set_uni('shininess'         , 1 << (mat.shininess ?? e.shininess)) // keep this a pow2.
+		prog.set_uni('diffuse_color'     , mat.diffuse_color ?? e.diffuse_color)
+		prog.set_uni('diffuse_map'       , mat.diffuse_map)
+		prog.set_uni('uv_scale'          , mat.uv)
+		prog.set_uni('draw_material_i'   , material_i)
 	}
 
 	e.free = function() {
