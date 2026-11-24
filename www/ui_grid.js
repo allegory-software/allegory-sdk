@@ -25,6 +25,7 @@ ui.GRID_FAST_PATH = true
 
 ui.capture_keydown('f1') // browser: help -> grid: key help
 ui.capture_keydown('ctrl r') // browser: reload page -> grid: reload rowset
+ui.capture_keydown('ctrl s') // browser: save page -> grid: save
 
 //// FAST GRID CELLS ---------------------------------------------------------
 
@@ -2115,6 +2116,7 @@ function init(id, e) {
 
 		let s = ui.state(id)
 		s.picked = false
+		s.clicked_ri = null // row of the cell clicked this pass
 		s.interaction_value = undefined
 		if (!e.ready)
 			return
@@ -2301,6 +2303,7 @@ function init(id, e) {
 			let ri = e.visible_ris[hit_vri]
 			let field = e.visible_fields[hit_vfi]
 
+			s.clicked_ri = ri
 			clicked_indent = hit_indent
 
 			let already_on_it =
