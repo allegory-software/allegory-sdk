@@ -237,6 +237,8 @@ function init(id, e) {
 	e.group_bar_visible ??= 'auto' // auto | always | no
 	e.filter_bar_visible = ui.saved_state[id]?.filter_bar_visible
 		?? e.filter_bar_visible ?? false
+	e.stretch_cols = ui.saved_state[id]?.stretch_cols
+		?? e.stretch_cols ?? false
 
 	e.row_w    = ui.saved_state[id]?.row_w    ?? 12 // in em units
 	e.header_w = ui.saved_state[id]?.header_w ?? 10 // in em units
@@ -253,6 +255,7 @@ function init(id, e) {
 	let line_height
 	let cells_w
 	let cells_h
+	let viewport_w
 	let cell_h
 	let row_w // vertical layout
 	let header_w // vertical layout
@@ -443,6 +446,8 @@ function init(id, e) {
 					{id: 'columns', label: 'Show/Hide columns',
 						items: column_items},
 					{id: 'hide_col', label: 'Hide this column', icon: 'eye-off'},
+					{id: 'stretch_cols', label: 'Stretch columns',
+						checked: e.stretch_cols, disabled: !horiz},
 					null,
 					{id: 'filter_bar', label: 'Show filter bar', icon: 'filter',
 						checked: e.filter_bar_visible, disabled: !e.can_filter()},
@@ -583,6 +588,10 @@ function init(id, e) {
 				if (confirm(S('revert_changes_confirmation',
 						'Are you sure you want to revert all changes?')))
 					e.revert_changes()
+				break
+			case 'stretch_cols':
+				e.stretch_cols = ui.state_of(menu_id, 'picked_checked')
+				ui.save_state(id, 'stretch_cols', e.stretch_cols)
 				break
 			case 'filter_bar':
 				e.filter_bar_visible = ui.state_of(menu_id, 'picked_checked')
@@ -939,6 +948,31 @@ function init(id, e) {
 			&& hit_vfi == field.vfi
 			? ps.w0 + ps.dx : e.get_col_w(field) * font_size
 		return clamp(w, col_min_w(field), field.max_w * font_size)
+	}
+
+	function stretch_columns() {
+		let padding_w = 2 * sp2
+		let spare_w = viewport_w - cells_w
+		let wanted_w = 0
+		for (let field of e.visible_fields)
+			if (field._w < field.max_w * font_size + padding_w)
+				wanted_w += field._w
+		while (spare_w > 0 && wanted_w) {
+			let scale = 1 + spare_w / wanted_w
+			spare_w = 0
+			wanted_w = 0
+
+			for (let field of e.visible_fields) {
+				let max_w = field.max_w * font_size + padding_w
+				if (field._w >= max_w)
+					continue
+				let w = field._w * scale
+				field._w = min(w, max_w)
+				spare_w += w - field._w
+				if (field._w < max_w)
+					wanted_w += field._w
+			}
+		}
 	}
 
 	function clamp_vertical_w(w) {
@@ -2040,6 +2074,12 @@ function init(id, e) {
 
 	function on_cellview_frame(a, _i, x, y, w, h, vx, vy, vw, vh) {
 
+		if (viewport_w != vw) {
+			viewport_w = vw
+			if (horiz && e.stretch_cols)
+				ui.rebuild('grid_viewport_width_changed')
+		}
+
 		let sx = vx - x
 		let sy = vy - y
 
@@ -2694,10 +2734,20 @@ function init(id, e) {
 			for (let field of e.visible_fields) {
 				let w = get_col_w(field)
 				let cw = w + 2 * sp2
-				if (drag_op != 'col_move')
-					field._x = cells_w
 				field._w = cw
 				cells_w += cw
+			}
+			if (e.stretch_cols && viewport_w > cells_w)
+				stretch_columns()
+			cells_w = 0
+			let x = 0
+			for (let field of e.visible_fields) {
+				let x1 = x + field._w
+				if (drag_op != 'col_move')
+					field._x = cells_w
+				field._w = round(x1) - cells_w
+				cells_w += field._w
+				x = x1
 			}
 			cells_h = e.visible_n * cell_h
 		} else {
