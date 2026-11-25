@@ -444,6 +444,7 @@ let plane_graph_class = class plane_graph extends Array {
 		seg[1] = null
 		seg.id = null
 		seg.removed = null
+		seg.marks = null // {name -> value} set by the caller
 		seg_freelist.free(seg)
 		log('-seg:', seg.id)
 	}
@@ -644,6 +645,7 @@ let plane_graph_class = class plane_graph extends Array {
 		let new_p = this.add_point(x, y)
 		let old_p = this.set_seg_point(seg, seg.i2, new_p)
 		let new_seg = this.add_seg(new_p, old_p)
+		new_seg.marks = seg.marks && {...seg.marks}
 		pop_log()
 	}
 

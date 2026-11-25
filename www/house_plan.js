@@ -1182,13 +1182,18 @@ function house_plan(t) {
 				point_indices.set(p, points.length)
 				points.push([p[0], p[1], p.id])
 			}
-			for (let seg of floor.segs)
+			let marks = {} // {seg_id -> {name -> value}}
+			for (let seg of floor.segs) {
 				lines.push(seg.id, point_indices.get(seg[0]),
 					point_indices.get(seg[1]))
+				if (seg.marks)
+					marks[seg.id] = {...seg.marks}
+			}
 			return {
 				h: floor.fixed_h,
 				points: points,
 				lines: [lines],
+				marks: marks,
 				objects: copy_objects(floor.objects),
 				roof: copy_roof(floor.roof),
 			}
@@ -1201,11 +1206,20 @@ function house_plan(t) {
 			}
 		}
 
+		// marks: {seg_id -> {name -> value}} from save_state().
+		function load_marks(marks) {
+			for (let seg of floor.segs) {
+				let seg_marks = marks?.[seg.id]
+				seg.marks = seg_marks && {...seg_marks}
+			}
+		}
+
 		floor.load_state = function(state) {
 			floor.fixed_h = state.h
 			floor.h = state.h ?? house.floor_h
 			fix_floor_heights()
 			floor.load(state.points, state.lines)
+			load_marks(state.marks)
 			snap_points()
 			floor.objects = copy_objects(state.objects)
 			floor.roof = copy_roof(state.roof)
@@ -1543,7 +1557,8 @@ function house_plan(t) {
 			}
 
 			floor.set_seg_point(seg, i, new_p, 1)
-			floor.add_seg(p, new_p)
+			let new_seg = floor.add_seg(p, new_p)
+			new_seg.marks = seg.marks && {...seg.marks}
 			pop_log()
 		}
 		function points_equal(p1, p2) { return p1[0] == p2[0] && p1[1] == p2[1] }
@@ -1883,6 +1898,7 @@ function house_plan(t) {
 
 		push_log('LOADING LEVEL', floor.i)
 		floor.load(t.points, t.lines)
+		load_marks(t.marks)
 		snap_points()
 		pop_log()
 
