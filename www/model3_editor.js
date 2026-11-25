@@ -1083,13 +1083,15 @@ function model3_editor(e) {
 	function draw_model(prog) {
 		for (let i = 0, n = comps[0] && comps[0].renderers.length || 0; i < n; i++)
 			for (let comp of comps)
-				comp.renderers[i].draw(prog)
+				if (comp.davib.len)
+					comp.renderers[i].draw(prog)
 		axes_rr.draw(prog)
 	}
 
 	function draw_model_for_hit_test(prog) {
 		for (let comp of comps)
-			comp.face_renderer.draw(prog)
+			if (comp.davib.len)
+				comp.face_renderer.draw(prog)
 	}
 
 	e.update_all = update_all
@@ -2955,6 +2957,7 @@ function model3_editor(e) {
 		new_layers.sort((a, b) => layer_pos.get(a) - layer_pos.get(b))
 		if (!array_equals(new_layers, layers))
 			set_layers_order(new_layers)
+		update_all()
 		return {rows: results}
 	}
 
@@ -3059,6 +3062,7 @@ function model3_editor(e) {
 			ui.min_wh(ui.em(10), h)
 			ui.grid(id+'.'+name+'_grid', {
 				rowset_name: id+'.'+name,
+				stretch_cols: true,
 			})
 		ui.end_toolbox()
 	}
