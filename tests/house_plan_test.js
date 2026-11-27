@@ -49,6 +49,47 @@ function floor(lines) {
 	return house({floors: [{lines}]}).floors[0]
 }
 
+function find_point(f, x, y) {
+	for (let p of f.ps)
+		if (p[0] == x && p[1] == y)
+			return p
+}
+
+function find_seg(f, opt) {
+	for (let seg of f.segs) {
+		if (opt.is_v != null && seg.is_v != opt.is_v)
+			continue
+		if (opt.axis != null && seg.axis != opt.axis)
+			continue
+		if (opt.m1 != null && seg.m1 != opt.m1)
+			continue
+		if (opt.m2 != null && seg.m2 != opt.m2)
+			continue
+		if (opt.id != null && seg.id != opt.id)
+			continue
+		return seg
+	}
+}
+
+function find_object(objects, opt) {
+	for (let object of objects) {
+		if (opt.type != null && object.type != opt.type)
+			continue
+		if (opt.x != null && object.x != opt.x)
+			continue
+		if (opt.y != null && object.y != opt.y)
+			continue
+		return object
+	}
+}
+
+function seg_spans(f) {
+	let spans = []
+	for (let seg of f.segs)
+		spans.push([seg.is_v, seg.axis, seg.m1, seg.m2])
+	return spans
+}
+
 let n_checks = 0
 function check(name, f) {
 	try {
@@ -60,6 +101,103 @@ function check(name, f) {
 	}
 }
 
+// wall caps ----------------------------------------------------------------
+
+check('demo wall ends have flat caps and correct thickness', () => {
+	let f = house(ctx.house_test_plans.wall_caps).floors[0]
+	let cap_n = 0
+	for (let comp of f.comps) {
+		for (let c of comp.cycles) {
+			for (let ep of c.edges) {
+				let p = ep.p
+				if (p.segs.length != 1)
+					continue
+				let seg = p.segs[0]
+				let v = seg.is_v ? 1 : 0
+				let t = p[1] < 6000 ? f.house.ext_wall_thickness
+					: f.house.int_wall_thickness
+				assert.equal(seg.wall_a2 - seg.wall_a1, t)
+				assert.equal(ep[v], p[v])
+				assert(ep[1-v] == seg.wall_a1 || ep[1-v] == seg.wall_a2)
+				cap_n++
+			}
+		}
+	}
+	assert.equal(cap_n, 24)
+	let exterior = find_seg(f, {is_v: true, axis: 0, m1: 6000})
+	assert.equal(exterior.wall_a1, -140)
+	assert.equal(exterior.wall_a2, 40)
+})
+
+check('walls use both sides and keep exterior extensions flush', () => {
+	for (let [t_int, t_ext] of [[80, 180], [81, 181], [150, 400]]) {
+		let h = house({
+			int_wall_thickness: t_int,
+			ext_wall_thickness: t_ext,
+			floors: [{
+				lines: [
+					['draw', 0, 0, 6000, 4000, -6000, -4000],
+					[null, [3000, 4000], [3000, 6000]],
+					[null, [6000, 4000], [8000, 4000]],
+					[null, [1000, 0], [1000, 1000]],
+					[null, [4000, 1000], [5000, 1000]],
+					[null, [10000, 4000], [12000, 4000]],
+					[null, [0, -2000], [0, 0]],
+				],
+			}],
+		})
+		let f = h.floors[0]
+		let o_int = t_int / 2
+		let o_ext = t_ext - o_int
+		let stub = find_seg(f, {is_v: true, axis: 3000})
+		assert.equal(stub.wall_a1, 3000 - t_ext / 2)
+		assert.equal(stub.wall_a2, 3000 + t_ext / 2)
+		let extension = find_seg(f, {is_v: false, m2: 8000})
+		assert.equal(extension.wall_a1, 4000 - o_int)
+		assert.equal(extension.wall_a2, 4000 + o_ext)
+		extension = find_seg(f, {is_v: true, m1: -2000})
+		assert.equal(extension.wall_a1, -o_ext)
+		assert.equal(extension.wall_a2, o_int)
+		let inner = find_seg(f, {is_v: true, axis: 1000})
+		assert.equal(inner.wall_a1, 1000 - o_int)
+		assert.equal(inner.wall_a2, 1000 + o_int)
+		let island = find_seg(f, {is_v: false, axis: 1000})
+		assert.equal(island.wall_a1, 1000 - o_int)
+		assert.equal(island.wall_a2, 1000 + o_int)
+		let separate = find_seg(f, {is_v: false, m1: 10000})
+		assert.equal(separate.wall_a1, 4000 - t_ext / 2)
+		assert.equal(separate.wall_a2, 4000 + t_ext / 2)
+		for (let seg of f.segs) {
+			let m1 = seg.m1
+			let m2 = seg.m2
+			for (let seg1 of seg.p1.segs)
+				if (seg1.is_v != seg.is_v)
+					m1 = Math.max(m1, seg1.wall_a2)
+			for (let seg1 of seg.p2.segs)
+				if (seg1.is_v != seg.is_v)
+					m2 = Math.min(m2, seg1.wall_a1)
+			assert.equal(seg.wall_m1, m1)
+			assert.equal(seg.wall_m2, m2)
+		}
+		assert.equal(JSON.stringify(house(h.save_state()).save_state()),
+			JSON.stringify(h.save_state()))
+	}
+	let f = floor([
+		['draw', 0, 0, 3000, 3000, -3000, -3000],
+		['draw', 6000, 0, 3000, -3000, -3000, 3000],
+		[null, [3000, 0], [6000, 0]],
+	])
+	let middle = find_seg(f, {is_v: false, axis: 0, m1: 3000})
+	assert.equal(middle.wall_a1, -90)
+	assert.equal(middle.wall_a2, 90)
+	let left = find_seg(f, {is_v: false, axis: 0, m1: 0})
+	assert.equal(left.wall_a1, -140)
+	assert.equal(left.wall_a2, 40)
+	let right = find_seg(f, {is_v: false, axis: 0, m2: 9000})
+	assert.equal(right.wall_a1, -40)
+	assert.equal(right.wall_a2, 140)
+})
+
 // resize snapping and limits -----------------------------------------------
 
 check('a wall endpoint snaps to the wall\'s other end: the wall goes away',
@@ -70,8 +208,8 @@ check('a wall endpoint snaps to the wall\'s other end: the wall goes away',
 	])
 	let p = f.ps.find(p => p[0] == 1000 && p[1] == 3000)
 	let r = f.start_resize_seg(p, 1000, 3000, 0, -1000, 0, -1)
-	r.resize(0, -1900, 300)
-	assert.equal(p[1], 1000)
+	assert.equal(r.resize(0, -1900, 300)[1], 1000)
+	assert.equal(r.segs.length, 0)
 	assert.equal(r.snap_a, 1000)
 	r.stop()
 	assert.equal(f.segs.length, 1)
@@ -79,10 +217,221 @@ check('a wall endpoint snaps to the wall\'s other end: the wall goes away',
 	r = f.start_resize_seg(null, 5000, 5000, 0, 1000, 0, 1)
 	r.resize(0, 1000, 300)
 	r.resize(0, 100, 300)
-	assert.equal(r.seg.m1, r.seg.m2)
+	assert.equal(r.segs.length, 0)
 	assert.equal(r.snap_a, 5000)
 	r.stop()
 	assert.equal(f.segs.length, 1)
+})
+
+check('drawing and resizing join at wall faces and connect at wall lines',
+() => {
+	for (let kind of ['open', 'exterior', 'interior', 'flush']) {
+		for (let is_v of [false, true]) {
+			for (let dir of [-1, 1]) {
+				for (let from_empty of [false, true]) {
+					let lines = kind == 'open'
+						? [[null, [0, 0], is_v ? [6000, 0] : [0, 6000]]]
+						: [rect_lines(0, 0, 6000, 6000)]
+					let axis = kind == 'interior' ? 3000 : 0
+					let m = kind == 'flush' ? 7500 : 3000
+					if (kind == 'interior')
+						lines.push(is_v ? [null, [0, 3000], [6000, 3000]]
+							: [null, [3000, 0], [3000, 6000]])
+					if (kind == 'flush')
+						lines.push(is_v ? [null, [6000, 0], [9000, 0]]
+							: [null, [0, 6000], [0, 9000]])
+					let a0 = axis - dir * 2000
+					let x = is_v ? m : a0
+					let y = is_v ? a0 : m
+					if (!from_empty)
+						lines.push([null, [x, y], is_v ? [x, y - dir * 1000]
+							: [x - dir * 1000, y]])
+					let f = floor(lines)
+					let h = f.house
+					let before = JSON.stringify(h.save_state())
+					let fix = f.fix
+					let fix_n = 0
+					f.fix = function() {
+						fix_n++
+						return fix.call(this)
+					}
+					let p = from_empty ? null : find_point(f, x, y)
+					let lo = kind == 'interior' ? -40 : kind == 'open' ? -90 : -140
+					let hi = kind == 'open' ? 90 : 40
+					let face = axis + (dir > 0 ? lo : hi)
+					let delta = face - a0 - dir * 11
+					let r = f.start_resize_seg(p, x, y,
+						is_v ? 0 : delta, is_v ? delta : 0,
+						is_v ? 0 : dir, is_v ? dir : 0, 10)
+					let end = r.resize(is_v ? 0 : delta, is_v ? delta : 0, 10)
+					assert.equal(end[is_v ? 1 : 0], face - dir * 11)
+					assert.equal(r.snap_a, null)
+					assert.equal(fix_n, 1)
+					delta += dir * 2
+					r.resize(is_v ? 0 : delta, is_v ? delta : 0, 10)
+					assert.equal(end[is_v ? 1 : 0], axis)
+					assert.equal(r.snap_a, face)
+					assert.equal(fix_n, 2)
+					let junction_x = is_v ? m : axis
+					let junction_y = is_v ? axis : m
+					let junction = find_point(f, junction_x, junction_y)
+					assert.equal(junction.segs.length, 3)
+					let geometry_no = h.roof_geometry_no
+					r.resize(is_v ? 0 : delta + dir, is_v ? delta + dir : 0, 10)
+					assert.equal(fix_n, 2)
+					assert.equal(h.roof_geometry_no, geometry_no)
+					r.resize(is_v ? 0 : dir * 1000, is_v ? dir * 1000 : 0, 10)
+					assert.equal(fix_n, 3)
+					assert.equal(r.snap_a, null)
+					assert(!find_point(f, junction_x, junction_y))
+					r.resize(is_v ? 0 : delta, is_v ? delta : 0, 10)
+					let preview = JSON.stringify(h.save_state())
+					r.stop()
+					assert.equal(fix_n, 4)
+					assert.equal(JSON.stringify(h.save_state()), preview)
+					assert(h.undo())
+					assert.equal(JSON.stringify(h.save_state()), before)
+					assert(h.redo())
+					assert.equal(JSON.stringify(h.save_state()), preview)
+				}
+			}
+		}
+	}
+	let f = floor([[null, [0, 0], [1000, 0]]])
+	let before = JSON.stringify(f.house.save_state())
+	let r = f.start_resize_seg(null, 3000, -2000, 0, 100, 0, 1)
+	assert.equal(r.resize(0, 1910, 10)[1], -90)
+	assert.equal(r.snap_a, -90)
+	r.cancel()
+	assert.equal(JSON.stringify(f.house.save_state()), before)
+})
+
+check('resize previews join, disappear and recover from the edit start', () => {
+	for (let from_empty of [false, true]) {
+		let lines = [[null, [0, 0], [3000, 0]]]
+		if (!from_empty)
+			lines.push([null, [1000, 1000], [1000, 3000]])
+		let f = floor(lines)
+		let fix = f.fix
+		let fix_n = 0
+		f.fix = function() {
+			fix_n++
+			return fix.call(this)
+		}
+		let before = JSON.stringify(f.house.save_state())
+		let p = from_empty ? null : find_point(f, 1000, 3000)
+		let r = f.start_resize_seg(p, 1000, 3000, 0, -3000, 0, -1, 0)
+		let segs = r.segs
+		let end_p = r.resize(0, -3000, 0)
+		assert.equal(fix_n, 1)
+		assert.deepEqual(Array.from(end_p), [1000, 0])
+		assert.equal(f.segs.length, 3)
+		assert.equal(find_point(f, 1000, 0).segs.length, 3)
+		assert.equal(r.segs.length, 1)
+		assert(f.segs.includes(r.segs[0]))
+		let seg_id = r.segs[0].id
+		let spans = JSON.stringify(seg_spans(f))
+		let geometry_no = f.house.roof_geometry_no
+		assert.equal(r.resize(0, -2999, 10), end_p)
+		assert.equal(fix_n, 1)
+		assert.equal(f.house.roof_geometry_no, geometry_no)
+		r.resize(0, from_empty ? 0 : -2000, 0)
+		assert.equal(fix_n, 2)
+		assert.equal(r.segs.length, 0)
+		assert.equal(f.segs.length, 1)
+		assert.equal(r.resize(0, -3000, 0), end_p)
+		assert.equal(fix_n, 3)
+		assert.equal(r.segs, segs)
+		assert.equal(r.segs[0].id, seg_id)
+		assert.equal(JSON.stringify(seg_spans(f)), spans)
+		r.cancel()
+		assert.equal(fix_n, 4)
+		assert.equal(JSON.stringify(f.house.save_state()), before)
+		assert.equal(f.house.undo(), null)
+		p = from_empty ? null : find_point(f, 1000, 3000)
+		r = f.start_resize_seg(p, 1000, 3000, 0, -1000, 0, -1)
+		r.resize(0, -3000, 0)
+		let preview = JSON.stringify(f.house.save_state())
+		r.stop()
+		assert.equal(JSON.stringify(f.house.save_state()), preview)
+		assert(f.house.undo())
+		assert.equal(JSON.stringify(f.house.save_state()), before)
+		assert(f.house.redo())
+		assert.equal(JSON.stringify(f.house.save_state()), preview)
+	}
+})
+
+check('resize previews close rooms, merge walls and detach corners', () => {
+	let source = fs.readFileSync(path.join(sdk,
+		'www/house_plan_editor.js'), 'utf8')
+	let dims = source.slice(source.indexOf('\t\t// drawing a wall:'),
+		source.indexOf('\t\t// show all dimensions:'))
+	for (let want_room of [false, true]) {
+		let f = want_room ? floor([['draw', 0, 0, 3000, 2000, -3000]])
+			: floor([[null, [0, 0], [3000, 0]],
+				[null, [5000, 0], [8000, 0]]])
+		let p = find_point(f, want_room ? 0 : 3000, want_room ? 2000 : 0)
+		let r = f.start_resize_seg(p, p[0], p[1],
+			want_room ? 0 : 1000, want_room ? -1000 : 0,
+			want_room ? 0 : 1, want_room ? -1 : 0)
+		r.resize(want_room ? 0 : 2000, want_room ? -2000 : 0, 0)
+		assert.equal(f.segs.length, want_room ? 4 : 1)
+		assert.equal(f.comps[0].cycles.length, want_room ? 2 : 1)
+		assert.equal(r.segs.length, 1)
+		assert(f.segs.includes(r.segs[0]))
+		let drawn = 0
+		vm.runInNewContext(dims, {
+			plan: f,
+			cs: {edit: r},
+			drag_action: 'resize_seg',
+			show_dims: false,
+			cx: {},
+			draw_length() { drawn++ },
+		})
+		assert(drawn > 0)
+		let preview = JSON.stringify(f.house.save_state())
+		r.resize(want_room ? 0 : 1000, want_room ? -1000 : 0, 0)
+		assert.equal(f.comps[0].cycles.length, 1)
+		r.resize(want_room ? 0 : 2000, want_room ? -2000 : 0, 0)
+		assert.equal(JSON.stringify(f.house.save_state()), preview)
+		r.stop()
+	}
+	let f = floor([['draw', 0, 0, 3000, 2000, -3000, -2000]])
+	let before = JSON.stringify(f.house.save_state())
+	let p = find_point(f, 0, 0)
+	let r = f.start_resize_seg(p, 0, 0, 1000, 0, 1, 0)
+	r.resize(1000, 0, 0)
+	assert.equal(f.comps[0].cycles.length, 1)
+	let preview = JSON.stringify(f.house.save_state())
+	r.resize(0, 0, 0)
+	assert.equal(JSON.stringify(f.house.save_state()), before)
+	r.resize(1000, 0, 0)
+	assert.equal(JSON.stringify(f.house.save_state()), preview)
+	r.cancel()
+	assert.equal(JSON.stringify(f.house.save_state()), before)
+})
+
+check('resize previews restore openings and dependent objects', () => {
+	let h = house(ctx.house_test_plans.wall_moves)
+	let f = h.floors[0]
+	let before = JSON.stringify(h.save_state())
+	let p = find_point(f, 6000, 0)
+	let r = f.start_resize_seg(p, 6000, 0, 0, 500, 0, 1)
+	r.resize(0, 4000, 0)
+	assert.equal(f.objects.length, 0)
+	assert.equal(h.floors[1].objects.length, 0)
+	assert(find_object(h.ground_objects,
+		{type: 'window', x: 6000, y: 1000}))
+	assert(find_object(h.ground_objects,
+		{type: 'terrace', x: 5000, y: 2000}))
+	let preview = JSON.stringify(h.save_state())
+	r.resize(0, 0, 0)
+	assert.equal(JSON.stringify(h.save_state()), before)
+	r.resize(0, 4000, 0)
+	assert.equal(JSON.stringify(h.save_state()), preview)
+	r.cancel()
+	assert.equal(JSON.stringify(h.save_state()), before)
+	assert.equal(h.undo(), null)
 })
 
 // outlines after moving an exterior wall ------------------------------------
@@ -165,6 +514,210 @@ check('cancelled wall movement restores temporary topology', () => {
 	assert.equal(f.comps[0].ps.length, f.ps.length)
 	assert.equal(f.comps[0].segs.length, f.segs.length)
 	assert.equal(f.house.undo(), null)
+})
+
+check('wall previews rebuild merges and junctions without keeping them', () => {
+	for (let lines of [
+		[[null, [2000, 0], [5000, 0]],
+			[null, [0, 2000], [3000, 2000]]],
+		[[null, [0, 0], [6000, 0]],
+			[null, [3000, 2000], [3000, 4000]]],
+	]) {
+		let f = floor(lines)
+		let before = JSON.stringify(f.house.save_state())
+		let seg = find_seg(f, {is_v: false, axis: 0})
+		let seg_id = seg.id
+		let r = f.start_move_seg(seg)
+		let segs = r.segs
+		r.move(0, 2000, 0)
+		if (lines[1][1][0] == 0) {
+			assert.equal(f.segs.length, 1)
+			assert.equal(r.segs.length, 1)
+			assert(!find_seg(f, {id: seg_id}))
+			assert.equal(f.segs[0].m1, 0)
+			assert.equal(f.segs[0].m2, 5000)
+		} else {
+			assert.equal(f.segs.length, 3)
+			assert.equal(r.segs.length, 2)
+			let p = find_point(f, 3000, 2000)
+			assert.equal(p.segs.length, 3)
+		}
+		let preview = JSON.stringify(f.house.save_state())
+		let spans = JSON.stringify(seg_spans(f))
+		let geometry_no = f.house.roof_geometry_no
+		r.move(0, 2000, 0)
+		assert.equal(f.house.roof_geometry_no, geometry_no)
+		r.move(0, 0, 0)
+		assert.equal(JSON.stringify(f.house.save_state()), before)
+		r.move(0, 2000, 0)
+		assert.equal(r.segs, segs)
+		for (let seg of r.segs)
+			assert(f.segs.includes(seg))
+		assert.equal(JSON.stringify(seg_spans(f)), spans)
+		preview = JSON.stringify(f.house.save_state())
+		r.stop()
+		assert.equal(JSON.stringify(f.house.save_state()), preview)
+		assert(f.house.undo())
+		assert.equal(JSON.stringify(f.house.save_state()), before)
+		assert(f.house.redo())
+		assert.equal(JSON.stringify(f.house.save_state()), preview)
+	}
+})
+
+check('wall feedback draws after a merge, split or room collapse', () => {
+	let source = fs.readFileSync(path.join(sdk,
+		'www/house_plan_editor.js'), 'utf8')
+	let helper = source.slice(source.indexOf('\tfunction last_perp_edge_point('),
+		source.indexOf('\t/// dimensions'))
+	let dims = source.slice(source.indexOf('\t\t// find all affected _|_ edges'),
+		source.indexOf('\t\t// drawing a wall:'))
+	let cursor = source.slice(source.indexOf('\t\t// cursor\n'),
+		source.indexOf('\n\t\t} else if (hit_roof_side)')) + '\n\t\t}'
+	for (let lines of [
+		[[null, [0, 0], [3000, 0]], [null, [0, 2000], [3000, 2000]]],
+		[[null, [0, 0], [6000, 0]], [null, [3000, 2000], [3000, 4000]]],
+		[['draw', 0, 0, 3000, 2000, -3000, -2000]],
+	]) {
+		let f = floor(lines)
+		let seg = find_seg(f, {is_v: false, axis: 0})
+		let r = f.start_move_seg(seg)
+		r.move(0, 2000, 0)
+		assert.equal(r.segs.length, lines[0][2]?.[0] == 6000 ? 2 : 1)
+		for (let seg of r.segs) {
+			assert(f.segs.includes(seg))
+			assert(seg[0] && seg[1])
+		}
+		let drawn_cursor
+		vm.runInNewContext(helper + dims + cursor, {
+			plan: f,
+			move_edit: r,
+			hit_seg: seg,
+			drag_seg: seg,
+			drag_action: 'move_seg',
+			hit_action: 'move_seg',
+			cs: {},
+			show_key_dims: false,
+			show_dims: false,
+			cx: {},
+			view_rotation: 0,
+			round: Math.round,
+			rad: Math.PI / 180,
+			mod: vm.runInContext('mod', ctx),
+			draw_length() {},
+			ui: {set_cursor(cursor) { drawn_cursor = cursor }},
+		})
+		assert.equal(drawn_cursor, 'ns-resize')
+		r.cancel()
+		assert.equal(r.segs.length, 0)
+	}
+})
+
+check('wall previews restore openings and dependent objects on replay', () => {
+	let h = house(ctx.house_test_plans.wall_moves)
+	let f = h.floors[0]
+	let fix = f.fix
+	let fix_n = 0
+	f.fix = function() {
+		fix_n++
+		return fix.call(this)
+	}
+	let before = JSON.stringify(h.save_state())
+	let seg = find_seg(f, {is_v: true, axis: 6000})
+	let r = f.start_move_seg(seg, -2000, 0, 0)
+	r.move(-2000, 0, 0)
+	assert.equal(fix_n, 1)
+	assert.equal(f.objects[0].x, 4000)
+	assert.equal(h.floors[1].objects.length, 0)
+	assert(find_object(h.ground_objects, {type: 'terrace'}))
+	let preview = JSON.stringify(h.save_state())
+	r.move(0, 0, 0)
+	assert.equal(fix_n, 2)
+	assert.equal(JSON.stringify(h.save_state()), before)
+	r.move(-2000, 0, 0)
+	assert.equal(fix_n, 3)
+	assert.equal(JSON.stringify(h.save_state()), preview)
+	r.cancel()
+	assert.equal(fix_n, 4)
+	assert.equal(JSON.stringify(h.save_state()), before)
+	assert.equal(h.undo(), null)
+	r = f.start_move_seg(find_seg(f, {is_v: true, axis: 6000}))
+	r.move(-2000, 0, 0)
+	r.stop()
+	assert.equal(JSON.stringify(h.save_state()), preview)
+	assert(h.undo())
+	assert.equal(JSON.stringify(h.save_state()), before)
+	assert(h.redo())
+	assert.equal(JSON.stringify(h.save_state()), preview)
+})
+
+check('moved walls align their faces with faces in the same space', () => {
+	let f = floor([
+		['draw', 0, 0, 6000, 4000, -6000, -4000],
+		[null, [3000, 0], [3000, 4000]],
+		[null, [1500, 0], [1500, 1000]],
+		[null, [4500, 2000], [5850, 2000]],
+	])
+	// the partition: merged into the stub in its way when its face gets
+	// near the stub's face; the free wall's cap facing the other way is
+	// not an alignment target, but the partition joins it when near.
+	let r = f.start_move_seg(find_seg(f, {is_v: true, axis: 3000}))
+	r.move(-1400, 0)
+	assert.equal(r.segs[0].axis, 1500)
+	assert.equal(r.snap_a, 1540)
+	r.move(1250, 0)
+	assert.equal(r.segs[0].axis, 4250)
+	assert.equal(r.snap_a, null)
+	r.move(1460, 0)
+	assert.equal(r.segs[0].axis, 4500)
+	assert.equal(r.snap_a, 4500)
+	r.cancel()
+	// the free wall: its lower face to the top wall's room face, which
+	// puts it on the top wall's line; its end joins the right wall.
+	r = f.start_move_seg(find_seg(f, {is_v: false, axis: 2000}))
+	r.move(0, 1950)
+	assert.equal(r.segs[0].axis, 4000)
+	assert.equal(r.snap_a, 3960)
+	r.move(-1440, -100)
+	assert.equal(r.segs[0].axis, 1900)
+	assert.equal(r.segs[0].m2, 6000)
+	assert.equal(r.snap_a, null)
+	r.stop()
+	assert(find_seg(f, {is_v: true, axis: 6000, m1: 0, m2: 1900}))
+})
+
+check('walls overlapping walls they are not connected to are flagged', () => {
+	let f = floor([
+		['draw', 0, 0, 6000, 4000, -6000, -4000],
+		[null, [3000, 0], [3000, 4000]],
+		[null, [1000, 2000], [2500, 2000]],
+		[null, [1000, 2050], [2500, 2050]],
+		[null, [-100, -1000], [-100, -120]],
+	])
+	let flagged = []
+	for (let seg of f.segs)
+		if (seg.is_overlapping)
+			flagged.push([seg.is_v, seg.axis, seg.m1, seg.m2])
+	flagged.sort()
+	// the two free walls in the room overlap each other; the stub outside
+	// overlaps only the top-left corner, so both corner walls are flagged.
+	assert.deepEqual(flagged, [
+		[false, 0, 0, 3000],
+		[false, 2000, 1000, 2500],
+		[false, 2050, 1000, 2500],
+		[true, -100, -1000, -120],
+		[true, 0, 0, 4000],
+	])
+	// a partition moved next to the stub above it: their junctions on the
+	// top wall share area, but all of it is the top wall's body.
+	f = floor([
+		['draw', 0, 0, 6000, 4000, -6000, -4000],
+		[null, [2000, -2000], [2000, 4000]],
+	])
+	let r = f.start_move_seg(find_seg(f, {is_v: true, axis: 2000, m1: 0}),
+		30, 0, 0)
+	for (let seg of f.segs)
+		assert(!seg.is_overlapping)
+	r.cancel()
 })
 
 check('new edits discard redo history', () => {
@@ -1184,7 +1737,7 @@ check('objects are saved, loaded and undone with their floor', () => {
 	let h = opening_house([object])
 	let state = h.save_state()
 	assert.equal(JSON.stringify(state.floors[0].objects),
-		JSON.stringify([object]))
+		JSON.stringify([{...object, seg_i: 0}]))
 	assert.equal(state.ground_objects.length, default_n)
 	let h2 = house(state)
 	assert.equal(JSON.stringify(h2.save_state()), JSON.stringify(state))
@@ -1222,7 +1775,8 @@ check('moving a wall moves its objects along', () => {
 		{type: 'door', x: 6000, y: 2000, rot: 90, w: 900},
 	])
 	let f = h.floors[0]
-	let seg = f.objects[0].seg
+	let seg = f.segs[f.objects[0].seg_i]
+	let seg_id = seg.id
 	let s = f.start_move_seg(seg)
 	s.move(0, 500, 0)
 	assert.equal(f.objects[0].y, 500)
@@ -1231,7 +1785,7 @@ check('moving a wall moves its objects along', () => {
 	assert.equal(f.objects[1].y, 2000)
 	s.stop()
 	assert.equal(f.objects.length, 2)
-	assert.equal(f.objects[0].seg, seg)
+	assert.equal(f.segs[f.objects[0].seg_i].id, seg_id)
 	assert(h.undo())
 	assert.equal(f.objects[0].y, 0)
 })
@@ -1247,7 +1801,7 @@ check('dragging an object onto a wall snaps it to the floor, undo back', () => {
 	assert.equal(object.y, 5000)
 	s.move(3000 - x0, 3000 - y0, 200) // in the room, off the walls.
 	assert.equal(f.objects.length, 1)
-	assert(!object.seg)
+	assert.equal(object.seg_i, null)
 	assert.equal(object.y, 3000)
 	s.move(3000 - x0, 120 - y0, 200)
 	assert.equal(f.objects.length, 1)
@@ -1282,10 +1836,108 @@ check('an opening turned onto a crossing wall stays on it', () => {
 	s.cancel()
 })
 
+check('opening boxes follow wall faces through turns, moves and resizing',
+() => {
+	let lines = [
+		rect_lines(0, 0, 6000, 4000),
+		[null, [3000, 0], [3000, 4000]],
+		[null, [0, 2000], [6000, 2000]],
+		[null, [6000, 4000], [9000, 4000]],
+		[null, [0, -3000], [0, 0]],
+		[null, [10000, 0], [10000, 4000]],
+		[null, [10000, 6000], [14000, 6000]],
+	]
+	let walls = [
+		[1500, 0, false, -140, 40],
+		[1500, 4000, false, 3960, 4140],
+		[0, 1000, true, -140, 40],
+		[6000, 1000, true, 5960, 6140],
+		[3000, 1000, true, 2960, 3040],
+		[1500, 2000, false, 1960, 2040],
+		[7500, 4000, false, 3960, 4140],
+		[0, -1500, true, -140, 40],
+		[10000, 2000, true, 9910, 10090],
+		[12000, 6000, false, 5910, 6090],
+	]
+	for (let type of ['window', 'door']) {
+		for (let turn of [0, 180]) {
+			let objects = []
+			for (let [x, y, is_v] of walls)
+				objects.push({
+					type,
+					x: is_v ? x : x - 300,
+					y: is_v ? y - 300 : y,
+					rot: turn + (is_v ? 90 : 0),
+					w: 600,
+				})
+			let h = house({floors: [{lines, objects}]})
+			let f = h.floors[0]
+			assert.equal(f.objects.length, walls.length)
+			for (let i = 0; i < walls.length; i++) {
+				let object = f.objects[i]
+				let [x, y, is_v, a1, a2] = walls[i]
+				let expected = is_v ? [a1, y - 300, a2, y + 300]
+					: [x - 300, a1, x + 300, a2]
+				assert.deepEqual(Array.from(h.get_object_box(f, object, [])),
+					expected)
+				let local_box = h.object_types[type].local_box(f, object, [])
+				assert.deepEqual(Array.from(local_box), [0, 0, 600, a2 - a1])
+				for (let lx of [0, 600])
+					for (let ly of [0, a2 - a1]) {
+						let [px, py] = h.object_to_plan(f, object, lx, ly,
+							ctx.Math3D.v2())
+						assert(px == expected[0] || px == expected[2])
+						assert(py == expected[1] || py == expected[3])
+					}
+			}
+			let state = JSON.stringify(h.save_state())
+			f.fix()
+			assert.equal(JSON.stringify(h.save_state()), state)
+			assert.equal(JSON.stringify(house(JSON.parse(state)).save_state()),
+				state)
+
+			let object = f.objects[0]
+			let [cx, cy] = box_centre(h, f, object)
+			let move = f.start_move_object(object)
+			move.move(6050 - cx, 3000 - cy, 0)
+			assert.equal(object.x, 6000)
+			assert.equal(object.y, 2700)
+			assert.deepEqual(box_centre(h, f, object), [6050, 3000])
+			move.move(8000 - cx, 8000 - cy, 0)
+			assert.equal(object.seg_i, null)
+			assert(h.ground_objects.includes(object))
+			assert.deepEqual(box_centre(h, f, object), [8000, 8000])
+			move.move(3000 - cx, 3000 - cy, 0)
+			assert.equal(object.x, 3000)
+			assert.equal(object.y, 2700)
+			assert.deepEqual(box_centre(h, f, object), [3000, 3000])
+			move.stop()
+			let state1 = JSON.stringify(h.save_state())
+			assert(h.undo())
+			assert.equal(JSON.stringify(h.save_state()), state)
+			assert(h.redo())
+			assert.equal(JSON.stringify(h.save_state()), state1)
+
+			object = find_object(f.objects, {x: 3000, y: 2700})
+			let fixed = Array.from(h.object_to_plan(f, object, 0, 40,
+				ctx.Math3D.v2()))
+			let [ux, uy] = h.object_vector_to_plan(object, 1, 0, ctx.Math3D.v2())
+			let resize = f.start_resize_object(object, 1)
+			resize.resize(200 * ux, 200 * uy, 0, true)
+			assert.equal(object.w, 800)
+			assert.deepEqual(Array.from(h.object_to_plan(f, object, 0, 40,
+				ctx.Math3D.v2())), fixed)
+			resize.stop()
+			assert(h.undo())
+			assert.equal(JSON.stringify(h.save_state()), state1)
+		}
+	}
+})
+
 check('deleting a wall moves its objects to the ground, undo back', () => {
 	let h = opening_house([{type: 'window', x: 3000, y: 0, rot: 0, w: 1200}])
 	let f = h.floors[0]
-	f.delete_seg(f.objects[0].seg)
+	f.delete_seg(f.segs[f.objects[0].seg_i])
 	assert.equal(f.objects.length, 0)
 	assert.equal(h.ground_objects.length, default_n + 1)
 	assert(h.undo())
@@ -1312,7 +1964,7 @@ check('furniture rests its snapping face against the wall it is near', () => {
 	assert.equal(object.y, 40) // the head against the north face at 40.
 	assert.equal(object.x, 2300)
 	assert(object.on_floor)
-	assert(!object.seg)
+	assert.equal(object.seg_i, null)
 })
 
 check('furniture goes to the ground only when clear of the house', () => {

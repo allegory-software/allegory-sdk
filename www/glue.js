@@ -330,7 +330,7 @@ let str = String
 
 // math ----------------------------------------------------------------------
 
-let inf = Infinity
+let inf = 1/0
 let floor = Math.floor // rounds towards -1/0
 let ceil = Math.ceil
 let round = Math.round
@@ -459,7 +459,7 @@ function check(v, ...args) {
 	return v
 }
 
-window.DEBUG_LOG = 1
+window.DEBUG_LOG = 0
 
 function log(...args) {
 	if (!DEBUG_LOG) return

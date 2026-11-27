@@ -13,7 +13,7 @@ const {
 
 const {bbox2, poly2, v2, mat3} = Math3D
 
-G.DEBUG_PLAN = 0
+G.DEBUG_PLAN = 1
 G.DEBUG_PLAN_LOAD = 0
 
 const PLAN_VERSION = 1
@@ -103,6 +103,7 @@ function house_plan(t) {
 				y: snap_length(object.y),
 				rot: object.rot,
 				w: snap_length(object.w ?? object_type.w),
+				seg_i: object.seg_i ?? null,
 			}
 			for (let name in object_type.fields) {
 				let value = object[name] ?? object_type.fields[name]
@@ -170,11 +171,19 @@ function house_plan(t) {
 
 	// the floor above's objects depend on this floor (terraces): placed
 	// again, and part of the edit.
-	function commit_edit(floor) {
+	function finish_edit(floor) {
 		assert(edit0)
 		floor.fix_objects(true)
 		let floor1 = house.floors[floor.i+1]
 		floor1?.fix_objects()
+		commit_edit(floor)
+	}
+
+	// end the edit: push it on the undo stack if it changed the floor, the
+	// ground objects or the floor above's objects. Objects are not placed.
+	function commit_edit(floor) {
+		assert(edit0)
+		let floor1 = house.floors[floor.i+1]
 		if (json(floor.save_state()) != json(edit0)
 			|| json(copy_objects(house.ground_objects))
 				!= json(edit0_ground_objects)
@@ -202,7 +211,9 @@ function house_plan(t) {
 		return bb
 	}
 
-	function snap_lines_for(v, exclude_seg, for_grid) {
+	// the x (v) or y coordinates of all floors' points; for the grid: of all
+	// face outlines and object boxes.
+	function snap_lines_for(v, for_grid) {
 		let mi = v ? 0 : 1
 		let ms = []
 		for (let floor of house.floors) {
@@ -217,13 +228,17 @@ function house_plan(t) {
 				}
 			} else {
 				for (let p of floor.ps) {
-					if (exclude_seg && (exclude_seg[0] == p || exclude_seg[1] == p))
-						continue
 					let m = p[mi]
 					ms.push(m)
 				}
 			}
 		}
+		return make_snap_lines(v, ms)
+	}
+
+	// sort and dedupe coordinates ms and add ms.snap(m, snap_d), which returns
+	// the nearest coordinate within snap_d of m, or undefined.
+	function make_snap_lines(v, ms) {
 		ms.sort((m1, m2) => m1 - m2)
 		uniq_sorted(ms)
 
@@ -285,7 +300,7 @@ function house_plan(t) {
 			rot: rotation in degrees, from 0 up to but not including 360.
 			     Use multiples of 90, or an additional 45 for a corner chair.
 			w: width in millimetres, for types that have a width.
-			seg: the wall segment containing the opening, or null. Not saved.
+			seg_i: the index in floor.segs of the opening's wall, or null.
 			side_x: the vertical room side that the object snapped to, or null.
 			side_y: the horizontal room side that the object snapped to, or
 			     null. The placement functions set these fields. Neither is
@@ -315,6 +330,7 @@ function house_plan(t) {
 		let roof_geometry // floor.make_roof_geometry()'s result
 		let roof_geometry_no // house.roof_geometry_no of roof_geometry
 		let move_box = [0, 0, 0, 0] // [x1, y1, x2, y2] of the moved object
+		let wall_rects = [] // [x1, y1, x2, y2, ...] wall bodies, then junctions
 
 		floor.room_sides = [] // [[dir, c, m1, m2], ...] free space on the left
 
@@ -334,7 +350,7 @@ function house_plan(t) {
 			for (let object of objects)
 				if (!connects_below_only
 					|| object_types[object.type].connects_below)
-					object.seg = null
+					object.seg_i = null
 			let i = 0
 			while (i < objects.length) {
 				let object = objects[i]
@@ -359,26 +375,144 @@ function house_plan(t) {
 
 		//// WALLS AND EDGES ---------------------------------------------------
 
-		// the faces of the walls along cycle c, offset by d: on each seg, the
-		// across coordinate of the face on the side that c walks: seg.wall_a1
-		// (the lower one) or seg.wall_a2; on each point, the largest offset
-		// around it.
-		function set_cycle_offsets(c, d) {
-			let n = c.length
-			for (let i = 0; i < n; i++) {
-				let p0 = c[i]
-				let p1 = c[(i+1) % n]
+		// the cycle on the lower or the upper side of seg (across its axis).
+		function get_face_cycle(seg, is_lower) {
+			let is_a1 = seg.is_v ? seg[1][1] < seg[0][1]
+				: seg[1][0] > seg[0][0]
+			return is_lower == is_a1 ? seg.cycle1 : seg.cycle2
+		}
+
+		// set seg.wall_a1 and seg.wall_a2, the across coordinates of each seg's
+		// lower and upper face, from the spaces on its two sides: a room face is
+		// int_wall_thickness/2 from the line, an outside face of an exterior
+		// wall is the rest of ext_wall_thickness. A wall with outside on both
+		// sides is centred, or flush with the exterior walls of its run (the
+		// segs connected end to end on one line) when they all face outside on
+		// the same side.
+		function set_wall_faces() {
+			let segs = floor.segs
+			let o_int  = house.int_wall_thickness / 2
+			let o_ext  = house.ext_wall_thickness - o_int
+			let o_open = house.ext_wall_thickness / 2
+			let i = 0
+			while (i < segs.length) {
+				let i0 = i
+				let has_lower_outside = false
+				let has_upper_outside = false
+				do {
+					let seg = segs[i]
+					let c1 = get_face_cycle(seg, true)
+					let c2 = get_face_cycle(seg, false)
+					let in_room1 = !c1.outer || c1.comp.inside
+					let in_room2 = !c2.outer || c2.comp.inside
+					if (in_room1 != in_room2) {
+						has_lower_outside ||= !in_room1
+						has_upper_outside ||= in_room1
+					}
+					i++
+					let next = segs[i]
+					if (!next)
+						break
+					if (next.is_v != seg.is_v)
+						break
+					if (next.axis != seg.axis)
+						break
+					if (next.p1 != seg.p2)
+						break
+				} while (1)
+				for (let j = i0; j < i; j++) {
+					let seg = segs[j]
+					let c1 = get_face_cycle(seg, true)
+					let c2 = get_face_cycle(seg, false)
+					let in_room1 = !c1.outer || c1.comp.inside
+					let in_room2 = !c2.outer || c2.comp.inside
+					let o1 = o_int
+					let o2 = o_int
+					if (!in_room1 && !in_room2) {
+
+						o1 = o_open
+						o2 = o_open
+						if (has_lower_outside && !has_upper_outside) {
+							o1 = o_ext
+							o2 = o_int
+						} else if (has_upper_outside && !has_lower_outside) {
+							o1 = o_int
+							o2 = o_ext
+						}
+
+					} else {
+						if (!in_room1) o1 = o_ext
+						if (!in_room2) o2 = o_ext
+					}
+					seg.wall_a1 = seg.axis - o1
+					seg.wall_a2 = seg.axis + o2
+				}
+			}
+		}
+
+		// the offset of edge p0-p1 of a cycle passed to poly2.offset(): the
+		// distance from the seg line to the face on the side that the cycle
+		// walks. Also updates p0.max_offset.
+		function set_cycle_offset(p0, p1) {
+			for (let seg of p0.segs) {
+				if (seg[0] != p1 && seg[1] != p1)
+					continue
+				// walking up or right: the lower face.
+				let is_a1 = seg.is_v ? p1[1] < p0[1] : p1[0] > p0[0]
+				let d = is_a1 ? seg.wall_a1 - seg.axis : seg.axis - seg.wall_a2
 				p0.max_offset = max(p0.max_offset, abs(d))
-				for (let seg of p0.segs) {
-					if (seg[0] != p1 && seg[1] != p1)
+				return d
+			}
+		}
+
+		// set seg.is_overlapping on each seg whose body or end junction shares
+		// area with the body or junction of a wall that it is not connected to.
+		// touching faces do not count.
+		function check_wall_overlaps() {
+			let segs = floor.segs
+			let ps = floor.ps
+			let seg_n = segs.length
+			for (let i = 0; i < seg_n; i++) {
+				let seg = segs[i]
+				seg.is_overlapping = false
+				wall_rects[4*i+0] = seg.is_v ? seg.wall_a1 : seg.wall_m1
+				wall_rects[4*i+1] = seg.is_v ? seg.wall_m1 : seg.wall_a1
+				wall_rects[4*i+2] = seg.is_v ? seg.wall_a2 : seg.wall_m2
+				wall_rects[4*i+3] = seg.is_v ? seg.wall_m2 : seg.wall_a2
+			}
+			let rect_n = seg_n + ps.length
+			for (let i = 0; i < rect_n; i++) {
+				let ax1 = wall_rects[4*i+0]
+				let ay1 = wall_rects[4*i+1]
+				let ax2 = wall_rects[4*i+2]
+				let ay2 = wall_rects[4*i+3]
+				let a_segs = i < seg_n ? segs : ps[i - seg_n].segs
+				let ai1 = i < seg_n ? i : 0
+				let ai2 = i < seg_n ? i + 1 : a_segs.length
+				pairs:
+				for (let j = i + 1; j < rect_n; j++) {
+					let bx1 = wall_rects[4*j+0]
+					let by1 = wall_rects[4*j+1]
+					let bx2 = wall_rects[4*j+2]
+					let by2 = wall_rects[4*j+3]
+					if (ax2 <= bx1 || bx2 <= ax1 || ay2 <= by1 || by2 <= ay1)
 						continue
-					// walking up or right: the lower face.
-					let is_a1 = seg.is_v ? p1[1] < p0[1] : p1[0] > p0[0]
-					if (is_a1)
-						seg.wall_a1 = seg.axis + d
-					else
-						seg.wall_a2 = seg.axis - d
-					break
+					let b_segs = j < seg_n ? segs : ps[j - seg_n].segs
+					let bi1 = j < seg_n ? j : 0
+					let bi2 = j < seg_n ? j + 1 : b_segs.length
+					for (let ai = ai1; ai < ai2; ai++) {
+						let a = a_segs[ai]
+						for (let bi = bi1; bi < bi2; bi++) {
+							let b = b_segs[bi]
+							if (a[0] == b[0] || a[0] == b[1]
+								|| a[1] == b[0] || a[1] == b[1])
+								continue pairs
+						}
+					}
+					for (let ai = ai1; ai < ai2; ai++)
+						a_segs[ai].is_overlapping = true
+					for (let bi = bi1; bi < bi2; bi++)
+						b_segs[bi].is_overlapping = true
 				}
 			}
 		}
@@ -388,24 +522,49 @@ function house_plan(t) {
 			let t0 = profile_time()
 			wall_geometry = null
 
-			for (let p of floor.ps)
+			set_wall_faces()
+
+			// on each seg, the along coordinates seg.wall_m1 < seg.wall_m2 of
+			// the wall that no perpendicular wall at its ends covers, and the
+			// junction rect of each point after the body rects.
+			let r = 4 * floor.segs.length
+			for (let p of floor.ps) {
 				p.max_offset = 0
+				let x1 = p[0]
+				let x2 = p[0]
+				let y1 = p[1]
+				let y2 = p[1]
+				for (let seg of p.segs) {
+					if (seg.is_v) {
+						x1 = max(x1, seg.wall_a2)
+						x2 = min(x2, seg.wall_a1)
+					} else {
+						y1 = max(y1, seg.wall_a2)
+						y2 = min(y2, seg.wall_a1)
+					}
+				}
+				for (let seg of p.segs) {
+					if (seg.p1 == p)
+						seg.wall_m1 = seg.is_v ? y1 : x1
+					else
+						seg.wall_m2 = seg.is_v ? y2 : x2
+				}
+				wall_rects[r+0] = x2
+				wall_rects[r+1] = y2
+				wall_rects[r+2] = x1
+				wall_rects[r+3] = y1
+				r += 4
+			}
+			check_wall_overlaps()
 			let room_sides = floor.room_sides
 			let side_n = 0
-
-			let t_int = house.int_wall_thickness
-			let t_ext = house.ext_wall_thickness
-			let o_int = t_int / 2
-			let o_ext = t_ext - o_int
 
 			for (let comp of floor.comps) {
 				for (let c of comp.cycles) {
 					c.invalidate()
 					let edges = poly2()
 					edges.get_point = poly_get_point
-					let d = c.outer ? (c.comp.inside ? -o_int : -o_ext) : -o_int
-					c.edges = c.offset(d, edges)
-					set_cycle_offsets(c, d)
+					c.edges = c.offset(set_cycle_offset, edges)
 
 					// the faces of an inner cycle or of an island face a room.
 					if (!c.outer || c.comp.inside) {
@@ -419,20 +578,6 @@ function house_plan(t) {
 				}
 			}
 			room_sides.length = side_n
-
-			// on each seg, the along coordinates seg.wall_m1 < seg.wall_m2 of
-			// the wall that no perpendicular wall at its ends covers.
-			for (let seg of floor.segs) {
-				let is_v = seg.is_v
-				seg.wall_m1 = seg.m1
-				seg.wall_m2 = seg.m2
-				for (let seg1 of seg[seg.i1].segs)
-					if (seg1.is_v != is_v)
-						seg.wall_m1 = max(seg.wall_m1, seg1.wall_a2)
-				for (let seg1 of seg[seg.i2].segs)
-					if (seg1.is_v != is_v)
-						seg.wall_m2 = min(seg.wall_m2, seg1.wall_a1)
-			}
 
 			// compute the level plan bbox now that we have outer skins.
 			floor.bb.reset()
@@ -938,14 +1083,14 @@ function house_plan(t) {
 				floor.roof.edge_points.push(edge_point)
 			}
 			house.roof_geometry_no++
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		floor.remove_edge_point = function(edge_point) {
 			begin_edit(floor)
 			remove_value(floor.roof.edge_points, edge_point)
 			house.roof_geometry_no++
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		// the line or point where the faces from make_roof_faces() meet:
@@ -958,7 +1103,7 @@ function house_plan(t) {
 					if (side.edge_point)
 						side.edge_point.pitch = null
 			house.roof_geometry_no++
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		// move the eave side outward or inward. a gable: all gables by the
@@ -1207,7 +1352,9 @@ function house_plan(t) {
 			}
 		}
 
-		floor.load_state = function(state) {
+		// load a save_state() state without fix(): cycles, faces and objects
+		// placement are not rebuilt.
+		function load_state(state) {
 			floor.fixed_h = state.h
 			floor.h = state.h ?? house.floor_h
 			fix_floor_heights()
@@ -1216,6 +1363,10 @@ function house_plan(t) {
 			snap_points()
 			floor.objects = copy_objects(state.objects)
 			floor.roof = copy_roof(state.roof)
+		}
+
+		floor.load_state = function(state) {
+			load_state(state)
 			floor.fix()
 		}
 
@@ -1282,13 +1433,25 @@ function house_plan(t) {
 
 		//// EDIT HISTORY ------------------------------------------------------
 
-		function cancel_edit() {
+		// put back the floor, the ground objects and the floor above's objects
+		// from begin_edit(), without fix(), keeping the edit open. Returns the
+		// floor above, whose objects the caller places again.
+		function restore_edit() {
 			assert(edit0)
-			let state = edit0
-			let ground_objects = edit0_ground_objects
+			load_state(edit0)
+			house.ground_objects = copy_objects(edit0_ground_objects)
+			let floor1 = house.floors[floor.i+1]
+			if (floor1)
+				floor1.objects = copy_objects(edit0_floor1_objects)
+			return floor1
+		}
+
+		// restore the state from begin_edit(), rebuild it once, close the edit.
+		function cancel_edit() {
+			let floor1 = restore_edit()
+			floor.fix()
+			floor1?.fix_objects()
 			edit0 = null
-			floor.load_state(state)
-			house.ground_objects = ground_objects
 		}
 
 		//// OBJECTS -----------------------------------------------------------
@@ -1332,7 +1495,6 @@ function house_plan(t) {
 		// put it in its list: on the floor: the floor's, else the ground's.
 		function place_object(object, snap_d, snap_margin) {
 			let objects0 = object.on_floor ? floor.objects : house.ground_objects
-			object.seg = null
 			place_object_on_floor(object, snap_d, snap_margin)
 			let objects = object.on_floor ? floor.objects : house.ground_objects
 			if (objects != objects0) {
@@ -1349,7 +1511,7 @@ function house_plan(t) {
 		}
 
 		function stop_edit() {
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		// the closed rect x1, y1, x2, y2 shares a point with the area that one
@@ -1440,7 +1602,7 @@ function house_plan(t) {
 			let objects = object.on_floor ? floor.objects : house.ground_objects
 			remove_value(objects, object)
 			fix_walls_and_rooms(object)
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		// change an object with fn(object), which is on this floor or on the
@@ -1449,7 +1611,7 @@ function house_plan(t) {
 			begin_edit(floor)
 			fn(object)
 			fix_walls_and_rooms(object)
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		// add an object from a save_object() state, its box centre at (x, y)
@@ -1464,7 +1626,7 @@ function house_plan(t) {
 			begin_edit(floor)
 			push_object(house.ground_objects, object)
 			move_object(object, x, y, snap_d)
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		//// SEGMENT DELETION --------------------------------------------------
@@ -1473,68 +1635,18 @@ function house_plan(t) {
 			begin_edit(floor)
 			floor.rem_seg(seg)
 			floor.fix()
-			commit_edit(floor)
+			finish_edit(floor)
 		}
 
 		//// PLAN VIEW UI OPS --------------------------------------------------
 
-		// Find and fix the the cycles that contain the sequence (p0,p1,p2) or (p2,p1,p0).
-		// If (p0,p1,p2) is found then the cycle is to the left of the sequence if it's an inner cycle.
-		// If (p2,p1,p0) is found then the cycle is to the right of the sequence if it's an inner cycle.
-		// It's the opposite if it's an outer cycle.
-		// The same cycle will contain the sequence twice (once as is once in reverse)
-		// if the sequence is (part of) a filament.
-		// NOTE: replacing a point in the cycle (instead of always adding one) makes the cycle
-		// technically invalid (as it's skipping a point) but we do it to keep the offset edge
-		// stable at that corner while dragging the segment.
-		function fix_cycle(c, i, fw, action, new_p) {
-			if (action == 'replace') {
-				log('cycle point replaced:', c.id, '/', i, ':', c[i].id, '->', new_p.id)
-				c[i] = new_p
-			} else if (action == 'insert') {
-				i = fw ? i : i+1 // insert point in the cycle array
-				log('cycle point inserted:', c.id, '/', i, '(before ', c[i] ? c[i].id : 'end','):', new_p.id)
-				insert(c, i, new_p)
-			}
-		}
-		function fix_cycles_containing(p0, p1, p2, action, new_p) {
-			push_log('fix all cycles containing (', p0.id, p1.id, p2.id, ':', action, 'with', new_p.id)
-			for (let comp of floor.comps)
-				for (let c of comp.cycles) {
-					let i0 = 0
-					while (1) {
-						let i = c.indexOf(p1, i0)
-						if (i == -1)
-							break
-						let fp0 = c[mod(i-1, c.length)]
-						let fp2 = c[mod(i+1, c.length)]
-						if (fp0 == p0 && fp2 == p2) fix_cycle(c, i, 1, action, new_p)
-						if (fp0 == p2 && fp2 == p0) fix_cycle(c, i, 0, action, new_p)
-						i0 = i+1
-					}
-				}
-			pop_log()
-		}
-
 		// colinear segs directly end-to-end tied to the segment we want to move
 		// must be separated by addidng a _|_ seg in between so they're not dragged along.
-		// NOTE: do not deduplicate points after this!
-		function detach_seg_at(seg, i, p00) {
+		// Keep coincident points separate until the move is applied.
+		function detach_seg_at(seg, i) {
 			push_log('detach seg:', seg.id)
 			let p  = seg[i]
-			let p0 = seg[1-i]
 			let new_p = floor.add_point(p[0], p[1])
-
-			// each side of (p0,p) needs a different kind of fixing depending on
-			// whether there's a _|_ seg at the separation point on that side or not.
-			if (p.adj.length > 2) {
-				for (let cw = 0; cw <= 1; cw++) {
-					let p1 = floor.next_adj(p0, p, cw, 1)
-					fix_cycles_containing(p0, p, p1 ?? p00, p1 ? 'replace' : 'insert', new_p)
-				}
-			} else { // no _|_ segs on the sides.
-				fix_cycles_containing(p0, p, p00, 'insert', new_p)
-			}
 
 			floor.set_seg_point(seg, i, new_p, 1)
 			let new_seg = floor.add_seg(p, new_p)
@@ -1559,9 +1671,9 @@ function house_plan(t) {
 			let seg1 = opposite_seg(seg, i)
 			if (!seg1) return
 			let p = seg[i]
-			if (seg1[0] == p) detach_seg_at(seg1, 0, seg[1-i])
+			if (seg1[0] == p) detach_seg_at(seg1, 0)
 			else
-			if (seg1[1] == p) detach_seg_at(seg1, 1, seg[1-i])
+			if (seg1[1] == p) detach_seg_at(seg1, 1)
 		}
 		function detach_colinear_segs(seg) {
 			detach_opposite_seg(seg, 0)
@@ -1572,53 +1684,147 @@ function house_plan(t) {
 			return !(am2 <= bm1 || bm2 <= am1)
 		}
 
-		function seg_move_bump_limit(seg, sign) {
+		// add to segs the floor's segs on line a (vertical if v) that overlap
+		// m1..m2 along it.
+		function add_line_segs(segs, v, a, m1, m2) {
+			for (let seg of floor.segs) {
+				if (seg.is_v != v)
+					continue
+				if (seg.axis != a)
+					continue
+				if (segs_overlap(seg.m1, seg.m2, m1, m2))
+					segs.push(seg)
+			}
+		}
+
+		// [line, face] of the nearest wall of graph g in the way of seg moving
+		// across toward sign: its line and its face toward seg. For a
+		// perpendicular wall both are its nearest end (its flat cap).
+		// [sign * 1/0, sign * 1/0] if there is none.
+		function seg_move_bump_limit(g, seg, sign) {
 			let v = seg.is_v
 			let a = seg.axis
 			let min_a1 = sign * 1/0
+			let min_face = sign * 1/0
 			let s_m1 = seg.m1
 			let s_m2 = seg.m2
-			for (let seg1 of floor.segs) {
+			for (let seg1 of g.segs) {
 				let s1_m1 = seg1.m1
 				let s1_m2 = seg1.m2
 				let a1 = seg1.axis
+				let face = sign < 0 ? seg1.wall_a2 : seg1.wall_a1
 				if (seg1.is_v != v) {
 					let closest_m = sign < 0 ? max(s1_m1, s1_m2) : min(s1_m1, s1_m2)
 					s1_m1 = a1
 					s1_m2 = a1
 					a1 = closest_m
+					face = closest_m
 				}
 				if (sign * a1 > sign * a && sign * a1 < sign * min_a1) {
 					if (segs_overlap(s_m1, s_m2, s1_m1, s1_m2)) {
 						min_a1 = a1
+						min_face = face
 					}
 				}
 			}
-			return min_a1
+			return [min_a1, min_face]
 		}
-		function seg_resize_bump_limit(seg, p, sign) {
-			let v = seg.is_v
+
+		// the nearest seg of graph g perpendicular to a seg through point p
+		// (vertical if v), beyond p in the direction sign along it: the wall
+		// that stops a wall end at p. Returns undefined if there is none.
+		function seg_resize_bump_limit(g, v, p, sign) {
 			let a = p[v ? 1 : 0]
 			let m = p[v ? 0 : 1]
 			let min_a1 = sign * 1/0
-			for (let seg1 of floor.segs) {
+			let min_seg
+			for (let seg1 of g.segs) {
 				if (seg1.is_v != v) {
 					let a1 = seg1.axis
 					if (sign * a1 > sign * a && sign * a1 < sign * min_a1) {
 						let m1 = seg1.m1
 						let m2 = seg1.m2
-						if (m >= m1 && m <= m2)
+						if (m >= m1 && m <= m2) {
 							min_a1 = a1
+							min_seg = seg1
+						}
 					}
 				}
 			}
-			return min_a1
+			return min_seg
 		}
-		function snap_seg(a, min_a, max_a, snap_lines, s, snap_d) {
-			a = clamp(a, min_a, max_a)
-			let sa = snap_lines.snap(a, snap_d)
-			s.snap_a = sa ?? null
-			return snap_length(sa ?? a)
+
+		// the inner cycle (room) whose faces cycle c's faces look at, or null
+		// for outside. c is an inner cycle, an island's outer cycle, or a root
+		// outer cycle.
+		function get_room_cycle(c) {
+			return c?.outer ? c.comp.parent_cycle : c
+		}
+
+		// the face coordinates across axis v toward rooms c1 and c2 (null:
+		// outside) of graph g, for alignment snapping: the faces of the room
+		// and of its islands, or the outlines of the root comps. dir 1 or -1
+		// keeps only faces with their space on that side; 0 keeps all. Edges
+		// between the points exclude_p_id1 and exclude_p_id2 (the moving wall)
+		// are skipped.
+		function room_snap_lines(g, v, c1, c2, dir,
+			exclude_p_id1, exclude_p_id2) {
+			let ms = []
+			let mi = v ? 0 : 1
+
+			function add_ring(ring) {
+				for (let i = 0, n = ring.length; i < n; i++) {
+					let p1 = ring[i]
+					let p2 = ring[(i+1) % n]
+					if (p1[mi] != p2[mi])
+						continue
+					if (p1[1-mi] == p2[1-mi])
+						continue
+					let p_id1 = p1.p.id
+					let p_id2 = p2.p.id
+					if ((p_id1 == exclude_p_id1 || p_id1 == exclude_p_id2)
+						&& (p_id2 == exclude_p_id1 || p_id2 == exclude_p_id2))
+						continue
+					// the space is on the (dy, -dx) side of every face edge.
+					let space_d = mi ? p1[0] - p2[0] : p2[1] - p1[1]
+					if (dir * space_d < 0)
+						continue
+					ms.push(p1[mi])
+				}
+			}
+
+			function add_cycle(c) {
+				if (c)
+					add_ring(c.edges)
+				for (let comp of c ? c.islands : g)
+					add_ring(comp.outer_cycle.edges)
+			}
+
+			add_cycle(c1)
+			if (c2 != c1)
+				add_cycle(c2)
+			return make_snap_lines(v, ms)
+		}
+
+		// snap a wall at line a: its lower face at a - o1 to lines1 or its
+		// upper face at a + o2 to lines2, whichever is closer. Sets s.snap_a
+		// to the snapped face or null; returns the wall's line.
+		function snap_wall_faces(a, o1, o2, lines1, lines2, s, snap_d) {
+			let a1 = a - o1
+			let a2 = a + o2
+			let sa1 = lines1.snap(a1, snap_d)
+			let sa2 = lines2.snap(a2, snap_d)
+			if (sa1 != null && sa2 != null)
+				if (abs(sa1 - a1) <= abs(sa2 - a2))
+					sa2 = null
+				else
+					sa1 = null
+			s.snap_a = sa1 ?? sa2 ?? null
+			if (sa1 != null)
+				return snap_length(sa1 + o1)
+			if (sa2 != null)
+				return snap_length(sa2 - o2)
+			return snap_length(a)
 		}
 
 		// find the seg in the left, right, top, bottom side around p.
@@ -1631,49 +1837,106 @@ function house_plan(t) {
 					return seg
 		}
 
-		function start_move_seg(seg) {
+		// start moving seg and move it by (dx, dy) before returning.
+		function start_move_seg(seg0, dx, dy, snap_d) {
 
-			push_log('START MOVE SEG:', seg.id)
+			push_log('START MOVE SEG:', seg0.id)
 
 			begin_edit(floor)
-			detach_colinear_segs(seg)
 
 			pop_log()
 
-			let move_freely = seg[0].segs.length == 1 && seg[1].segs.length == 1
-			let seg0 = seg.clone()
-			let min_a = seg_move_bump_limit(seg, -1)
-			let max_a = seg_move_bump_limit(seg,  1)
-			let snap_lines = snap_lines_for(seg.is_v, move_freely && seg)
-			let v = seg0.is_v
-			let m_snap_lines = move_freely && snap_lines_for(!seg.is_v, seg)
-
-			// the objects on the seg move with it.
-			let riders = [] // [{object:, x:, y:}, ...] x, y: at the start
-			for (let object of floor.objects)
-				if (object.seg == seg)
-					riders.push({object: object, x: object.x, y: object.y})
+			// the built floor at the start, kept for the queries of the drag.
+			let floor0 = plane_graph().swap(floor)
 
 			let s = {
-				snap_a: undefined, // coordinate|null: unsnapped|undefined: free
-				snap_v: snap_lines.v,
+				segs: [seg0], // [seg1, ...] the moved wall's segs after fix()
+				snap_a: undefined, // coordinate|null: unsnapped
+				snap_v: seg0.is_v, // the snap guide is vertical
 			}
 
-			s.move = function(dx, dy, snap_d = 200) {
+			// both ends free: the ends snap along, moving the whole wall.
+			let is_free_wall = seg0[0].segs.length == 1 && seg0[1].segs.length == 1
+			// the lines that stop the move across and their faces toward seg.
+			let [min_a, min_face] = seg_move_bump_limit(floor0, seg0, -1)
+			let [max_a, max_face] = seg_move_bump_limit(floor0, seg0,  1)
+			let v = seg0.is_v
+			let o1 = seg0.axis - seg0.wall_a1 // line to lower face
+			let o2 = seg0.wall_a2 - seg0.axis // line to upper face
+			let p_id1 = seg0[0].id
+			let p_id2 = seg0[1].id
+			let c1 = get_room_cycle(get_face_cycle(seg0, true)) // lower room
+			let c2 = get_room_cycle(get_face_cycle(seg0, false)) // upper room
+			// alignment targets of the lower and the upper face, and of the
+			// m1 and the m2 end caps of a free wall.
+			let snap_lines1 = room_snap_lines(floor0, v, c1, c1, -1, p_id1, p_id2)
+			let snap_lines2 = room_snap_lines(floor0, v, c2, c2,  1, p_id1, p_id2)
+			let m1_snap_lines = is_free_wall
+				&& room_snap_lines(floor0, !v, c1, c1, -1, p_id1, p_id2)
+			let m2_snap_lines = is_free_wall
+				&& room_snap_lines(floor0, !v, c1, c1,  1, p_id1, p_id2)
+			let end_p = [] // [x, y] scratch: a free wall's end
 
-				let dm = v ? dy : dx
-				let da = v ? dx : dy
+			let seg_id = seg0.id
+			let seg_i = floor0.segs.indexOf(seg0) // kept by restore_edit()
+			let dx0 // the last move() input
+			let dy0
+			let snap_d0
 
-				if (move_freely) {
+			// the line of the wall in front of a free wall's end at m (toward
+			// sign), if the end is within snap_d of that wall's face.
+			function get_join_line(m, a, sign, snap_d) {
+				end_p[v ? 0 : 1] = a
+				end_p[v ? 1 : 0] = m
+				let seg1 = seg_resize_bump_limit(floor0, v, end_p, sign)
+				if (!seg1)
+					return
+				let face = sign < 0 ? seg1.wall_a2 : seg1.wall_a1
+				if (abs(m - face) <= snap_d)
+					return seg1.axis
+			}
 
-					let a = seg0.axis + da
-					a = snap_lines.snap(a, snap_d) ?? a
+			// restore the edit's start, move the seg by the last move() input
+			// (or remove it), fix() once and collect the moved wall's segs.
+			function apply_move(want_remove_seg = false) {
+				s.segs.length = 0
+				let floor1 = restore_edit()
+				let seg = floor.segs[seg_i]
+				detach_colinear_segs(seg)
+				let dx = dx0 ?? 0
+				let dy = dy0 ?? 0
+				let snap_d = snap_d0 ?? 0
+
+				let clamped_a = clamp(seg0.axis + (v ? dx : dy), min_a, max_a)
+				let snapped_a
+				// a face within snap_d of the face of the wall in the way, or
+				// past it: merge into that wall. Any other face snap then stays
+				// within the limits.
+				if (clamped_a - o1 <= min_face + snap_d) {
+					s.snap_a = min_face
+					snapped_a = min_a
+				} else if (clamped_a + o2 >= max_face - snap_d) {
+					s.snap_a = max_face
+					snapped_a = max_a
+				} else {
+					snapped_a = snap_wall_faces(clamped_a, o1, o2,
+						snap_lines1, snap_lines2, s, snap_d)
+				}
+
+				if (is_free_wall) {
+
+					let a = snapped_a
 
 					// snap both end-points on main-axis.
-					let m1 = seg0.m1 + dm
-					let m2 = seg0.m2 + dm
-					let m1s = m_snap_lines.snap(m1, snap_d)
-					let m2s = m_snap_lines.snap(m2, snap_d)
+					let m1 = seg0.m1
+					let m2 = seg0.m2
+					let m1s = get_join_line(m1, a, -1, snap_d)
+					let m2s = get_join_line(m2, a,  1, snap_d)
+					// snapping to join a wall disables snapping to align.
+					if (m1s == null && m2s == null) {
+						m1s = m1_snap_lines.snap(m1, snap_d)
+						m2s = m2_snap_lines.snap(m2, snap_d)
+					}
 					if (m1s != null && m2s != null) // both ends snapped
 						if (abs(m1s - m1) <= abs(m2s - m2)) // pick the one closer to snap line
 							m2s = null
@@ -1690,98 +1953,157 @@ function house_plan(t) {
 					p2[0] = snap_length(v ? a : m2s ?? m2)
 					p1[1] = snap_length(!v ? a : m1s ?? m1)
 					p2[1] = snap_length(!v ? a : m2s ?? m2)
-					create_edges()
 
-				} else { // move on cross axis
-
-					let a = seg0.axis + (v ? dx : dy)
-					seg.axis = snap_seg(a, min_a, max_a, snap_lines, s, snap_d)
-					create_edges()
-
+				} else {
+					seg.axis = snapped_a
 				}
 
 				let seg_dx = seg[0][0] - seg0[0][0]
 				let seg_dy = seg[0][1] - seg0[0][1]
-				for (let rider of riders) {
-					rider.object.x = rider.x + seg_dx
-					rider.object.y = rider.y + seg_dy
+				for (let object of floor.objects) {
+					if (object.seg_i == seg_i) {
+						object.x += seg_dx
+						object.y += seg_dy
+					}
 				}
+				let a = seg.axis
+				let m1 = seg.m1
+				let m2 = seg.m2
+				if (want_remove_seg)
+					floor.rem_seg(seg)
+				floor.fix()
+				floor1?.fix_objects()
+				add_line_segs(s.segs, v, a, m1, m2)
+			}
 
+			s.move = function(dx, dy, snap_d = 200) {
+				if (dx == dx0 && dy == dy0 && snap_d == snap_d0)
+					return
+				dx0 = dx
+				dy0 = dy
+				snap_d0 = snap_d
+				apply_move()
 			}
 
 			s.stop = function(remove_seg) {
-				push_log('STOP MOVE SEG:', seg.id)
+				push_log('STOP MOVE SEG:', seg_id)
 				if (remove_seg)
-					floor.rem_seg(seg)
-				floor.fix()
+					apply_move(true)
 				commit_edit(floor)
+				floor0.free()
 				pop_log()
 			}
 			s.cancel = function() {
+				s.segs.length = 0
 				cancel_edit()
+				floor0.free()
 			}
+
+			dx0 = dx
+			dy0 = dy
+			snap_d0 = snap_d
+			apply_move()
 
 			return s
 		}
 		floor.start_move_seg = start_move_seg
 
-		function start_resize_seg(p, mx0, my0, dx, dy, sdx, sdy) {
+		// start resizing a seg by its end at p (or drawing one from p or from
+		// (mx0, my0)) along (sdx, sdy), and resize it by (dx, dy) before
+		// returning.
+		function start_resize_seg(p, mx0, my0, dx, dy, sdx, sdy, snap_d) {
 
 			// based on direction of drag, either detach a seg or add a seg, and start resizing it.
 			push_log('START RESIZE SEG')
 
 			begin_edit(floor)
+
 			mx0 = snap_length(mx0)
 			my0 = snap_length(my0)
 			let p0 = p ? [...p] : [mx0, my0]
-			let seg
-			if (p) {
-				// find seg in the drag direction around p.
-				if (p.segs.length == 1 && p.segs[0].is_v == !!sdy) {
-					// p is a free end-point and we're dragging along its main axis: resize it.
-					seg = p.segs[0]
-				} else {
-					// find the seg around p in the direction of drag: that's the segment we want to detach and resize.
-					seg = seg_around_point(p, sdx, sdy)
-					if (seg) {
-						// detach seg at branch point p so we can then resize it by its free end-point.
-						let x = p[0]
-						let y = p[1]
-						let new_p = floor.add_point(x, y)
-						floor.set_seg_point(seg, seg.pi(p), new_p)
-						p = new_p
-					}
+			let p_id = p?.id // the hovered point, kept by restore_edit()
+			let v = !!sdy // the resized seg is vertical
+			// p is a free end-point and we're dragging along its main axis:
+			// resize its seg.
+			let is_free_end = p && p.segs.length == 1 && p.segs[0].is_v == v
+			// else find the seg around p in the direction of drag: that's the
+			// segment we want to detach and resize. None: draw a new seg.
+			let seg0 = p
+				&& (is_free_end ? p.segs[0] : seg_around_point(p, sdx, sdy))
+			let seg0_i = seg0 ? floor.segs.indexOf(seg0) : null // kept by restore
+			let seg0_id = seg0?.id
+			// ids given to the points and the seg that create_resize_seg()
+			// adds, so every replay adds them again with the same ids.
+			let new_p_id
+			let new_start_p_id
+			let new_seg_id
+
+			// get the seg to resize on the restored floor: detach it at p, or
+			// add a new one from p0.
+			function create_resize_seg() {
+				let p = p_id == null ? null : floor.ps_ids.get(p_id)
+				let seg = seg0_i == null ? null : floor.segs[seg0_i]
+				if (seg && !is_free_end) {
+					// detach seg at branch point p so we can then resize it
+					// by its free end-point.
+					let x = p[0]
+					let y = p[1]
+					let new_p = floor.add_point(x, y, new_p_id)
+					new_p_id = new_p.id
+					floor.set_seg_point(seg, seg.pi(p), new_p)
 				}
+
+				// create new seg, anchored to "hovered point" or to
+				// "mouse pos when clicked"
+				if (!seg) {
+					let [x1, y1] = p0
+					let x2 = snap_length(x1 + dx * abs(sdx))
+					let y2 = snap_length(y1 + dy * abs(sdy))
+					let p1 = p ?? floor.add_point(x1, y1, new_start_p_id)
+					new_start_p_id = p1.id
+					let p2 = floor.add_point(x2, y2, new_p_id)
+					new_p_id = p2.id
+					seg = floor.add_seg(p1, p2, new_seg_id)
+					new_seg_id = seg.id
+				}
+				return seg
 			}
 
-			if (!seg) { // create new seg, anchored to "hovered point" or to "mouse pos when clicked"
-				let [x1, y1] = p0
-				let x2 = snap_length(x1 + dx * abs(sdx))
-				let y2 = snap_length(y1 + dy * abs(sdy))
-				let p1 = p ?? floor.add_point(x1, y1)
-				let p2 = floor.add_point(x2, y2)
-				seg = floor.add_seg(p1, p2)
-				p = p2
-			}
-
-			log('resizing seg:', seg.id)
-
-			floor.rebuild()
-			create_edges()
+			// the blocking walls.
+			let min_seg = seg_resize_bump_limit(floor, v, p0, -1)
+			let max_seg = seg_resize_bump_limit(floor, v, p0,  1)
+			let min_a = min_seg?.axis ?? -1/0 // the lines that stop the end
+			let max_a = max_seg?.axis ?? 1/0
+			let min_face = min_seg?.wall_a2 ?? -1/0 // the faces that join it
+			let max_face = max_seg?.wall_a1 ?? 1/0
+			// the seg's other end: a zero-length seg gets removed by fix().
+			let pi = seg0 ? seg0.pi(p) : 1 // the moving end
+			let other_p = seg0 ? seg0[1-pi] : p0
+			// the rooms on the seg's sides, or for a new seg, the rooms in which
+			// it is drawn toward min_seg and toward max_seg.
+			let c1 = get_room_cycle(seg0?.cycle1
+				?? (min_seg && get_face_cycle(min_seg, false)))
+			let c2 = get_room_cycle(seg0?.cycle2
+				?? (max_seg && get_face_cycle(max_seg, true)))
+			// alignment targets of the end cap below and above other_a, without
+			// the cap being resized.
+			let cap_p_id = is_free_end ? p_id : null
+			let snap_lines = room_snap_lines(floor, !v, c1,
+				seg0 ? c2 : c1, 0, cap_p_id)
+			let max_snap_lines = !seg0 && c1 != c2
+				? room_snap_lines(floor, !v, c2, c2, 0, cap_p_id) : snap_lines
+			let other_a = other_p[v ? 1 : 0]
+			snap_lines.push(other_a)
+			if (max_snap_lines != snap_lines)
+				max_snap_lines.push(other_a)
+			let end_p = [] // [x, y] the last resized end
 
 			pop_log()
 
-			let min_a = seg_resize_bump_limit(seg, p0, -1)
-			let max_a = seg_resize_bump_limit(seg, p0,  1)
-			let snap_lines = snap_lines_for(!seg.is_v, seg)
-			// the seg's other end: a zero-length seg gets removed by fix().
-			let other_p = seg[1 - seg.pi(p)]
-			snap_lines.push(other_p[snap_lines.v ? 0 : 1])
-
 			let s = {
-				seg: seg,
+				segs: [], // [seg1, ...] the resized wall's segs after fix()
 				snap_a: undefined, // coordinate|null: unsnapped
-				snap_v: snap_lines.v,
+				snap_v: !v, // the snap guide is vertical
 			}
 
 			s.resize = function(dx, dy, snap_d = 300) {
@@ -1789,26 +2111,54 @@ function house_plan(t) {
 				let y1 = snap_length(p0[1] + dy * abs(sdy))
 
 				let a = sdx ? x1 : y1
-				a = snap_seg(a, min_a, max_a, snap_lines, s, snap_d)
+				if (a <= min_face + snap_d) {
+					s.snap_a = min_face
+					a = min_a
+				} else if (a >= max_face - snap_d) {
+					s.snap_a = max_face
+					a = max_a
+				} else {
+					let lines = a < other_a ? snap_lines : max_snap_lines
+					let sa = lines.snap(a, snap_d)
+					s.snap_a = sa ?? null
+					a = snap_length(sa ?? a)
+				}
 				if (sdx)
 					x1 = a
 				else
 					y1 = a
+				if (end_p[0] == x1 && end_p[1] == y1)
+					return end_p
+				end_p[0] = x1
+				end_p[1] = y1
+				s.segs.length = 0
+				let floor1 = restore_edit()
+				let seg = create_resize_seg()
+				let p = seg[pi]
 				p[0] = x1
 				p[1] = y1
-				create_edges()
-				return p
+				let axis = seg.axis
+				let m1 = seg.m1
+				let m2 = seg.m2
+				floor.fix()
+				floor1?.fix_objects()
+				if (m1 < m2)
+					add_line_segs(s.segs, v, axis, m1, m2)
+				return end_p
 			}
 
 			s.stop = function() {
-				push_log('STOP RESIZE SEG:', seg.id)
-				floor.fix()
+				push_log('STOP RESIZE SEG:', seg0_id ?? new_seg_id)
 				commit_edit(floor)
 				pop_log()
 			}
 			s.cancel = function() {
+				s.segs.length = 0
 				cancel_edit()
 			}
+
+			s.resize(dx, dy, snap_d)
+			log('resizing seg:', seg0_id ?? new_seg_id)
 
 			return s
 		}
@@ -1915,7 +2265,7 @@ function house_plan(t) {
 		let box = [0, 0, 0, 0] // [x1, y1, x2, y2] of the hole
 		for (let object of floor.objects) {
 			let {in_wall, sill, head} = object_types[object.type]
-			if (!in_wall || !object.seg)
+			if (!in_wall || object.seg_i == null)
 				continue
 			let key = sill + ' ' + head
 			let group = groups.get(key)
@@ -1923,7 +2273,7 @@ function house_plan(t) {
 				group = {sill: sill, head: head, paths: []}
 				groups.set(key, group)
 			}
-			let [x1, y1, x2, y2] = get_opening_hole(floor, object, box)
+			let [x1, y1, x2, y2] = get_object_box(floor, object, box)
 			add_ring_path(group.paths,
 				[[x1, y1], [x2, y1], [x2, y2], [x1, y2]])
 		}
@@ -2282,7 +2632,7 @@ function house_plan(t) {
 	// sides, so the wall is on the right.
 	function find_wall_side(floor, x, y, hx, hy, snap_d,
 		want_v, want_h, out) {
-		let min_gap = Infinity
+		let min_gap = 1/0
 		let found_side
 		for (let side of floor.room_sides) {
 			let is_v = side[0] % 2 == 1
@@ -2437,7 +2787,7 @@ function house_plan(t) {
 	function snap_object_size(sizes, size, max_size, nosnap) {
 		if (nosnap) {
 			let lo = isarray(sizes) ? min(...sizes) : sizes.min
-			let hi = isarray(sizes) ? max(...sizes) : sizes.max ?? Infinity
+			let hi = isarray(sizes) ? max(...sizes) : sizes.max ?? 1/0
 			let size1 = min(round(clamp(size, lo, hi)), Math.floor(max_size))
 			return size1 < lo ? null : size1
 		}
@@ -2451,7 +2801,7 @@ function house_plan(t) {
 			return size1
 		}
 		let range = sizes
-		size = clamp(size, range.min, range.max ?? Infinity)
+		size = clamp(size, range.min, range.max ?? 1/0)
 		let size1 = range.min
 			+ round((size - range.min) / range.step) * range.step
 		if (size1 > max_size)
@@ -2473,7 +2823,7 @@ function house_plan(t) {
 		let x0 = object.x, y0 = object.y
 		let sizes = object_type.sizes[axis]
 		let limit = object_type.limit_size
-		let max_size = limit ? limit(plan, object, ux, uy) : Infinity
+		let max_size = limit ? limit(plan, object, ux, uy) : 1/0
 		let snap = is_l ? object_type.snap_l : null
 		return {resize: function(dx, dy, snap_d = 0, nosnap = false) {
 			let size = snap_object_size(sizes, size0 + dx * ux + dy * uy,
@@ -2496,7 +2846,7 @@ function house_plan(t) {
 		let sizes = object_types[object.type].sizes.w
 		return {resize: function(dx, dy, snap_d, nosnap = false) {
 			let w = snap_object_size(sizes, w0 + 2 * (dx * ux + dy * uy),
-				Infinity, nosnap)
+				1/0, nosnap)
 			object.w = w
 			object.x = x0 - (w - w0) / 2
 			object.y = y0 - (w - w0) / 2
@@ -2518,23 +2868,30 @@ function house_plan(t) {
 	}
 
 	// calculate the opening's plan bounding box from its start along the wall
-	// on the wall centre line: its width along the wall, the exterior wall
-	// thickness across it, centred on the centre line on any wall.
+	// line: its width along the wall and its faces across it. Off the wall:
+	// the exterior thickness, centred on the line.
 	function opening_box(plan, object, out) {
 		let is_v = opening_is_v(object)
-		let half_t = house.ext_wall_thickness / 2
-		out[0] = is_v ? object.x - half_t : object.x
-		out[1] = is_v ? object.y : object.y - half_t
-		out[2] = is_v ? object.x + half_t : object.x + object.w
-		out[3] = is_v ? object.y + object.w : object.y + half_t
+		let a1 = -house.ext_wall_thickness / 2
+		let a2 = -a1
+		if (object.seg_i != null) {
+			let seg = plan.segs[object.seg_i]
+			a1 = seg.wall_a1 - seg.axis
+			a2 = seg.wall_a2 - seg.axis
+		}
+		out[0] = is_v ? object.x + a1 : object.x
+		out[1] = is_v ? object.y : object.y + a1
+		out[2] = is_v ? object.x + a2 : object.x + object.w
+		out[3] = is_v ? object.y + object.w : object.y + a2
 		return out
 	}
 
-	// local box: the width along the wall, the exterior wall thickness across
-	// it.
+	// local box: the width along the wall and its thickness across it.
 	function opening_local_box(plan, object, out) {
+		let [x1, y1, x2, y2] = opening_box(plan, object, out)
+		let t = opening_is_v(object) ? x2 - x1 : y2 - y1
 		out[0] = 0; out[1] = 0
-		out[2] = object.w; out[3] = house.ext_wall_thickness
+		out[2] = object.w; out[3] = t
 		return out
 	}
 
@@ -2550,10 +2907,14 @@ function house_plan(t) {
 		let cx = (x1 + x2) / 2
 		let cy = (y1 + y2) / 2
 		let w = object.w
-		let half_t = house.ext_wall_thickness / 2
-		let seg1, m1
+		let is_v0 = opening_is_v(object)
+		let half_t = (is_v0 ? x2 - x1 : y2 - y1) / 2
+		object.seg_i = null
+		let seg_i1
+		let m1
 		let min_d = 1/0
-		for (let seg of plan.segs) {
+		for (let seg_i = 0; seg_i < plan.segs.length; seg_i++) {
+			let seg = plan.segs[seg_i]
 
 			// box clear of the wall or seg farther than the nearest one found:
 			// skip it. m: the start along seg, centred on the box centre.
@@ -2572,7 +2933,7 @@ function house_plan(t) {
 			// the other openings on seg, in order along it.
 			let seg_objects = []
 			for (let object1 of plan.objects)
-				if (object1 != object && object1.seg == seg)
+				if (object1 != object && object1.seg_i == seg_i)
 					seg_objects.push(object1)
 			seg_objects.sort(compare_seg_objects)
 
@@ -2599,36 +2960,41 @@ function house_plan(t) {
 
 			// the nearest segment with space so far.
 			min_d = d
-			seg1 = seg
+			seg_i1 = seg_i
 			m1 = fit_m
 		}
 
 		// on a wall: on the floor, along the wall, at the found coordinate.
-		object.on_floor = seg1 != null
-		if (seg1) {
-			object.seg = seg1
+		object.on_floor = seg_i1 != null
+		if (object.on_floor) {
+			let seg1 = plan.segs[seg_i1]
+			object.seg_i = seg_i1
 			if (opening_is_v(object) != seg1.is_v) // keep facing on the same axis.
 				object.rot = seg1.is_v ? 90 : 0
 			object.x = seg1.is_v ? seg1.axis : m1
 			object.y = seg1.is_v ? m1 : seg1.axis
+		} else {
+			object.x = is_v0 ? cx : cx - w / 2
+			object.y = is_v0 ? cy - w / 2 : cy
 		}
-		return seg1 ? 3 : 0
+		return object.on_floor ? 3 : 0
 	}
 
 	// return the maximum width while keeping the opposite end fixed.
 	// Stop at the next opening or wall endpoint in the resize direction.
-	// Return Infinity if the opening is not on a wall.
+	// Return 1/0 if the opening is not on a wall.
 	function limit_opening_w(plan, object, ux, uy) {
-		let seg = object.seg
-		if (!seg)
-			return Infinity
+		let seg_i = object.seg_i
+		if (seg_i == null)
+			return 1/0
+		let seg = plan.segs[seg_i]
 		let is_v = seg.is_v
 		let dir = is_v ? uy : ux // wall direction
 		let m = is_v ? object.y : object.x
 		let end_m = dir > 0 ? m : m + object.w // fixed endpoint
 		let limit_m = dir > 0 ? seg.wall_m2 : seg.wall_m1
 		for (let object1 of plan.objects) {
-			if (object1 == object || object1.seg != seg)
+			if (object1 == object || object1.seg_i != seg_i)
 				continue
 			let m1 = is_v ? object1.y : object1.x
 			let edge_m = dir > 0 ? m1 : m1 + object1.w // other opening endpoint
@@ -2636,19 +3002,6 @@ function house_plan(t) {
 				limit_m = edge_m
 		}
 		return dir * (limit_m - end_m)
-	}
-
-	// return the hole that the opening cuts in its wall [x1, y1, x2, y2]: its
-	// box along the wall, the wall's faces across it. Off the wall: its box.
-	function get_opening_hole(plan, object, out) {
-		out = get_object_box(plan, object, out)
-		let seg = object.seg
-		if (seg) {
-			let is_v = opening_is_v(object)
-			out[is_v ? 0 : 1] = seg.wall_a1
-			out[is_v ? 2 : 3] = seg.wall_a2
-		}
-		return out
 	}
 
 	object_types.window = {
@@ -2701,7 +3054,7 @@ function house_plan(t) {
 			let cx = (x1 + x2) / 2, cy = (y1 + y2) / 2
 			let [lx1, ly1, lx2, ly2] = object_type.local_box(plan, object, box)
 			let w = lx2 - lx1, h = ly2 - ly1
-			let min_gap = Infinity
+			let min_gap = 1/0
 			let found_side, found_rot
 			let found_old = false
 			for (let side of plan.room_sides) {
@@ -2777,10 +3130,10 @@ function house_plan(t) {
 
 	// return the maximum width or length while keeping the opposite end fixed.
 	// Stop at the nearest room wall in the resize direction.
-	// Return Infinity if the furniture is not on the floor.
+	// Return 1/0 if the furniture is not on the floor.
 	function limit_furniture_size(plan, object, ux, uy) {
 		if (!object.on_floor)
-			return Infinity
+			return 1/0
 
 		// the resize direction along the plan axes and the fixed end.
 		let is_x = !!ux // resize along plan x
@@ -2791,7 +3144,7 @@ function house_plan(t) {
 		// the nearest room side across the resize axis, beyond the fixed end.
 		let x = (x1 + x2) / 2, y = (y1 + y2) / 2
 		let hx = (x2 - x1) / 2, hy = (y2 - y1) / 2
-		let limit_c = dir * Infinity
+		let limit_c = dir * (1/0)
 		for (let room_side of plan.room_sides) {
 			if ((room_side[0] % 2 == 1) != is_x)
 				continue
@@ -3093,10 +3446,10 @@ function house_plan(t) {
 	// ends start at coordinate offsets 0 and contour.length / 2.
 	function countertop_local_box(plan, object, out) {
 		let a = object.contour
-		let x1 =  Infinity
-		let y1 =  Infinity
-		let x2 = -Infinity
-		let y2 = -Infinity
+		let x1 =  1/0
+		let y1 =  1/0
+		let x2 = -1/0
+		let y2 = -1/0
 		for (let i = 0; i < a.length; i += 2) {
 			x1 = min(x1, a[i]); y1 = min(y1, a[i+1])
 			x2 = max(x2, a[i]); y2 = max(y2, a[i+1])
@@ -3265,9 +3618,9 @@ function house_plan(t) {
 		let prev = (i+n-2) % n, next = (j+2) % n
 		let l1 = (a[i]-a[prev])*nx + (a[i+1]-a[prev+1])*ny
 		let l2 = (a[j]-a[next])*nx + (a[j+1]-a[next+1])*ny
-		let min_d = max(l1 >= 0 ? -l1 : -Infinity,
-			l2 >= 0 ? -l2 : -Infinity)
-		let max_d = min(l1 < 0 ? -l1 : Infinity, l2 < 0 ? -l2 : Infinity)
+		let min_d = max(l1 >= 0 ? -l1 : -1/0,
+			l2 >= 0 ? -l2 : -1/0)
+		let max_d = min(l1 < 0 ? -l1 : 1/0, l2 < 0 ? -l2 : 1/0)
 		let is_depth = !zone && i != 0 && i != n/2
 		let opposite = (n-i) % n
 		let depth = (a[i]-a[opposite])*nx + (a[i+1]-a[opposite+1])*ny
@@ -3407,7 +3760,8 @@ function house_plan(t) {
 		let w = object.w, l = object.l
 		let [x1, y1, x2, y2] = get_object_box(plan, object, box)
 		let cx = (x1 + x2) / 2, cy = (y1 + y2) / 2
-		let min_d = Infinity, min_gap = Infinity
+		let min_d   = 1/0
+		let min_gap = 1/0
 		let found = null
 		for (let countertop of plan.objects) {
 			if (countertop.type != 'countertop')
@@ -3482,11 +3836,11 @@ function house_plan(t) {
 	}
 
 	// return the maximum width or length on the object's slab while keeping
-	// the opposite end fixed. Return Infinity if the object is off a slab.
+	// the opposite end fixed. Return 1/0 if the object is off a slab.
 	function limit_countertop_object_size(plan, object, ux, uy) {
 		let slab = find_countertop_slab(plan, object, 0)
 		if (!slab)
-			return Infinity
+			return 1/0
 		let [, , rot, lo, hi, depth] = slab
 		let is_v = rot % 180 == 90 // the front edge runs along plan y
 		if (is_v ? ux : uy) // across the slab
@@ -3521,7 +3875,8 @@ function house_plan(t) {
 		s.tread_depth = object.tread_depth
 		s.fixed_l = object.l
 		s.n = 0
-		let min_difference = Infinity, min_distance = Infinity
+		let min_difference = 1/0
+		let min_distance   = 1/0
 		let n = max(2, ceil(height / 190))
 		let max_n = floor(height / 150)
 		for (; n <= max_n; n++) {
@@ -3576,7 +3931,10 @@ function house_plan(t) {
 		// landing edge's midpoint, which stays when the stairs turn.
 		let w = object.w, l = s.l
 		let [x, y] = object_to_plan(plan, object, w / 2, 0, object_point1)
-		let min_gap = Infinity, found_x, found_y, found_rot
+		let min_gap = 1/0
+		let found_x
+		let found_y
+		let found_rot
 		for (let seg of plan.segs) {
 			let is_v = seg.is_v
 			let along = is_v ? y : x
@@ -3694,7 +4052,6 @@ function house_plan(t) {
 	house.object_vector_to_plan = object_vector_to_plan
 	house.plan_vector_to_object = plan_vector_to_object
 	house.opening_is_v = opening_is_v
-	house.get_opening_hole = get_opening_hole
 	house.get_countertop_edge = get_countertop_edge
 	house.stair_shape = stair_shape
 
@@ -3821,8 +4178,8 @@ function house_plan(t) {
 		assert(!edit0)
 		let x0 = house.grid_x
 		let y0 = house.grid_y
-		let x_lines = snap_lines_for(1, null, true)
-		let y_lines = snap_lines_for(0, null, true)
+		let x_lines = snap_lines_for(1, true)
+		let y_lines = snap_lines_for(0, true)
 		let s = {}
 		s.move = function(dx, dy, snap_d) {
 			let x = x0 + dx

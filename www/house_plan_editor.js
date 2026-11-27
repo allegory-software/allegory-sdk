@@ -551,7 +551,7 @@ function create_floor_editor(id) {
 				let seg    = cs.seg
 
 				if (action == 'move_seg') { // move seg
-					cs.edit = plan.start_move_seg(seg)
+					cs.edit = plan.start_move_seg(seg, dx, dy, snap_distance(200))
 				}
 			}
 
@@ -578,7 +578,8 @@ function create_floor_editor(id) {
 						let p   = cs.p
 						let mx0 = cs.x
 						let my0 = cs.y
-						cs.edit = plan.start_resize_seg(p, mx0, my0, dx, dy, sdx, sdy)
+						cs.edit = plan.start_resize_seg(p, mx0, my0, dx, dy, sdx, sdy,
+							snap_distance(300))
 					}
 
 				}
@@ -751,9 +752,7 @@ function create_floor_editor(id) {
 					edit.move(dx, dy, nosnap ? 0 : 20)
 					edit.stop()
 				} else {
-					let edit = plan.start_move_seg(hs.seg)
-					edit.move(dx, dy, 0)
-					edit.stop()
+					plan.start_move_seg(hs.seg, dx, dy, 0).stop()
 				}
 				show_key_dims = true
 				key_dims_target = hs.object ?? hs.seg
@@ -1503,7 +1502,7 @@ function create_floor_editor(id) {
 	// measure the moving rectangles and test overlap in one floor scan.
 	function measure_object_dims(plan, object) {
 		for (let dir = 0; dir < 4; dir++)
-			object_dims[dir*5] = Infinity
+			object_dims[dir*5] = 1/0
 		let rects = s.house.get_object_rects(plan, object, object_rects)
 		let object_type = s.house.object_types[object.type]
 		let is_overlapping = false
@@ -1517,7 +1516,7 @@ function create_floor_editor(id) {
 				|| object.type == 'rug' || other.type == 'rug')
 				continue
 			if (other_type.in_wall)
-				s.house.get_opening_hole(plan, other, other_rects).length = 4
+				s.house.get_object_box(plan, other, other_rects).length = 4
 			else
 				s.house.get_object_rects(plan, other, other_rects)
 			for (let i = 0; i < rects.length; i += 4) {
@@ -1549,7 +1548,7 @@ function create_floor_editor(id) {
 	function draw_object_clearances(cx, object_dims) {
 		for (let dir = 0; dir < 4; dir++) {
 			let i = dir*5
-			if (object_dims[i] == Infinity)
+			if (object_dims[i] == 1/0)
 				continue
 			draw_length(cx, object_dims[i+1], object_dims[i+2],
 				object_dims[i+3], object_dims[i+4], null, 0)
@@ -1559,9 +1558,9 @@ function create_floor_editor(id) {
 	/// window and door -------------------------------------------------------
 
 	function draw_opening_clearances(cx, plan, object) {
-		let seg = object.seg
-		if (!seg)
+		if (object.seg_i == null)
 			return
+		let seg = plan.segs[object.seg_i]
 		let is_v = seg.is_v
 		let c = (seg.wall_a1 + seg.wall_a2) / 2
 		let m = is_v ? object.y : object.x
@@ -1580,7 +1579,7 @@ function create_floor_editor(id) {
 
 	// draw the opening's width along the centre of its wall cut.
 	function draw_opening_size(cx, plan, object) {
-		let [x1, y1, x2, y2] = s.house.get_opening_hole(plan, object, box)
+		let [x1, y1, x2, y2] = s.house.get_object_box(plan, object, box)
 		if (s.house.opening_is_v(object)) {
 			let x = (x1 + x2) / 2
 			draw_length(cx,x, y1, x, y2, null, 0)
@@ -1598,7 +1597,7 @@ function create_floor_editor(id) {
 
 	// draw the window cut and its centre line when dimensions are hidden.
 	object_views.window.draw_mask = function(cx, plan, object, show_size) {
-		let [x1, y1, x2, y2] = s.house.get_opening_hole(plan, object, box)
+		let [x1, y1, x2, y2] = s.house.get_object_box(plan, object, box)
 		let is_v = s.house.opening_is_v(object)
 		// leave space between the window cut and the wall outline.
 		x1 = to_pixels(x1) + (is_v ? 0 : 1)
@@ -1610,7 +1609,7 @@ function create_floor_editor(id) {
 			cx.rect(x1, y1, x2 - x1, y2 - y1)
 			cx.fillStyle = ui.alpha_adjust(ui.color_obj('bg1'), .5)
 			cx.fill()
-			if (!object.seg) { // off the wall: draw the full outline.
+			if (object.seg_i == null) { // off the wall: draw the full outline.
 				cx.stroke()
 			} else { // on the wall: draw faint lines along the wall faces.
 				cx.beginPath()
@@ -1654,7 +1653,9 @@ function create_floor_editor(id) {
 			return true
 		// test the square containing the door's swing area.
 		let w = object.w
-		let y = s.house.ext_wall_thickness / 2 // the wall centre line
+		let [lx1, ly1, lx2, ly2] = s.house.object_types.door
+			.local_box(plan, object, box)
+		let y = (ly1 + ly2) / 2
 		let [x1, y1] = s.house.object_to_plan(plan, object,
 			0, y, object_point1)
 		let [x2, y2] = s.house.object_to_plan(plan, object,
@@ -1667,7 +1668,7 @@ function create_floor_editor(id) {
 	// fill the wall cut before drawing the door panel in local
 	// coordinates.
 	object_views.door.draw_mask = function(cx, plan, object) {
-		let [x1, y1, x2, y2] = s.house.get_opening_hole(plan, object, box)
+		let [x1, y1, x2, y2] = s.house.get_object_box(plan, object, box)
 		// round the cut's pixel coordinates in the same way as the wall
 		// paths.
 		let sx1 = to_pixels(x1), sy1 = to_pixels(y1)
@@ -1682,17 +1683,19 @@ function create_floor_editor(id) {
 			sx2 - sx1 - 2 * inset, sy2 - sy1 - 2 * inset)
 		cx.fillStyle = ui.alpha_adjust(ui.color_obj('bg1'), .5)
 		cx.fill()
-		if (!object.seg)
+		if (object.seg_i == null)
 			cx.stroke()
 	}
 
 	// draw the door panel open at 90 degrees from its hinge on the wall
-	// centre line, and draw its swing arc. mirror: hinge at the other
+	// cut's centre, and draw its swing arc. mirror: hinge at the other
 	// end.
 	object_views.door.draw = function(cx, plan, object) {
 		let w = object.w
 		let x = object.mirror ? w : 0
-		let y = s.house.ext_wall_thickness / 2 // the wall centre line
+		let [lx1, ly1, lx2, ly2] = s.house.object_types.door
+			.local_box(plan, object, box)
+		let y = (ly1 + ly2) / 2
 		cx.beginPath()
 		cx.moveTo(x, y)
 		cx.lineTo(x, y - w)
@@ -2499,7 +2502,7 @@ function create_floor_editor(id) {
 			let draw_resize = object == hit_object && resize_side
 				&& object_view.draw_resize
 			let is_outdoor = is_ground && ((object_type.allow ?? INDOOR) & OUTDOOR)
-			let is_invalid = (object_type.in_wall ? !object.seg
+			let is_invalid = (object_type.in_wall ? object.seg_i == null
 				: is_ground ? is_touching : !object.is_valid)
 				|| object == hit_object && is_overlapping
 			cx.strokeStyle = is_invalid ? ui.color_css('error')
@@ -2770,7 +2773,7 @@ function create_floor_editor(id) {
 		let hit_x      = hs?.x
 		let hit_y       = hs?.y
 		let drag_action = cs?.action
-		let drag_seg    = cs?.seg
+		let move_edit   = drag_action == 'move_seg' ? cs.edit : null
 
 		let cx = ui.cx
 		cx.save()
@@ -2916,6 +2919,20 @@ function create_floor_editor(id) {
 		if (!is_roof_level)
 			draw_walls(cx,plan.make_wall_geometry().cut_wall_paths,
 				plan.segs)
+
+		// bodies of walls that overlap walls they are not connected to.
+		if (!is_roof_level) {
+			cx.fillStyle = ui.color_css('error')
+			for (let seg of plan.segs) {
+				if (!seg.is_overlapping)
+					continue
+				let x1 = to_pixels(seg.is_v ? seg.wall_a1 : seg.wall_m1)
+				let y1 = to_pixels(seg.is_v ? seg.wall_m1 : seg.wall_a1)
+				let x2 = to_pixels(seg.is_v ? seg.wall_a2 : seg.wall_m2)
+				let y2 = to_pixels(seg.is_v ? seg.wall_m2 : seg.wall_a2)
+				cx.fillRect(x1, y1, x2 - x1, y2 - y1)
+			}
+		}
 
 		// half-walls around the terraces
 		cx.globalAlpha = .5
@@ -3089,12 +3106,15 @@ function create_floor_editor(id) {
 
 		// find all affected _|_ edges so we can show their lengths as we move
 		// the seg, by dragging it or with the keys.
-		let moved_seg = drag_action == 'move_seg' ? drag_seg
+		let moved_seg = drag_action == 'move_seg' ? hit_seg
 			: show_key_dims && !cs && hit_action == 'move_seg' ? hit_seg : null
-		if (moved_seg && !show_dims) {
-			let sp1 = moved_seg[0]
-			let sp2 = moved_seg[1]
-			let v = moved_seg.is_v
+		let moved_segs = move_edit?.segs // dragging: the wall's current segs
+		let moved_n = moved_segs?.length ?? (moved_seg ? 1 : 0)
+		for (let moved_i = 0; moved_i < moved_n && !show_dims; moved_i++) {
+			let seg = moved_segs ? moved_segs[moved_i] : moved_seg
+			let sp1 = seg[0]
+			let sp2 = seg[1]
+			let v = seg.is_v
 			for (let co of plan.comps) {
 				for (let c of co.cycles) {
 					for (let i = 0, n = c.edges.length; i <= n; i++) {
@@ -3118,18 +3138,20 @@ function create_floor_editor(id) {
 
 		// drawing a wall: its length on each side.
 		if (drag_action == 'resize_seg' && !show_dims) {
-			let sp1 = cs.edit.seg[0]
-			let sp2 = cs.edit.seg[1]
-			for (let co of plan.comps) {
-				for (let c of co.cycles) {
-					if (!c.edges)
-						continue
-					for (let i = 0, n = c.edges.length; i < n; i++) {
-						let ep1 = c.edges[i]
-						let ep2 = c.edges[(i+1) % n]
-						if (ep1.p == sp1 && ep2.p == sp2
-							|| ep1.p == sp2 && ep2.p == sp1)
-							draw_length(cx,ep1[0], ep1[1], ep2[0], ep2[1])
+			for (let seg of cs.edit.segs) {
+				let sp1 = seg[0]
+				let sp2 = seg[1]
+				for (let co of plan.comps) {
+					for (let c of co.cycles) {
+						if (!c.edges)
+							continue
+						for (let i = 0, n = c.edges.length; i < n; i++) {
+							let ep1 = c.edges[i]
+							let ep2 = c.edges[(i+1) % n]
+							if (ep1.p == sp1 && ep2.p == sp2
+								|| ep1.p == sp2 && ep2.p == sp1)
+								draw_length(cx,ep1[0], ep1[1], ep2[0], ep2[1])
+						}
 					}
 				}
 			}
@@ -3187,14 +3209,13 @@ function create_floor_editor(id) {
 		}
 
 		// cursor
-		let seg = drag_action == 'move_seg' && drag_seg || (hit_action == 'move_seg' && hit_seg)
+		let seg = hit_action == 'move_seg' && hit_seg
 		let axes_swapped = round(view_rotation / (90*rad)) % 2 != 0
-		if (seg) {
-			if (seg[0].segs.length == 1 && seg[1].segs.length == 1)
-				ui.set_cursor('move')
-			else {
-				ui.set_cursor(seg.is_v != axes_swapped ? 'ew-resize' : 'ns-resize')
-			}
+		if (move_edit) {
+			ui.set_cursor(move_edit.snap_v != axes_swapped
+				? 'ew-resize' : 'ns-resize')
+		} else if (seg) {
+			ui.set_cursor(seg.is_v != axes_swapped ? 'ew-resize' : 'ns-resize')
 		} else if (hit_roof_side) {
 			// no shift on an eave side with 2+ edge points: no own overhang.
 			// pressed without a move started: a click that cannot toggle the

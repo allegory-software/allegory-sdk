@@ -25,6 +25,28 @@ for (let name of ['glue.js', 'earcut.js', '3d.js', 'plane_graph.js']) {
 
 const {plane_graph} = ctx
 
+function check_seg_cycles(g) {
+	for (let seg of g.segs) {
+		assert(seg.cycle1 && seg.cycle2)
+		assert(g.comps.includes(seg.cycle1.comp))
+		assert(g.comps.includes(seg.cycle2.comp))
+	}
+	for (let comp of g.comps)
+		for (let c of comp.cycles)
+			for (let i = 0; i < c.length; i++) {
+				let p0 = c[i]
+				let p1 = c[(i+1) % c.length]
+				let seg
+				for (let seg1 of p0.segs) {
+					if (seg1[0] != p1 && seg1[1] != p1)
+						continue
+					seg = seg1
+					break
+				}
+				assert.equal(seg[0] == p0 ? seg.cycle1 : seg.cycle2, c)
+			}
+}
+
 // overlapping, nested, touching and separate intervals ----------------------
 
 function check_intervals(a, b, c, v, reverse) {
@@ -39,6 +61,7 @@ function check_intervals(a, b, c, v, reverse) {
 		g.add_seg(reverse ? p2 : p1, reverse ? p1 : p2)
 	}
 	g.fix()
+	check_seg_cycles(g)
 	let actual = new Set()
 	for (let s of g.segs) {
 		for (let m = s.m1; m < s.m2; m++) {
@@ -90,6 +113,7 @@ for (let mask = 1; mask < 4096; mask++) {
 			g.add_seg(g.add_point(...a), g.add_point(...b))
 		}
 	g.fix()
+	check_seg_cycles(g)
 	let n = 0
 	for (let c of g.comps)
 		n += c.cycles.length - 1
@@ -348,6 +372,7 @@ let preview_d = preview_graph.add_point(150, 0)
 let preview_s1 = preview_graph.add_seg(preview_a, preview_b)
 let preview_s2 = preview_graph.add_seg(preview_c, preview_d)
 assert.equal(preview_graph.rebuild(), preview_graph)
+check_seg_cycles(preview_graph)
 assert.equal(preview_graph.ps.length, 4)
 assert.equal(preview_graph.segs.length, 2)
 assert.equal(preview_graph.segs[0], preview_s1)

@@ -37,6 +37,51 @@ window.house_test_plans = {
 		],
 	},
 
+	wall_caps: {
+		version: 1,
+		floors: [{
+			lines: [
+				// open horizontal, vertical, L and T walls.
+				[null, [0, 0], [3000, 0]],
+				[null, [5000, 0], [5000, 3000]],
+				['connect', [8000, 0], [11000, 0], [11000, 3000]],
+				[null, [13000, 0], [17000, 0]],
+				[null, [15000, 0], [15000, 3000]],
+				// room with an attached stub and an isolated interior wall.
+				['draw', 0, 6000, 6000, 4000, -6000, -4000],
+				[null, [3000, 6000], [3000, 8000]],
+				[null, [1000, 7000], [2000, 7000]],
+			],
+		}],
+	},
+
+	wall_moves: {
+		version: 1,
+		floors: [{
+			lines: [
+				// move either part of the top wall, then return to its start.
+				['draw', 0, 0, 6000, 4000, -6000, -4000],
+				[null, [2000, -2000], [2000, 4000]],
+				// move the upper wall onto the lower wall, then away.
+				[null, [10000, 0], [13000, 0]],
+				[null, [8000, 2000], [11000, 2000]],
+				// move the horizontal wall onto the vertical wall's endpoint.
+				[null, [8000, 5000], [14000, 5000]],
+				[null, [11000, 6000], [11000, 8000]],
+				// move either identical wall onto the other, then away.
+				[null, [8000, 10000], [14000, 10000]],
+				[null, [8000, 12000], [14000, 12000]],
+			],
+			objects: [
+				{type: 'window', x: 6000, y: 1000, rot: 90, w: 1200},
+			],
+		}, {
+			lines: [['draw', 0, 0, 3000, 4000, -3000, -4000]],
+			// move the floor below's right wall left, then back or Escape.
+			objects: [{type: 'terrace', x: 5000, y: 2000, rot: 0}],
+		}],
+	},
+
 	gable1 : {
 
 		version: 1,
@@ -2465,7 +2510,7 @@ ui.house_model_editor('house_model_editor_demo', house)
 }
 
 {
-let plan_json = json(house_test_plans.gable1)
+let plan_json = json(house_test_plans.wall_moves)
 demos.floor_editor = function() {
 ui.m(ui.sp2())
 plan_json = ui.floor_editor('floor_editor_demo', plan_json)

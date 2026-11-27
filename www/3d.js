@@ -2888,18 +2888,18 @@ triangle3.is_front_facing = function triangle3_is_front_facing(a, b, c, directio
 
 // polygon offseting algorithm -----------------------------------------------
 
+// the offset points at corner p1, with edge p0-p1 offset by d and edge
+// p1-p2 offset by d1: one point, or two for a flat cap or a step.
 // TODO: implement fast path for axis-aligned segments.
-function offset_corner(p0, p1, p2, d) {
+function offset_corner(p0, p1, p2, d, d1) {
 	let [x1, y1, x2, y2] = line2.offset( d, p0[0], p0[1], p1[0], p1[1])
-	let [x3, y3, x4, y4] = line2.offset(-d, p2[0], p2[1], p1[0], p1[1])
+	let [x3, y3, x4, y4] = line2.offset(-d1, p2[0], p2[1], p1[0], p1[1])
 	let [t1, t2] = line2.intersect_line(x1, y1, x2, y2, x3, y3, x4, y4)
-	if (abs(t1) == inf) { // 0-degree corner: make a line cap of 2 points, 1*d thick
-		let dx = x2 == x4 ? d * sign(x1 - x2) : 0
-		let dy = y2 == y4 ? d * sign(y1 - y2) : 0
-		out[0] = x2 + dx
-		out[1] = y2 + dy
-		out[2] = x4 + dx
-		out[3] = y4 + dy
+	if (abs(t1) == inf) { // parallel edges: a flat cap or a step
+		out[0] = x2
+		out[1] = y2
+		out[2] = x4
+		out[3] = y4
 	} else if (t1 != t1) { // 180-degree corner: use the offset point on the first line
 		out[0] = x2
 		out[1] = y2
@@ -2910,9 +2910,9 @@ function offset_corner(p0, p1, p2, d) {
 		out[3] = null
 		if (x1 == x2 && y3 == y4 || y1 == y2 && x3 == x4) { // axis-aligned and _|_ to each other
 			let t1s = -sign(t1-1) // branchless version of t1 < 1 ? 1 : -1
-			// toward the intersection: back when t1 < 1, for both signs of d.
-			out[0] = x2 - abs(d) * sign(x2 - x1) * t1s
-			out[1] = y2 - abs(d) * sign(y2 - y1) * t1s
+			// toward the intersection: back when t1 < 1, for both signs of d1.
+			out[0] = x2 - abs(d1) * sign(x2 - x1) * t1s
+			out[1] = y2 - abs(d1) * sign(y2 - y1) * t1s
 		} else {
 			line2.at(t1, x1, y1, x2, y2, out)
 		}
@@ -2920,11 +2920,14 @@ function offset_corner(p0, p1, p2, d) {
 	return out
 }
 
+// offset polygon ps into ops. d: a constant offset, or get_d(p1, p2, ps)
+// returning the offset of edge p1-p2.
 // TODO: use custom create_point()
 // TODO: use get_point() and point_count()
 function poly_offset(ps, d, ops) {
 
 	ops.length = 0
+	let get_d = typeof d == 'function' ? d : null
 
 	if (!ps.length)
 		return ops
@@ -2944,6 +2947,8 @@ function poly_offset(ps, d, ops) {
 		ps.push(ps1[0])
 	n = ps.length
 	if (n == 1) { // single null seg: make a square
+		if (get_d)
+			d = get_d(ps[0], ps[0], ps1)
 		let ci = 0
 		for (let op of [[-d, -d], [d, -d], [d, d], [-d, d]]) {
 			op[0] += ps[0][0]
@@ -2957,24 +2962,30 @@ function poly_offset(ps, d, ops) {
 		let ci = 0
 		let p0 = ps[n-2]
 		let p1 = ps[n-1]
+		let first_d = get_d ? get_d(p0, p1, ps1) : d
+		let d0 = first_d
 		for (let i = 0; i < n; i++) {
 			let p2 = ps[i]
-			let [x1, y1, x2, y2] = offset_corner(p0, p1, p2, d)
+			let d1 = d
+			if (get_d)
+				d1 = i == n-1 ? first_d : get_d(p1, p2, ps1)
+			let [x1, y1, x2, y2] = offset_corner(p0, p1, p2, d0, d1)
 			let [x0, y0] = p1
 			let op1 = [x1, y1]
 			op1.p = p1
-			op1.d = d
+			op1.d = d0
 			op1.ci = ci++
 			ops.push(op1)
 			if (x2 != null) {
 				let op2 = [x2, y2]
 				op2.p = p1
-				op2.d = d
+				op2.d = d1
 				op2.ci = ci++
 				ops.push(op2)
 			}
 			p0 = p1
 			p1 = p2
+			d0 = d1
 		}
 	}
 	return ops

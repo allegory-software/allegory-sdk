@@ -12,12 +12,17 @@
 		comps -> [comp1,...]              all graph components in no order
 		[comp1,...]                       root graph components i.e. root islands
 
+		seg: [p1, p2]
+			.cycle1 -> cycle traced from seg[0] to seg[1]
+			.cycle2 -> cycle traced from seg[1] to seg[0]
+
 		comp: {}
 			.ps -> [p1, ...]
 			.segs -> [seg1, ...]
 			.cycles -> [cycle1, ...]
 			.outer_cycle -> cycle
 			.islands -> [comp1, ...]
+			.parent_cycle -> cycle            inner cycle holding an island
 
 		cycle: poly2[p1, ...]
 			.islands -> [comp1, ...]
@@ -39,6 +44,7 @@
 
 		add(pg)
 		set(pg)
+		swap(pg)                          exchange contents, no copying
 
 		load([json_point1,...], [json_seg_run1,...])
 
@@ -258,6 +264,17 @@ function closed_walk(first, outer_cycle) {
 	do {
 		walk.push(curr)
 		let next = next_adj(prev, curr, !prev || outer_cycle)
+		for (let seg of curr.segs) {
+			if (seg[0] != next && seg[1] != next)
+				continue
+			// The outer walk is reversed after tracing.
+			let fw = (seg[0] == curr) != !!outer_cycle
+			let key = fw ? 'cycle1' : 'cycle2'
+			// Keep the first cycle traced on each side of a filament.
+			if (!seg[key])
+				seg[key] = walk
+			break
+		}
 		prev = curr
 		curr = next
 		if (curr == first) {
@@ -371,6 +388,34 @@ let plane_graph_class = class plane_graph extends Array {
 		return this.add(pg)
 	}
 
+	// exchange the points, segs and components of this graph and pg.
+	swap(pg) {
+		assert(pg.is_plane_graph)
+		let ps = this.ps
+		let segs = this.segs
+		let comps = this.comps
+		let ps_ids = this.ps_ids
+		this.ps = pg.ps
+		this.segs = pg.segs
+		this.comps = pg.comps
+		this.ps_ids = pg.ps_ids
+		pg.ps = ps
+		pg.segs = segs
+		pg.comps = comps
+		pg.ps_ids = ps_ids
+		let n1 = this.length
+		let n2 = pg.length
+		let n = max(n1, n2)
+		for (let i = 0; i < n; i++) {
+			let comp = this[i]
+			this[i] = pg[i]
+			pg[i] = comp
+		}
+		this.length = n2
+		pg.length = n1
+		return this
+	}
+
 	to(i, out) { return out.set(this.ps[i]) }
 	at(i) { return this.ps[i] }
 
@@ -445,6 +490,8 @@ let plane_graph_class = class plane_graph extends Array {
 		seg.id = null
 		seg.removed = null
 		seg.marks = null // {name -> value} set by the caller
+		seg.cycle1 = null
+		seg.cycle2 = null
 		seg_freelist.free(seg)
 		log('-seg:', seg.id)
 	}
@@ -812,6 +859,7 @@ let plane_graph_class = class plane_graph extends Array {
 		comp.id = null
 		comp.inside = null
 		comp.parent = null
+		comp.parent_cycle = null
 		comp.ps.length = 0
 		for (let cycle of comp.cycles)
 			this._free_cycle(cycle)
@@ -841,8 +889,11 @@ let plane_graph_class = class plane_graph extends Array {
 		function dfs(p, ps, segs) {
 			p.visited = true
 			ps.push(p)
-			for (let seg of p.segs)
+			for (let seg of p.segs) {
 				segs.add(seg)
+				seg.cycle1 = null
+				seg.cycle2 = null
+			}
 			for (p of p.adj)
 				if (!p.visited)
 					dfs(p, ps, segs)
@@ -898,6 +949,7 @@ let plane_graph_class = class plane_graph extends Array {
 		for (let c of this.comps) {
 			c.inside = false
 			c.parent = null
+			c.parent_cycle = null
 			c.islands.length = 0
 			c.bb = bbox2()
 			for (let cy of c.cycles)
@@ -938,6 +990,7 @@ let plane_graph_class = class plane_graph extends Array {
 				for (let icomp of comp.islands) {
 					if (this._is_comp_inside_cycle(icomp, cycle)) {
 						cycle.islands.push(icomp)
+						icomp.parent_cycle = cycle
 						log('comp', icomp.id, 'is inside comp', comp.id, 'cycle', cycle.id)
 					}
 				}
