@@ -598,10 +598,10 @@ function create_floor_editor(id) {
 				}
 
 				if (action == 'move_seg')
-					cs.edit.move(dx, dy, snap_distance(200), snap_step())
+					cs.edit.move(dx, dy, snap_distance(200))
 
 				if (action == 'resize_seg')
-					[cs.x, cs.y] = cs.edit.resize(dx, dy, snap_distance(300), snap_step())
+					[cs.x, cs.y] = cs.edit.resize(dx, dy, snap_distance(300))
 
 				if (action == 'move_seg' || action == 'resize_seg') {
 					let {snap_a, snap_v} = cs.edit
@@ -617,7 +617,7 @@ function create_floor_editor(id) {
 				if (action == 'move_object') {
 					if (is_moved)
 						cs.edit ??= cs.object_plan.start_move_object(cs.object)
-					cs.edit?.move(dx, dy, snap_distance(200), 3 / view_scale, snap_step())
+					cs.edit?.move(dx, dy, snap_distance(200), 3 / view_scale)
 				}
 
 				// an object end resizes only past the drag threshold or with ctrl.
@@ -832,10 +832,6 @@ function create_floor_editor(id) {
 	// that zooming in makes snapping finer.
 	function snap_distance(d, ctrl_d = 20) {
 		return min(ui.keypressed('ctrl') ? ctrl_d : d, 12 / view_scale)
-	}
-
-	function snap_step() {
-		return ui.keypressed('ctrl') ? 0 : 100
 	}
 
 	function toggle_show_dims() {
@@ -3448,8 +3444,8 @@ function create_floor_editor(id) {
 				if (hit_plan_box(hs, bx1, by1, bx2, by2)) {
 					hit_seg = seg
 					hs.seg = seg
-					let sx = !v ? snap_lines[0].snap(mx, snap_d, snap_step()) ?? mx : null
-					let sy =  v ? snap_lines[1].snap(my, snap_d, snap_step()) ?? my : null
+					let sx = !v ? snap_lines[0].snap(mx, snap_d) ?? mx : null
+					let sy =  v ? snap_lines[1].snap(my, snap_d) ?? my : null
 					hs.x = sx ?? x1
 					hs.y = sy ?? y1
 					if (sx != null) sl.push(sx, 1)
@@ -3471,8 +3467,8 @@ function create_floor_editor(id) {
 
 		// hit snapping point
 		if (!hit_p && !hit_seg && !hit_roof && !is_roof_level) {
-			let sx = snap_lines[0].snap(mx, snap_d, snap_step())
-			let sy = snap_lines[1].snap(my, snap_d, snap_step())
+			let sx = snap_lines[0].snap(mx, snap_d)
+			let sy = snap_lines[1].snap(my, snap_d)
 			hs.x = sx ?? mx
 			hs.y = sy ?? my
 			if (sx != null) sl.push(sx, 1)

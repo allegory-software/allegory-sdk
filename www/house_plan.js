@@ -75,11 +75,6 @@ function house_plan(t) {
 		return x == null ? x : round(x)
 	}
 
-	function snap_grid(x, v, step) {
-		let origin = v ? house.grid_x : house.grid_y
-		return step ? origin + round((x - origin) / step) * step : x
-	}
-
 	function copy_roof(roof) {
 		roof ??= {pitch: 20}
 		let edge_points = []
@@ -232,7 +227,7 @@ function house_plan(t) {
 		ms.sort((m1, m2) => m1 - m2)
 		uniq_sorted(ms)
 
-		ms.snap = function(m, snap_d, grid_step = 0) {
+		ms.snap = function(m, snap_d) {
 			let min_d = 1/0
 			let min_m
 			for (let m1 of ms) {
@@ -242,8 +237,6 @@ function house_plan(t) {
 					min_m = m1
 				}
 			}
-			if (min_m == null && grid_step)
-				return snap_grid(m, v, grid_step)
 			return min_m
 		}
 
@@ -1315,30 +1308,17 @@ function house_plan(t) {
 		// place the object with its plan box centre near the pointer at (x, y).
 		// The centre is the drag reference: an object that placement turns
 		// stays under the pointer.
-		function move_object(object, x, y, snap_d, snap_margin, grid_step) {
+		function move_object(object, x, y, snap_d, snap_margin) {
 			let [x1, y1, x2, y2] = get_object_box(floor, object, move_box)
 			object.x = snap_length(object.x + x - (x1 + x2) / 2)
 			object.y = snap_length(object.y + y - (y1 + y2) / 2)
-			place_object(object, snap_d, snap_margin, grid_step)
+			place_object(object, snap_d, snap_margin)
 		}
 
-		function place_object_on_floor(object, snap_d, snap_margin, grid_step) {
+		function place_object_on_floor(object, snap_d, snap_margin) {
 			let object_type = object_types[object.type]
 			let allow = object_type.allow ?? INDOOR
-			// snap to geometry, then the axes that it leaves free to the grid.
-			let fixed_axes = object_type.place?.(floor, object, snap_d,
-				snap_margin) ?? 0 // bits: 1: x, 2: y
-			if (grid_step) {
-				let [x1, y1, x2, y2] = get_object_box(floor, object, move_box)
-				let cx = (x1 + x2) / 2
-				let cy = (y1 + y2) / 2
-				if (!(fixed_axes & 1))
-					object.x = snap_length(object.x
-						+ snap_grid(cx, 1, grid_step) - cx)
-				if (!(fixed_axes & 2))
-					object.y = snap_length(object.y
-						+ snap_grid(cy, 0, grid_step) - cy)
-			}
+			object_type.place?.(floor, object, snap_d, snap_margin)
 			object_type.fix_placed?.(floor, object)
 			object.is_valid = object.on_floor && !!(allow & INDOOR)
 			if (!object.on_floor) {
@@ -1350,10 +1330,10 @@ function house_plan(t) {
 
 		// let the object's type place it where it is or on a wall near it, then
 		// put it in its list: on the floor: the floor's, else the ground's.
-		function place_object(object, snap_d, snap_margin, grid_step) {
+		function place_object(object, snap_d, snap_margin) {
 			let objects0 = object.on_floor ? floor.objects : house.ground_objects
 			object.seg = null
-			place_object_on_floor(object, snap_d, snap_margin, grid_step)
+			place_object_on_floor(object, snap_d, snap_margin)
 			let objects = object.on_floor ? floor.objects : house.ground_objects
 			if (objects != objects0) {
 				remove_value(objects0, object)
@@ -1415,8 +1395,8 @@ function house_plan(t) {
 		function make_move_object_fn(object) {
 			let [x1, y1, x2, y2] = get_object_box(floor, object, move_box)
 			let x0 = (x1 + x2) / 2, y0 = (y1 + y2) / 2
-			return function(dx, dy, snap_d, snap_margin = 0, grid_step = 0) {
-				move_object(object, x0 + dx, y0 + dy, snap_d, snap_margin, grid_step)
+			return function(dx, dy, snap_d, snap_margin = 0) {
+				move_object(object, x0 + dx, y0 + dy, snap_d, snap_margin)
 			}
 		}
 
@@ -1634,14 +1614,9 @@ function house_plan(t) {
 			}
 			return min_a1
 		}
-		function snap_seg(a, min_a, max_a, snap_lines, s, snap_d, grid_step) {
+		function snap_seg(a, min_a, max_a, snap_lines, s, snap_d) {
 			a = clamp(a, min_a, max_a)
 			let sa = snap_lines.snap(a, snap_d)
-			if (sa == null && grid_step) {
-				let ga = snap_grid(a, snap_lines.v, grid_step)
-				if (ga >= min_a && ga <= max_a)
-					sa = ga
-			}
 			s.snap_a = sa ?? null
 			return snap_length(sa ?? a)
 		}
@@ -1679,27 +1654,12 @@ function house_plan(t) {
 				if (object.seg == seg)
 					riders.push({object: object, x: object.x, y: object.y})
 
-			let grid_x0 = house.grid_x // origin to restore
-			let grid_y0 = house.grid_y
-
-			// moving across: the grid origin at the seg's start position, so
-			// that the move distance takes whole grid steps.
-			if (!move_freely) {
-				house.grid_x = seg0[0][0]
-				house.grid_y = seg0[0][1]
-			}
-
-			function restore_grid_origin() {
-				house.grid_x = grid_x0
-				house.grid_y = grid_y0
-			}
-
 			let s = {
 				snap_a: undefined, // coordinate|null: unsnapped|undefined: free
 				snap_v: snap_lines.v,
 			}
 
-			s.move = function(dx, dy, snap_d = 200, grid_step = 0) {
+			s.move = function(dx, dy, snap_d = 200) {
 
 				let dm = v ? dy : dx
 				let da = v ? dx : dy
@@ -1707,17 +1667,13 @@ function house_plan(t) {
 				if (move_freely) {
 
 					let a = seg0.axis + da
-					a = snap_lines.snap(a, snap_d, grid_step) ?? a
+					a = snap_lines.snap(a, snap_d) ?? a
 
 					// snap both end-points on main-axis.
 					let m1 = seg0.m1 + dm
 					let m2 = seg0.m2 + dm
 					let m1s = m_snap_lines.snap(m1, snap_d)
 					let m2s = m_snap_lines.snap(m2, snap_d)
-					if (m1s == null && m2s == null && grid_step) {
-						m1s = snap_grid(m1, !v, grid_step)
-						m2s = snap_grid(m2, !v, grid_step)
-					}
 					if (m1s != null && m2s != null) // both ends snapped
 						if (abs(m1s - m1) <= abs(m2s - m2)) // pick the one closer to snap line
 							m2s = null
@@ -1739,7 +1695,7 @@ function house_plan(t) {
 				} else { // move on cross axis
 
 					let a = seg0.axis + (v ? dx : dy)
-					seg.axis = snap_seg(a, min_a, max_a, snap_lines, s, snap_d, grid_step)
+					seg.axis = snap_seg(a, min_a, max_a, snap_lines, s, snap_d)
 					create_edges()
 
 				}
@@ -1755,7 +1711,6 @@ function house_plan(t) {
 
 			s.stop = function(remove_seg) {
 				push_log('STOP MOVE SEG:', seg.id)
-				restore_grid_origin()
 				if (remove_seg)
 					floor.rem_seg(seg)
 				floor.fix()
@@ -1763,7 +1718,6 @@ function house_plan(t) {
 				pop_log()
 			}
 			s.cancel = function() {
-				restore_grid_origin()
 				cancel_edit()
 			}
 
@@ -1824,50 +1778,18 @@ function house_plan(t) {
 			let other_p = seg[1 - seg.pi(p)]
 			snap_lines.push(other_p[snap_lines.v ? 0 : 1])
 
-			// the grid origin along the seg while resizing: the shortest face's
-			// start at the other end, or at a free other end the face of an
-			// interior wall joined there later, plus half an interior wall
-			// toward p, so that the faces measure whole grid steps once
-			// walls join both ends.
-			let v = snap_lines.v // the seg is horizontal: x along it
-			let o_int = house.int_wall_thickness / 2
-			let fixed_m = other_p[v ? 0 : 1] // the other end along the seg
-			let fixed_wall_m = seg.pi(other_p) == seg.i1
-				? seg.wall_m1 : seg.wall_m2 // the wall's start at the other end
-			let face_d = other_p.segs.length == 1
-				? o_int : abs(fixed_wall_m - fixed_m) // other end to face start
-			let grid_x0 = house.grid_x // origin to restore
-			let grid_y0 = house.grid_y
-
-			// across the seg: the origin on the seg's line.
-			if (v)
-				house.grid_y = seg.axis
-			else
-				house.grid_x = seg.axis
-
-			function restore_grid_origin() {
-				house.grid_x = grid_x0
-				house.grid_y = grid_y0
-			}
-
 			let s = {
 				seg: seg,
 				snap_a: undefined, // coordinate|null: unsnapped
 				snap_v: snap_lines.v,
 			}
 
-			s.resize = function(dx, dy, snap_d = 300, grid_step = 0) {
+			s.resize = function(dx, dy, snap_d = 300) {
 				let x1 = snap_length(p0[0] + dx * abs(sdx))
 				let y1 = snap_length(p0[1] + dy * abs(sdy))
 
 				let a = sdx ? x1 : y1
-				// p past a free other end: offset the origin to that side.
-				let grid_m = fixed_m + (a < fixed_m ? -1 : 1) * (face_d + o_int)
-				if (v)
-					house.grid_x = grid_m
-				else
-					house.grid_y = grid_m
-				a = snap_seg(a, min_a, max_a, snap_lines, s, snap_d, grid_step)
+				a = snap_seg(a, min_a, max_a, snap_lines, s, snap_d)
 				if (sdx)
 					x1 = a
 				else
@@ -1880,13 +1802,11 @@ function house_plan(t) {
 
 			s.stop = function() {
 				push_log('STOP RESIZE SEG:', seg.id)
-				restore_grid_origin()
 				floor.fix()
 				commit_edit(floor)
 				pop_log()
 			}
 			s.cancel = function() {
-				restore_grid_origin()
 				cancel_edit()
 			}
 
@@ -3371,8 +3291,6 @@ function house_plan(t) {
 				let is_x = !!ux
 				let across = is_x ? x : y
 				let min_gap = snap_d, shift = 0
-				if (!nosnap)
-					shift = (ux || uy) * (snap_grid(across, is_x, 100) - across)
 				for (let side of plan.room_sides) {
 					if ((side[0] % 2 == 1) != is_x)
 						continue
