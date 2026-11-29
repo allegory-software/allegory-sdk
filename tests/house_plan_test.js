@@ -248,8 +248,9 @@ check('flipping, closing and opening a room keep the wall faces', () => {
 	assert.equal(top.wall_a2, 140)
 	assert.equal(get_faces(), faces)
 
-	// close the room by drawing the left wall up: its room is on its right.
-	let r = f.start_resize_seg(find_point(f, 0, 4000), 0, 4000, 0, -3900,
+	// close the room by drawing the left wall up by its room face at x 40:
+	// its room is on its right, its line at x 0.
+	let r = f.start_resize_seg(null, null, null, null, 40, 4000, 0, -3900,
 		0, -1, 0)
 	r.resize(0, -3900, 0)
 	r.stop()
@@ -261,8 +262,11 @@ check('flipping, closing and opening a room keep the wall faces', () => {
 	for (let seg of f.segs) // only open walls have a room_side.
 		assert(!seg.marks)
 
-	// open the room by detaching the left wall at its top corner.
-	r = f.start_resize_seg(find_point(f, 0, 100), 0, 100, 0, 1000, 0, 1, 0)
+	// open the room by detaching the left wall at its seam under the top
+	// wall's face.
+	let left_seg = find_seg(f, {is_v: true, axis: 0})
+	r = f.start_resize_seg('seam', find_point(f, 0, 100), left_seg, null,
+		0, 140, 0, 1000, 0, 1, 0)
 	r.resize(0, 1000, 0)
 	assert.equal(f.comps[0].cycles.length, 1)
 	assert.equal(get_faces(), faces)
@@ -295,14 +299,15 @@ check('a wall endpoint snaps to the wall\'s other end: the wall goes away',
 		[null, [1000, 1000], [1000, 3000]],
 	])
 	let p = f.ps.find(p => p[0] == 1000 && p[1] == 3000)
-	let r = f.start_resize_seg(p, 1000, 3000, 0, -1000, 0, -1)
+	let r = f.start_resize_seg('cap', p, p.segs[0], null, 1000, 3000,
+		0, -1000, 0, -1)
 	assert.equal(r.resize(0, -1900, 300)[1], 1000)
 	assert.equal(r.segs.length, 0)
 	assert.equal(r.snap_a, 1000)
 	r.stop()
 	assert.equal(f.segs.length, 1)
 	assert(!f.ps.find(p => p[0] == 1000))
-	r = f.start_resize_seg(null, 5000, 5000, 0, 1000, 0, 1)
+	r = f.start_resize_seg(null, null, null, null, 5000, 5000, 0, 1000, 0, 1)
 	r.resize(0, 1000, 300)
 	r.resize(0, 100, 300)
 	assert.equal(r.segs.length, 0)
@@ -350,8 +355,8 @@ check('drawing and resizing join at wall faces and connect at wall lines',
 					let hi = is_open ? 140 : 40
 					let face = axis + (dir > 0 ? lo : hi)
 					let delta = face - a0 - dir * 11
-					let r = f.start_resize_seg(p, x, y,
-						is_v ? 0 : delta, is_v ? delta : 0,
+					let r = f.start_resize_seg(p ? 'cap' : null, p, p?.segs[0],
+						null, x, y, is_v ? 0 : delta, is_v ? delta : 0,
 						is_v ? 0 : dir, is_v ? dir : 0, 10)
 					let end = r.resize(is_v ? 0 : delta, is_v ? delta : 0, 10)
 					assert.equal(end[is_v ? 1 : 0], face - dir * 11)
@@ -362,8 +367,10 @@ check('drawing and resizing join at wall faces and connect at wall lines',
 					assert.equal(end[is_v ? 1 : 0], axis)
 					assert.equal(r.snap_a, face)
 					assert.equal(fix_n, 2)
-					let junction_x = is_v ? m : axis
-					let junction_y = is_v ? axis : m
+					// a new wall's line is 40 left of the drag line.
+					let line_m = from_empty ? m + (is_v ? dir : -dir) * 40 : m
+					let junction_x = is_v ? line_m : axis
+					let junction_y = is_v ? axis : line_m
 					let junction = find_point(f, junction_x, junction_y)
 					assert.equal(junction.segs.length, 3)
 					let geometry_no = h.roof_geometry_no
@@ -389,7 +396,8 @@ check('drawing and resizing join at wall faces and connect at wall lines',
 	}
 	let f = floor([[null, [0, 0], [1000, 0]]])
 	let before = JSON.stringify(f.house.save_state())
-	let r = f.start_resize_seg(null, 3000, -2000, 0, 100, 0, 1)
+	let r = f.start_resize_seg(null, null, null, null, 3000, -2000,
+		0, 100, 0, 1)
 	// the end's cap aligns only with faces facing the same way.
 	assert.equal(r.resize(0, 1955, 10)[1], -45)
 	assert.equal(r.snap_a, null)
@@ -413,13 +421,16 @@ check('resize previews join, disappear and recover from the edit start', () => {
 		}
 		let before = JSON.stringify(f.house.save_state())
 		let p = from_empty ? null : find_point(f, 1000, 3000)
-		let r = f.start_resize_seg(p, 1000, 3000, 0, -3000, 0, -1, 0)
+		let r = f.start_resize_seg(p ? 'cap' : null, p, p?.segs[0], null,
+			1000, 3000, 0, -3000, 0, -1, 0)
 		let segs = r.segs
 		let end_p = r.resize(0, -3000, 0)
 		assert.equal(fix_n, 1)
 		assert.deepEqual(Array.from(end_p), [1000, 0])
 		assert.equal(f.segs.length, 3)
-		assert.equal(find_point(f, 1000, 0).segs.length, 3)
+		// a new wall's line is 40 left of the drag line.
+		let line_x = from_empty ? 960 : 1000
+		assert.equal(find_point(f, line_x, 0).segs.length, 3)
 		assert.equal(r.segs.length, 1)
 		assert(f.segs.includes(r.segs[0]))
 		let seg_id = r.segs[0].id
@@ -442,7 +453,8 @@ check('resize previews join, disappear and recover from the edit start', () => {
 		assert.equal(JSON.stringify(f.house.save_state()), before)
 		assert.equal(f.house.undo(), null)
 		p = from_empty ? null : find_point(f, 1000, 3000)
-		r = f.start_resize_seg(p, 1000, 3000, 0, -1000, 0, -1)
+		r = f.start_resize_seg(p ? 'cap' : null, p, p?.segs[0], null,
+			1000, 3000, 0, -1000, 0, -1)
 		r.resize(0, -3000, 0)
 		let preview = JSON.stringify(f.house.save_state())
 		r.stop()
@@ -463,8 +475,11 @@ check('resize previews close rooms, merge walls and detach corners', () => {
 		let f = want_room ? floor([['draw', 0, 0, 3000, 2000, -3000]])
 			: floor([[null, [0, 0], [3000, 0]],
 				[null, [5000, 0], [8000, 0]]])
-		let p = find_point(f, want_room ? 0 : 3000, want_room ? 2000 : 0)
-		let r = f.start_resize_seg(p, p[0], p[1],
+		// the room: a new wall drawn up by its room face at x 40, from the
+		// free end at (0, 2000). Else: the free end at (3000, 0) dragged right.
+		let p = want_room ? null : find_point(f, 3000, 0)
+		let r = f.start_resize_seg(p ? 'cap' : null, p, p?.segs[0], null,
+			want_room ? 40 : 3000, want_room ? 2000 : 0,
 			want_room ? 0 : 1000, want_room ? -1000 : 0,
 			want_room ? 0 : 1, want_room ? -1 : 0)
 		r.resize(want_room ? 0 : 2000, want_room ? -2000 : 0, 0)
@@ -491,8 +506,11 @@ check('resize previews close rooms, merge walls and detach corners', () => {
 	}
 	let f = floor([['draw', 0, 0, 3000, 2000, -3000, -2000]])
 	let before = JSON.stringify(f.house.save_state())
+	// detach the top wall at its seam on the left wall's room face.
 	let p = find_point(f, 0, 0)
-	let r = f.start_resize_seg(p, 0, 0, 1000, 0, 1, 0)
+	let top = p.segs.find(seg => !seg.is_v)
+	let r = f.start_resize_seg('seam', p, top, null, top.wall_m1, 0,
+		1000, 0, 1, 0)
 	r.resize(1000, 0, 0)
 	assert.equal(f.comps[0].cycles.length, 1)
 	let preview = JSON.stringify(f.house.save_state())
@@ -508,8 +526,11 @@ check('resize previews restore openings and dependent objects', () => {
 	let h = house(ctx.house_test_plans.wall_moves)
 	let f = h.floors[0]
 	let before = JSON.stringify(h.save_state())
+	// detach the right wall at its seam under the top wall.
 	let p = find_point(f, 6000, 0)
-	let r = f.start_resize_seg(p, 6000, 0, 0, 500, 0, 1)
+	let right = p.segs.find(seg => seg.is_v && seg.p1 == p)
+	let r = f.start_resize_seg('seam', p, right, null, 6000, right.wall_m1,
+		0, 500, 0, 1)
 	r.resize(0, 4000, 0)
 	assert.equal(f.objects.length, 0)
 	assert.equal(h.floors[1].objects.length, 0)
@@ -525,6 +546,69 @@ check('resize previews restore openings and dependent objects', () => {
 	r.cancel()
 	assert.equal(JSON.stringify(h.save_state()), before)
 	assert.equal(h.undo(), null)
+})
+
+check('drag points on faces start walls on one side of the drag line', () => {
+	// a free end's cap corner: the corner's face continues into the new wall,
+	// which extends the old wall dragged away from it, else takes its end.
+	let f = floor([[null, [0, 0], [3000, 0]]]) // room face -40, outer 140
+	let before = JSON.stringify(f.house.save_state())
+	let p = find_point(f, 3000, 0)
+	let seg = p.segs[0]
+	assert.equal(f.start_resize_seg('cap_corner', p, seg, -1, 3000, -40,
+		1000, 0, 1, 0), null)
+	assert.equal(f.start_resize_seg('cap', p, seg, null, 3000, 0,
+		0, 1000, 0, 1), null)
+	let r = f.start_resize_seg('cap_corner', p, seg, -1, 3000, -40,
+		0, -1000, 0, -1, 0)
+	let new_seg = find_seg(f, {is_v: true, axis: 3040})
+	assert.equal(new_seg.wall_a1, 3000)
+	assert.equal(new_seg.wall_a2, 3180)
+	assert.equal(new_seg.m1, -1040)
+	assert.equal(find_seg(f, {is_v: false, axis: 0}).m2, 3040)
+	r.resize(0, 1000, 0)
+	new_seg = find_seg(f, {is_v: true, axis: 2960})
+	assert.equal(new_seg.wall_a1, 2820)
+	assert.equal(new_seg.wall_a2, 3000)
+	assert.equal(new_seg.m2, 960)
+	assert.equal(find_seg(f, {is_v: false, axis: 0}).wall_a1, -40)
+	r.resize(0, 0, 0)
+	assert.equal(JSON.stringify(f.house.save_state()), before)
+	r.cancel()
+
+	// an outer corner: a flush wall continuing either face; not back along
+	// a face.
+	f = floor([['draw', 0, 0, 3000, 2000, -3000, -2000]])
+	p = find_point(f, 3000, 0)
+	assert.equal(f.start_resize_seg('outer_corner', p, null, null,
+		3140, -140, 0, 1000, 0, 1), null)
+	r = f.start_resize_seg('outer_corner', p, null, null, 3140, -140,
+		1000, 0, 1, 0, 0)
+	new_seg = find_seg(f, {is_v: false, axis: 0, m1: 3000})
+	assert.equal(new_seg.m2, 4140)
+	assert.equal(new_seg.wall_a1, -140)
+	assert.equal(new_seg.wall_a2, 40)
+	r.cancel()
+	r = f.start_resize_seg('outer_corner', p, null, null, 3140, -140,
+		0, -1000, 0, -1, 0)
+	new_seg = find_seg(f, {is_v: true, axis: 3000, m2: 0})
+	assert.equal(new_seg.m1, -1140)
+	assert.equal(new_seg.wall_a1, 2960)
+	assert.equal(new_seg.wall_a2, 3140)
+	r.cancel()
+
+	// a face: a T wall away from the face, by its room face on the right.
+	let top = find_seg(f, {is_v: false, axis: 0})
+	assert.equal(f.start_resize_seg('face', null, top, -1, 1000, -140,
+		0, 1000, 0, 1), null)
+	r = f.start_resize_seg('face', null, top, -1, 1000, -140,
+		0, -1000, 0, -1, 0)
+	assert.equal(find_point(f, 960, 0).segs.length, 3)
+	new_seg = find_seg(f, {is_v: true, axis: 960})
+	assert.equal(new_seg.m1, -1140)
+	assert.equal(new_seg.wall_a1, 820)
+	assert.equal(new_seg.wall_a2, 1000)
+	r.cancel()
 })
 
 // outlines after moving an exterior wall ------------------------------------

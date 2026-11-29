@@ -418,7 +418,7 @@ function house_plan(t) {
 		}
 
 		// for poly2.offset(): the distance from edge p0-p1's line to the face
-		// on the cycle's side. Also updates p0.max_offset.
+		// on the cycle's side.
 		function set_cycle_offset(p0, p1) {
 			for (let seg of p0.segs) {
 				if (seg[0] != p1 && seg[1] != p1)
@@ -426,7 +426,6 @@ function house_plan(t) {
 				// going up or right: the lower face.
 				let is_a1 = seg.is_v ? p1[1] < p0[1] : p1[0] > p0[0]
 				let d = is_a1 ? seg.wall_a1 - seg.axis : seg.axis - seg.wall_a2
-				p0.max_offset = max(p0.max_offset, abs(d))
 				return d
 			}
 		}
@@ -494,7 +493,6 @@ function house_plan(t) {
 			// rect in wall_rects, after the wall bodies.
 			let r = 4 * floor.segs.length
 			for (let p of floor.ps) {
-				p.max_offset = 0
 				let x1 = p[0]
 				let x2 = p[0]
 				let y1 = p[1]
@@ -1800,16 +1798,6 @@ function house_plan(t) {
 			return snap_length(a)
 		}
 
-		// find the seg in the left, right, top, bottom side around p.
-		function seg_around_point(p, sdx, sdy) {
-			let p0 = [p[0] + sdx, p[1] + sdy]
-			let p1 = floor.next_adj(p0, p, 1, 0)
-			// find the seg of (p, p1)
-			for (let seg of p.segs)
-				if (seg[0] == p && seg[1] == p1 || seg[1] == p && seg[0] == p1)
-					return seg
-		}
-
 		// start moving seg and move it by (dx, dy) before returning.
 		function start_move_seg(seg0, dx, dy, snap_d) {
 
@@ -1923,30 +1911,93 @@ function house_plan(t) {
 		}
 		floor.start_move_seg = start_move_seg
 
-		// start resizing a seg by its end at p, or drawing one from p or
-		// (mx0, my0), along (sdx, sdy); resize it by (dx, dy) before returning.
-		function start_resize_seg(p, mx0, my0, dx, dy, sdx, sdy, snap_d) {
+		// start resizing a wall or drawing one from a drag point of the plan
+		// view, grabbed at face point (x0, y0), along (sdx, sdy); resize it by
+		// (dx, dy) before returning. drag_point: null: a new wall in empty
+		// space; 'face': a new wall from face seg_side (-1: wall_a1, 1: wall_a2)
+		// of seg; 'cap': seg's free end p; 'seam': seg detached at junction p;
+		// 'cap_corner': a new wall from the corner of seg's free end p on face
+		// seg_side; 'outer_corner': a new wall continuing a wall of L point p.
+		// A new wall's drag line is its room face, on the right of the drag.
+		// Returns null if the drag point can't be dragged along (sdx, sdy).
+		function start_resize_seg(drag_point, p, seg, seg_side, x0, y0,
+			dx, dy, sdx, sdy, snap_d) {
 
-			// based on direction of drag, either detach a seg or add a seg, and start resizing it.
+			let v = !!sdy // the resized seg is vertical
+			let sd = sdx || sdy // the drag's sign along its axis
+
+			if (drag_point == 'cap' || drag_point == 'seam') {
+				if (seg.is_v != v) // across the wall
+					return null
+			} else if (drag_point == 'cap_corner') {
+				if (seg.is_v == v) // along the wall
+					return null
+			} else if (drag_point == 'face') {
+				if (seg.is_v == v || sd != seg_side) // not away from the face
+					return null
+			}
+
+			// the room on the right of the drag (plan y is down): inside when
+			// drawing clockwise.
+			let room_side = sdx || -sdy
+			if (drag_point == 'outer_corner') {
+				// the wall of p on the drag's axis, going away from the drag,
+				// continued with its room side.
+				let mi = v ? 1 : 0
+				let seg1
+				for (let seg2 of p.segs) {
+					let p2 = seg2[1-seg2.pi(p)]
+					if (seg2.is_v == v && sign(p2[mi] - p[mi]) == -sd)
+						seg1 = seg2
+				}
+				if (!seg1) // back along a face
+					return null
+				let c = get_face_cycle(seg1, true)
+				let in_room1 = !c.outer || c.comp.inside
+				room_side = seg1.marks?.room_side ?? (in_room1 ? -1 : 1)
+			}
+
+			// from a cap corner: the free end moves to the new wall's line,
+			// cap_d away from the corner's face, forward or back along the wall
+			// (cap_e), so that face is continued by the new wall.
+			let cap_e
+			let cap_d
+			let cap_room_side
+			if (drag_point == 'cap_corner') {
+				let mi = seg.is_v ? 1 : 0
+				cap_e = sign(p[mi] - seg[1-seg.pi(p)][mi])
+				cap_d = abs((seg_side < 0 ? seg.wall_a1 : seg.wall_a2) - seg.axis)
+				cap_room_side = seg.marks?.room_side ?? -1
+			}
+
 			push_log('START RESIZE SEG')
 
 			begin_edit(floor)
 
-			mx0 = snap_length(mx0)
-			my0 = snap_length(my0)
-			let p0 = p ? [...p] : [mx0, my0]
-			let v = !!sdy // the resized seg is vertical
-			// p is a free end-point and we're dragging along its main axis:
-			// resize its seg.
-			let is_free_end = p && p.segs.length == 1 && p.segs[0].is_v == v
-			// else find the seg around p in the direction of drag: that's the
-			// segment we want to detach and resize. None: draw a new seg.
-			let seg0 = p
-				&& (is_free_end ? p.segs[0] : seg_around_point(p, sdx, sdy))
+			x0 = snap_length(x0)
+			y0 = snap_length(y0)
+			let m0 = v ? y0 : x0 // the grab point along the drag
+			// the start of the seg's line: a new wall's line is half the
+			// interior thickness left of the drag line; from a face, it starts
+			// on the wall's line.
+			let o_int = house.int_wall_thickness / 2
+			let p0
+			if (!drag_point)
+				p0 = v ? [x0 + sdy * o_int, y0] : [x0, y0 - sdx * o_int]
+			else if (drag_point == 'face')
+				p0 = v ? [x0 + sdy * o_int, seg.axis] : [seg.axis, y0 - sdx * o_int]
+			else
+				p0 = [p[0], p[1]]
+			let is_free_end = drag_point == 'cap'
+			// the seg to resize at its end p.
+			let seg0 = drag_point == 'cap' || drag_point == 'seam' ? seg : null
 
-			// the blocking walls.
-			let min_seg = seg_resize_bump_limit(floor, v, p0, -1)
-			let max_seg = seg_resize_bump_limit(floor, v, p0,  1)
+			// the blocking walls, past the grab point. A cap corner's own wall
+			// is not in the new wall's way.
+			let end0 = drag_point == 'cap_corner' ? p0
+				: v ? [p0[0], m0] : [m0, p0[1]]
+			let min_seg = seg_resize_bump_limit(floor, v, end0, -1)
+			let max_seg = seg_resize_bump_limit(floor, v, end0,  1)
 			let min_a = min_seg?.axis ?? -1/0 // their lines: the end stops there
 			let max_a = max_seg?.axis ?? 1/0
 			let min_face = min_seg?.wall_a2 ?? -1/0 // their faces: the end joins
@@ -1969,34 +2020,36 @@ function house_plan(t) {
 				seg0 ? c2 : c1, -1, cap_p_id)
 			let max_snap_lines = room_snap_lines(floor, !v, seg0 ? c1 : c2,
 				c2, 1, cap_p_id)
-			let other_a = other_p[v ? 1 : 0]
+			// from a cap corner, no wall is at the grab point.
+			let other_a = drag_point == 'cap_corner' ? m0 : other_p[v ? 1 : 0]
 			snap_lines.push(other_a)
 			max_snap_lines.push(other_a)
 
 			// the seg to resize: seg0 at its free end, seg0 detached at p, or a
-			// new seg from p0.
-			let seg = seg0
-			if (seg && !is_free_end) {
-				// detach seg at branch point p so we can then resize it
+			// new seg from p0. From a cap corner, the new seg is added on every
+			// resize, since its line depends on the drag's sign.
+			if (seg0 && !is_free_end) {
+				// detach seg0 at branch point p so we can then resize it
 				// by its free end-point.
-				set_opening_sides(seg)
-				floor.set_seg_point(seg, pi, floor.add_point(p[0], p[1]))
+				set_opening_sides(seg0)
+				floor.set_seg_point(seg0, pi, floor.add_point(p[0], p[1]))
 			}
-			if (!seg) {
+			let seg_id = seg0?.id
+			let end_p_id = seg0?.[pi].id // the moving end
+			if (!seg0 && drag_point != 'cap_corner') {
 				let [x1, y1] = p0
 				let x2 = snap_length(x1 + dx * abs(sdx))
 				let y2 = snap_length(y1 + dy * abs(sdy))
-				let p1 = p ?? floor.add_point(x1, y1)
-				seg = floor.add_seg(p1, floor.add_point(x2, y2))
-				// room on the right of the drag (plan y is down): inside
-				// when drawing clockwise.
-				seg.marks = {room_side: sdx || -sdy}
+				let p1 = drag_point == 'outer_corner' ? p : floor.add_point(x1, y1)
+				let new_seg = floor.add_seg(p1, floor.add_point(x2, y2))
+				new_seg.marks = {room_side: room_side}
+				seg_id = new_seg.id
+				end_p_id = new_seg[pi].id
 			}
-			let seg_id = seg.id
-			let end_p_id = seg[pi].id // the moving end
+			let p_id = p?.id
 			// the floor with the seg to resize, loaded on every resize.
-			let drag0 = floor.save_state()
-			let end_p = [] // [x, y] the last resized end
+			let drag0 = drag_point != 'cap_corner' ? floor.save_state() : null
+			let end_p = [] // [x, y] the last resized end on the drag line
 
 			pop_log()
 
@@ -2007,10 +2060,7 @@ function house_plan(t) {
 			}
 
 			s.resize = function(dx, dy, snap_d = 300) {
-				let x1 = snap_length(p0[0] + dx * abs(sdx))
-				let y1 = snap_length(p0[1] + dy * abs(sdy))
-
-				let a = sdx ? x1 : y1
+				let a = snap_length(m0 + (v ? dy : dx))
 				if (a <= min_face + snap_d) {
 					s.snap_a = min_face
 					a = min_a
@@ -2023,26 +2073,47 @@ function house_plan(t) {
 					s.snap_a = sa ?? null
 					a = snap_length(sa ?? a)
 				}
-				if (sdx)
-					x1 = a
-				else
-					y1 = a
+				let x1 = v ? x0 : a
+				let y1 = v ? a : y0
 				if (end_p[0] == x1 && end_p[1] == y1)
 					return end_p
 				end_p[0] = x1
 				end_p[1] = y1
 				s.segs.length = 0
-				let floor1 = restore_edit(drag0)
-				let p = floor.ps_ids.get(end_p_id)
-				let seg = p.segs[0]
-				p[0] = x1
-				p[1] = y1
-				let axis = seg.axis
-				let m1 = seg.m1
-				let m2 = seg.m2
+				let floor1
+				let seg // the resized seg
+				if (drag_point == 'cap_corner') {
+					floor1 = restore_edit(edit0)
+					if (a != m0) {
+						// dragged across the old wall, the old wall is shortened
+						// by the new wall's width; dragged away, lengthened.
+						let g = sign(a - m0)
+						let mi = v ? 0 : 1 // along the old wall
+						let p = floor.ps_ids.get(p_id)
+						let line_m = p0[mi] + cap_e * cap_d * g * seg_side
+						// the corner's face is on this side of the new line, and
+						// is kept as a room face or an outer face.
+						let face_side = -cap_e * g * seg_side
+						p[mi] = line_m
+						seg = floor.add_seg(p,
+							floor.add_point(v ? line_m : a, v ? a : line_m))
+						seg.marks = {
+							room_side: seg_side == cap_room_side
+								? face_side : -face_side,
+						}
+					}
+				} else {
+					floor1 = restore_edit(drag0)
+					let p = floor.ps_ids.get(end_p_id)
+					seg = p.segs[0]
+					p[v ? 1 : 0] = a
+				}
+				let axis = seg?.axis
+				let m1 = seg?.m1
+				let m2 = seg?.m2
 				floor.fix()
 				floor1?.fix_objects()
-				if (m1 < m2)
+				if (seg && m1 < m2)
 					add_line_segs(s.segs, v, axis, m1, m2)
 				return end_p
 			}

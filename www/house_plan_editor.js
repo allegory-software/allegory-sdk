@@ -572,14 +572,15 @@ function create_floor_editor(id) {
 						? sign(dx) : 0 // straight enough
 					let sdy = abs(dy) > 1.5 * abs(dx)
 						? sign(dy) : 0 // straight enough
-					if (sdx || sdy) {
+					// nothing is started along a direction that the drag point
+					// can't be dragged in.
+					let edit = (sdx || sdy) && plan.start_resize_seg(cs.drag_point,
+						cs.p, cs.seg, cs.seg_side, cs.x, cs.y, dx, dy, sdx, sdy,
+						snap_distance(300))
+					if (edit) {
 						action = 'resize_seg'
 						cs.action = action
-						let p   = cs.p
-						let mx0 = cs.x
-						let my0 = cs.y
-						cs.edit = plan.start_resize_seg(p, mx0, my0, dx, dy, sdx, sdy,
-							snap_distance(300))
+						cs.edit = edit
 					}
 
 				}
@@ -2772,6 +2773,7 @@ function create_floor_editor(id) {
 		let hit_roof_side = hs?.roof_side
 		let hit_roof_faces = hs?.roof_faces
 		let hit_roof_face  = hs?.roof_face
+		let hit_drag_point = hs?.drag_point
 		let hit_x      = hs?.x
 		let hit_y       = hs?.y
 		let drag_action = cs?.action
@@ -3175,13 +3177,33 @@ function create_floor_editor(id) {
 			}
 		}
 
+		// the hovered seam or cap.
+		if (!cs && (hit_drag_point == 'seam' || hit_drag_point == 'cap')) {
+			let end_m = to_pixels(hit_seg.p1 == hit_p ? hit_seg.wall_m1
+				: hit_seg.wall_m2)
+			let a1 = to_pixels(hit_seg.wall_a1)
+			let a2 = to_pixels(hit_seg.wall_a2)
+			cx.beginPath()
+			if (hit_seg.is_v) {
+				cx.moveTo(a1, end_m)
+				cx.lineTo(a2, end_m)
+			} else {
+				cx.moveTo(end_m, a1)
+				cx.lineTo(end_m, a2)
+			}
+			cx.strokeStyle = ui.color_css('link')
+			cx.lineWidth = 3
+			cx.stroke()
+			cx.lineWidth = 1
+		}
+
 		// hit point
 		if (hit_x != null && hit_y != null) {
 			let x = to_pixels(hit_x)
 			let y = to_pixels(hit_y)
 			cx.beginPath()
 			cx.arc(x, y, 3, 0, 2*PI)
-			cx.strokeStyle = 'black'
+			cx.strokeStyle = ui.color_css('link')
 			cx.lineWidth = 3
 			cx.stroke()
 			cx.lineWidth = 1
@@ -3243,6 +3265,8 @@ function create_floor_editor(id) {
 			ui.set_cursor(is_v != axes_swapped ? 'ns-resize' : 'ew-resize')
 		} else if (hit_action == 'move_grid_origin' || hit_object) {
 			ui.set_cursor(cs ? 'grabbing' : 'grab')
+		} else if (hit_drag_point == 'seam' || hit_drag_point == 'cap') {
+			ui.set_cursor(hit_seg.is_v != axes_swapped ? 'ns-resize' : 'ew-resize')
 		} else if (hit_p)
 			ui.set_cursor('copy')
 		else if (drag_action == 'pan')
@@ -3314,9 +3338,9 @@ function create_floor_editor(id) {
 	/*	sets in hovers(id):
 		action=move_grid_origin    hit grid origin
 		action=pan                 shift pressed, pan, don't hit anything
-		p                          hit joint
+		drag_point, p, seg,
+		seg_side, x, y             hit a drag point on the wall faces
 		seg, action=move_seg       hit segment
-		seg, x or y                hit around segment along its length
 		x and/or y                 hit vert and/or horiz snap line
 		cycle                      inside inner cycle
 		object, object_plan,
@@ -3403,48 +3427,141 @@ function create_floor_editor(id) {
 			return
 
 		let snap_margin = 15
+		let corner_margin = 5 // around corners and across seams and caps
 
 		let hit_p, hit_seg, hit_action, hit_cycle
 
+		// the drag points on the wall faces (see start_resize_seg() in
+		// house_plan.js), then the wall bodies. First the corners: the two cap
+		// corners of a free end and the outer corner of an L point.
+		let hit_d = nosnap ? css_to_plan(2)
+			: to_plan(view_line_width) + css_to_plan(corner_margin)
 		if (!is_roof_level)
 		for (let p of plan.ps) {
-			let dx = mx - p[0]
-			let dy = my - p[1]
-			let hit_d = nosnap ? css_to_plan(2)
-				: p.max_offset + to_plan(view_line_width) + css_to_plan(snap_margin)
-			if (abs(dx) <= hit_d && abs(dy) <= hit_d) {
-				hit_p = p
-				hs.p = p // point to start new seg from
-				hs.x = p[0]
-				hs.y = p[1]
-				sl.push(p[0], 1, p[1], 0)
-				break
+			let segs = p.segs
+			if (segs.length == 1) {
+				let seg = segs[0]
+				for (let seg_side = -1; seg_side <= 1; seg_side += 2) {
+					let a = seg_side < 0 ? seg.wall_a1 : seg.wall_a2
+					let x = seg.is_v ? a : p[0]
+					let y = seg.is_v ? p[1] : a
+					if (abs(mx - x) <= hit_d && abs(my - y) <= hit_d) {
+						hit_p = p
+						hs.p = p
+						hs.seg = seg
+						hs.seg_side = seg_side
+						hs.drag_point = 'cap_corner'
+						hs.x = x
+						hs.y = y
+						sl.push(x, 1, y, 0)
+						break
+					}
+				}
+			} else if (segs.length == 2 && segs[0].is_v != segs[1].is_v) {
+				let h_seg = segs[0].is_v ? segs[1] : segs[0]
+				let v_seg = segs[0].is_v ? segs[0] : segs[1]
+				// the corner on the other side of p from both walls.
+				let h_p = h_seg[1-h_seg.pi(p)] // the walls' other ends
+				let v_p = v_seg[1-v_seg.pi(p)]
+				let x = h_p[0] > p[0] ? v_seg.wall_a1 : v_seg.wall_a2
+				let y = v_p[1] > p[1] ? h_seg.wall_a1 : h_seg.wall_a2
+				if (abs(mx - x) <= hit_d && abs(my - y) <= hit_d) {
+					hit_p = p
+					hs.p = p
+					hs.drag_point = 'outer_corner'
+					hs.x = x
+					hs.y = y
+					sl.push(x, 1, y, 0)
+				}
 			}
+			if (hit_p)
+				break
 		}
 
+		// then the seams and caps: where a wall's body ends at p, across its
+		// faces. The two halves of a T's through wall have no seam.
 		if (!hit_p && !is_roof_level)
+		for (let p of plan.ps) {
+			let segs = p.segs
+			for (let seg of segs) {
+				let v = seg.is_v
+				if (segs.length == 3) {
+					let line_n = 0 // segs of p on seg's line
+					for (let seg1 of segs)
+						if (seg1.is_v == v)
+							line_n++
+					if (line_n == 2)
+						continue
+				}
+				let end_m = seg.p1 == p ? seg.wall_m1 : seg.wall_m2
+				let a = v ? mx : my
+				if (abs((v ? my : mx) - end_m) > hit_d)
+					continue
+				if (a < seg.wall_a1 || a > seg.wall_a2)
+					continue
+				hit_p = p
+				hs.p = p
+				hs.seg = seg
+				hs.drag_point = segs.length == 1 ? 'cap' : 'seam'
+				hs.x = v ? a : end_m
+				hs.y = v ? end_m : a
+				break
+			}
+			if (hit_p)
+				break
+		}
+
+		// then the bands beside the faces: a new wall from the face, grabbed
+		// at the pointer projected on the face.
+		let m = to_plan(view_line_width)
+		let band_d = css_to_plan(snap_margin)
+		if (!hit_p && !is_roof_level)
+		for (let seg of plan.segs) {
+			let v = seg.is_v
+			let pm = v ? my : mx // along the wall
+			let a = v ? mx : my
+			if (pm < seg.wall_m1 || pm >= seg.wall_m2)
+				continue
+			let a1 = seg.wall_a1 - m
+			let a2 = seg.wall_a2 + m
+			let seg_side = a >= a1 - band_d && a < a1 ? -1
+				: a >= a2 && a < a2 + band_d ? 1 : 0
+			if (!seg_side)
+				continue
+			hit_seg = seg
+			hs.seg = seg
+			hs.seg_side = seg_side
+			hs.drag_point = 'face'
+			let face = seg_side < 0 ? seg.wall_a1 : seg.wall_a2
+			let sm = snap_lines[v ? 1 : 0].snap(pm, snap_d)
+			hs.x = v ? face : sm ?? pm
+			hs.y = v ? sm ?? pm : face
+			if (sm != null)
+				sl.push(sm, v ? 0 : 1)
+			break
+		}
+
+		// then the wall bodies, for moving. Junction squares are not hit.
+		if (!hit_p && !hit_seg && !is_roof_level)
 			for (let seg of plan.segs) {
 
-				let x1 = seg[0][0]
 				let y1 = seg[0][1]
-				let x2 = seg[1][0]
 				let y2 = seg[1][1]
 				let v = seg.is_v
 
 				let bx1, by1, bx2, by2 // plan hit box
 
-				// test over the seg's area between its offset edges.
-				let m = to_plan(view_line_width)
+				// test over the seg's body between its offset edges.
 				if (v) {
 					bx1 = seg.wall_a1 - m
 					bx2 = seg.wall_a2 + m
-					by1 = seg.y1
-					by2 = seg.y2
+					by1 = seg.wall_m1
+					by2 = seg.wall_m2
 				} else if (y1 == y2) {
 					by1 = seg.wall_a1 - m
 					by2 = seg.wall_a2 + m
-					bx1 = seg.x1
-					bx2 = seg.x2
+					bx1 = seg.wall_m1
+					bx2 = seg.wall_m2
 				} else {
 					continue
 				}
@@ -3453,26 +3570,6 @@ function create_floor_editor(id) {
 					hit_action = 'move_seg'
 					hs.seg = seg
 					hs.action = hit_action
-					break
-				}
-
-				// try a wider area and compute the point of the mouse projected on the seg.
-				if (v) {
-					bx1 -= css_to_plan(snap_margin)
-					bx2 += css_to_plan(snap_margin)
-				} else {
-					by1 -= css_to_plan(snap_margin)
-					by2 += css_to_plan(snap_margin)
-				}
-				if (hit_plan_box(hs, bx1, by1, bx2, by2)) {
-					hit_seg = seg
-					hs.seg = seg
-					let sx = !v ? snap_lines[0].snap(mx, snap_d) ?? mx : null
-					let sy =  v ? snap_lines[1].snap(my, snap_d) ?? my : null
-					hs.x = sx ?? x1
-					hs.y = sy ?? y1
-					if (sx != null) sl.push(sx, 1)
-					if (sy != null) sl.push(sy, 0)
 					break
 				}
 
