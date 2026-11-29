@@ -3544,16 +3544,53 @@ ui.nav = function(id, opt) {
 		return json({format: cells_format, cols: cols, rows: rows})
 	}
 
+	function paste_text_cells(text, vri0, vfi0) {
+		// Quotes alone can be literal. Decode a quoted field with a separator
+		// inside it only when the closing quote ends the field.
+		let field_re = /("((?:[^"]|"")*)"|[^\t\n]*?)(\t|\r?\n|$)/y
+		let ev = {input: e}
+		let vri = vri0
+		while (vri < e.visible_n && field_re.lastIndex < text.length) {
+			let ri = e.visible_ris[vri]
+			let vfi = vfi0
+			let is_modified = false
+			let sep
+			do {
+				let [, raw, quoted, field_sep] = field_re.exec(text)
+				sep = field_sep
+				let field = e.visible_fields[vfi++]
+				if (!field)
+					continue
+				let v = quoted != null && /[\t\n]/.test(quoted)
+					? quoted.replace(/""/g, '"').replace(/\r?\n/g, ' ')
+					: raw
+				if (set_cell_val_only(ri, field.fi, v || null, ev))
+					is_modified = true
+			} while (sep == '\t')
+			if (is_modified)
+				e.validate_row(ri)
+			vri++
+		}
+	}
+
 	e.paste_cells = function(text) {
 		let data = try_json_arg(text)
-		if (data?.format !== cells_format
-			|| !isarray(data.cols) || !isarray(data.rows))
+		let is_grid_cells = data?.format === cells_format
+		if (is_grid_cells) {
+			if (!isarray(data.cols) || !isarray(data.rows))
+				return
+		} else if (!isstr(text) || !text) {
 			return
+		}
 		let vfi0 = e.focused_vfi()
 		let vri0 = e.visible_i[e.focused_ri]
 		if (vfi0 == null || vri0 == null || vri0 == NONE)
 			return
 		e.exit_edit()
+		if (!is_grid_cells) {
+			paste_text_cells(text, vri0, vfi0)
+			return
+		}
 		let lookup_keys = clipboard_lookup_keys()
 		let cols = obj()
 		for (let col of data.cols) {
