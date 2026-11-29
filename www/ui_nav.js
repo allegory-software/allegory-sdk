@@ -442,7 +442,7 @@ const {
 	time, month, year, month_of, year_of,
 	memoize, ajax, href,
 	return_true, return_false, captures, fold_text, display_name,
-	json, url_parse, url_format, S,
+	json, try_json_arg, url_parse, url_format, S,
 	copy_to_clipboard,
 } = glue
 
@@ -3471,6 +3471,132 @@ ui.nav = function(id, opt) {
 			if (is_modified)
 				e.validate_row(ri)
 		})
+	}
+
+	/// clipboard -------------------------------------------------------------
+
+	const cells_format = 'sdk-grid-cells-1'
+
+	function clipboard_lookup_keys() {
+		let keys_by_fi = []
+		for (let field of e.all_fields) {
+			let name = field.lookup_rowset_name
+			if (!name)
+				continue
+			let cols = words(field.lookup_cols || field.lookup_nav.pk || '')
+			let local_cols = cols.length > 1
+				? words(field.local_cols || cols) : [field.name]
+			for (let i = 0; i < local_cols.length; i++) {
+				let local_field = e.all_fields_map[local_cols[i]]
+				if (!local_field)
+					continue
+				let keys = keys_by_fi[local_field.fi] ??= []
+				keys.push([name, cols[i] ?? null])
+			}
+		}
+		for (let keys of keys_by_fi)
+			keys?.sort()
+		return keys_by_fi
+	}
+
+	e.copy_cells = function() {
+		let fields = e.visible_fields
+		let selected_cols = []
+		let rows = []
+		let vri0
+		let vfi0 = fields.length
+		e.each_selected_row(ri => {
+			if (e.is_group_row(ri))
+				return
+			let vri = e.visible_i[ri]
+			let cells
+			for (let field of fields) {
+				if (!e.is_cell_selected(ri, field.fi))
+					continue
+				vri0 ??= vri
+				vfi0 = min(vfi0, field.vfi)
+				let v = e.cell_input_val(ri, field.fi)
+				if (v !== undefined) {
+					cells ??= obj()
+					selected_cols[field.vfi] = field
+					cells[field.name] = v
+				}
+			}
+			if (cells)
+				rows.push([vri - vri0, cells])
+		})
+		if (!rows.length)
+			return
+		let lookup_keys = clipboard_lookup_keys()
+		let cols = []
+		for (let field of selected_cols) {
+			if (!field)
+				continue
+			cols.push({
+				name: field.name,
+				offset: field.vfi - vfi0,
+				type: field.type,
+				scale: field.scale,
+				enum_values: field.enum_values,
+				lookup_keys: lookup_keys[field.fi],
+			})
+		}
+		return json({format: cells_format, cols: cols, rows: rows})
+	}
+
+	e.paste_cells = function(text) {
+		let data = try_json_arg(text)
+		if (data?.format !== cells_format
+			|| !isarray(data.cols) || !isarray(data.rows))
+			return
+		let vfi0 = e.focused_vfi()
+		let vri0 = e.visible_i[e.focused_ri]
+		if (vfi0 == null || vri0 == null || vri0 == NONE)
+			return
+		e.exit_edit()
+		let lookup_keys = clipboard_lookup_keys()
+		let cols = obj()
+		for (let col of data.cols) {
+			if (!isstr(col?.name)
+				|| !Number.isInteger(col.offset) || col.offset < 0)
+				continue
+			let field = e.visible_fields[vfi0 + col.offset]
+			if (!field)
+				continue
+			let keys = lookup_keys[field.fi]
+			let can_paste_id = json(col.lookup_keys) === json(keys)
+			if (keys)
+				for (let [, key_col] of keys)
+					if (key_col == null)
+						can_paste_id = false
+			cols[col.name] = [field.fi, can_paste_id]
+		}
+		let ev = {input: e}
+		for (let row of data.rows) {
+			if (!isarray(row))
+				continue
+			let [offset, cells] = row
+			if (!Number.isInteger(offset) || offset < 0
+				|| cells == null || typeof cells != 'object' || isarray(cells))
+				continue
+			let vri = vri0 + offset
+			if (vri >= e.visible_n)
+				continue
+			let ri = e.visible_ris[vri]
+			let is_modified = false
+			for (let col in cells) {
+				if (!cols[col])
+					continue
+				let [fi, can_paste_id] = cols[col]
+				let v = cells[col]
+				if (v != null && !can_paste_id)
+					continue
+				if (set_cell_val_only(ri, fi, v, ev))
+					is_modified = true
+			}
+			if (is_modified)
+				e.validate_row(ri)
+		}
 	}
 
 	/// editing policy --------------------------------------------------------

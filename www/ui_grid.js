@@ -176,7 +176,8 @@ function make_help_lines(horiz) {
 		'',
 		'Copy & Paste',
 		'',
-		'Ctrl+C: Copy the cell',
+		'Ctrl+C: Copy selected cells',
+		'Ctrl+V: Paste from the focused cell',
 		'Ctrl+S: Save',
 		'',
 		'Quick Search',
@@ -461,7 +462,7 @@ function init(id, e) {
 			// data cell.
 			if (has_cell)
 				items.push(
-					{id: 'copy_cell', label: 'Copy cell', icon: 'copy'},
+					{id: 'copy_cells', label: 'Copy selected cells', icon: 'copy'},
 					{id: 'edit_cell', label: 'Edit cell', icon: 'pencil',
 						disabled: e.is_picker || !e.can_change_val(ri, field.fi)},
 					{id: 'revert_cell', label: 'Revert cell',
@@ -519,6 +520,12 @@ function init(id, e) {
 		menu_items = items
 	}
 
+	function copy_selected_cells() {
+		let text = e.copy_cells()
+		if (text != null)
+			copy_to_clipboard(text)
+	}
+
 	function update_menu_pick() {
 		let picked_item = ui.state_of(menu_id, 'picked_item')
 		if (!picked_item)
@@ -557,8 +564,8 @@ function init(id, e) {
 			case 'hide_col':
 				e.showhide_field(menu_field, false, null, {input: e})
 				break
-			case 'copy_cell':
-				copy_to_clipboard(e.cell_text(ri, field.fi))
+			case 'copy_cells':
+				copy_selected_cells()
 				break
 			case 'edit_cell':
 				e.enter_edit()
@@ -2613,16 +2620,15 @@ function init(id, e) {
 			return false
 		}
 
-		if (ctrl && !e.editing) {
-			if (keydown('c')) {
-				if (ri != null && field)
-					copy_to_clipboard(e.cell_text(ri, field.fi))
+		if (!e.editing) {
+			if (ctrl && keydown('c')) {
+				copy_selected_cells()
 				return false
-			} else if (keydown('x')) {
+			} else if (ctrl && keydown('x')) {
 
 				return false
-			} else if (keydown('v')) {
-
+			} else if (!e.is_picker && keydown('paste')) {
+				e.paste_cells(ui.clipboard_text)
 				return false
 			}
 		}
