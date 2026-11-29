@@ -129,7 +129,7 @@ check('demo wall ends have flat caps and correct thickness', () => {
 	assert.equal(exterior.wall_a2, 40)
 })
 
-check('walls use both sides and keep exterior extensions flush', () => {
+check('walls use both sides; open walls have exterior faces on a side', () => {
 	for (let [t_int, t_ext] of [[80, 180], [81, 181], [150, 400]]) {
 		let h = house({
 			int_wall_thickness: t_int,
@@ -149,24 +149,29 @@ check('walls use both sides and keep exterior extensions flush', () => {
 		let f = h.floors[0]
 		let o_int = t_int / 2
 		let o_ext = t_ext - o_int
+		// open walls without a room side: the room on the lower side.
 		let stub = find_seg(f, {is_v: true, axis: 3000})
-		assert.equal(stub.wall_a1, 3000 - t_ext / 2)
-		assert.equal(stub.wall_a2, 3000 + t_ext / 2)
+		assert.equal(stub.wall_a1, 3000 - o_int)
+		assert.equal(stub.wall_a2, 3000 + o_ext)
 		let extension = find_seg(f, {is_v: false, m2: 8000})
 		assert.equal(extension.wall_a1, 4000 - o_int)
 		assert.equal(extension.wall_a2, 4000 + o_ext)
 		extension = find_seg(f, {is_v: true, m1: -2000})
-		assert.equal(extension.wall_a1, -o_ext)
-		assert.equal(extension.wall_a2, o_int)
+		assert.equal(extension.wall_a1, -o_int)
+		assert.equal(extension.wall_a2, o_ext)
 		let inner = find_seg(f, {is_v: true, axis: 1000})
 		assert.equal(inner.wall_a1, 1000 - o_int)
 		assert.equal(inner.wall_a2, 1000 + o_int)
 		let island = find_seg(f, {is_v: false, axis: 1000})
 		assert.equal(island.wall_a1, 1000 - o_int)
 		assert.equal(island.wall_a2, 1000 + o_int)
+		// exterior and interior walls have no room_side.
+		let exterior = find_seg(f, {is_v: true, axis: 0, m1: 0})
+		for (let seg of [exterior, inner, island])
+			assert(!seg.marks)
 		let separate = find_seg(f, {is_v: false, m1: 10000})
-		assert.equal(separate.wall_a1, 4000 - t_ext / 2)
-		assert.equal(separate.wall_a2, 4000 + t_ext / 2)
+		assert.equal(separate.wall_a1, 4000 - o_int)
+		assert.equal(separate.wall_a2, 4000 + o_ext)
 		for (let seg of f.segs) {
 			let m1 = seg.m1
 			let m2 = seg.m2
@@ -188,14 +193,97 @@ check('walls use both sides and keep exterior extensions flush', () => {
 		[null, [3000, 0], [6000, 0]],
 	])
 	let middle = find_seg(f, {is_v: false, axis: 0, m1: 3000})
-	assert.equal(middle.wall_a1, -90)
-	assert.equal(middle.wall_a2, 90)
+	assert.equal(middle.wall_a1, -40)
+	assert.equal(middle.wall_a2, 140)
 	let left = find_seg(f, {is_v: false, axis: 0, m1: 0})
 	assert.equal(left.wall_a1, -140)
 	assert.equal(left.wall_a2, 40)
 	let right = find_seg(f, {is_v: false, axis: 0, m2: 9000})
 	assert.equal(right.wall_a1, -40)
 	assert.equal(right.wall_a2, 140)
+})
+
+check('flipping, closing and opening a room keep the wall faces', () => {
+	let h = house({floors: [{lines: [
+		[null, [0, 0], [6000, 0]],
+		[null, [6000, 0], [6000, 4000]],
+		[null, [6000, 4000], [0, 4000]],
+	]}]})
+	let f = h.floors[0]
+	// [is_v, wall_a1, wall_a2] of the walls, sorted, without the left wall.
+	function get_faces() {
+		let faces = []
+		for (let seg of f.segs)
+			if (!(seg.is_v && seg.wall_a1 < 0))
+				faces.push([seg.is_v, seg.wall_a1, seg.wall_a2])
+		return JSON.stringify(faces.sort())
+	}
+	let top = find_seg(f, {is_v: false, axis: 0})
+	assert.equal(top.wall_a1, -40)
+	assert.equal(top.wall_a2, 140)
+
+	// an exterior wall in the run: no flip.
+	let exterior_f = floor([rect_lines(0, 0, 6000, 4000)])
+	let state = JSON.stringify(exterior_f.house.save_state())
+	exterior_f.flip_seg(find_seg(exterior_f, {is_v: false, axis: 0}))
+	assert.equal(JSON.stringify(exterior_f.house.save_state()), state)
+	assert(!exterior_f.house.undo())
+
+	// a flip onto a separate overlapping wall would merge the two.
+	let overlap_f = floor([
+		[null, [0, 0], [5000, 0]],
+		[null, [3000, 100], [8000, 100]],
+	])
+	state = JSON.stringify(overlap_f.save_state())
+	overlap_f.flip_seg(find_seg(overlap_f, {is_v: false, axis: 0}))
+	assert.equal(JSON.stringify(overlap_f.save_state()), state)
+	assert(!overlap_f.house.undo())
+
+	// flip the top wall toward the future room: the line moves, the faces stay.
+	let faces = get_faces()
+	f.flip_seg(top)
+	top = find_seg(f, {is_v: false, axis: 100})
+	assert.equal(top.marks.room_side, 1)
+	assert.equal(top.wall_a1, -40)
+	assert.equal(top.wall_a2, 140)
+	assert.equal(get_faces(), faces)
+
+	// close the room by drawing the left wall up: its room is on its right.
+	let r = f.start_resize_seg(find_point(f, 0, 4000), 0, 4000, 0, -3900,
+		0, -1, 0)
+	r.resize(0, -3900, 0)
+	r.stop()
+	assert.equal(f.comps[0].cycles.length, 2)
+	let left = find_seg(f, {is_v: true, axis: 0})
+	assert.equal(left.wall_a1, -140)
+	assert.equal(left.wall_a2, 40)
+	assert.equal(get_faces(), faces)
+	for (let seg of f.segs) // only open walls have a room_side.
+		assert(!seg.marks)
+
+	// open the room by detaching the left wall at its top corner.
+	r = f.start_resize_seg(find_point(f, 0, 100), 0, 100, 0, 1000, 0, 1, 0)
+	r.resize(0, 1000, 0)
+	assert.equal(f.comps[0].cycles.length, 1)
+	assert.equal(get_faces(), faces)
+	left = find_seg(f, {is_v: true, axis: 0})
+	assert.equal(left.wall_a1, -140)
+	assert.equal(left.wall_a2, 40)
+	r.resize(0, 0, 0) // back to the corner: closed, no room_side.
+	assert.equal(f.comps[0].cycles.length, 2)
+	r.stop()
+	for (let seg of f.segs)
+		assert(!seg.marks)
+	left = find_seg(f, {is_v: true, axis: 0})
+
+	// open the room again by deleting the left wall.
+	f.delete_seg(left)
+	assert.equal(f.comps[0].cycles.length, 1)
+	assert.equal(get_faces(), faces)
+	assert(h.undo())
+	assert(h.undo())
+	assert(h.undo())
+	assert.equal(find_seg(f, {is_v: false, axis: 0}).wall_a1, -40)
 })
 
 // resize snapping and limits -----------------------------------------------
@@ -225,7 +313,7 @@ check('a wall endpoint snaps to the wall\'s other end: the wall goes away',
 
 check('drawing and resizing join at wall faces and connect at wall lines',
 () => {
-	for (let kind of ['open', 'exterior', 'interior', 'flush']) {
+	for (let kind of ['open', 'exterior', 'interior', 'extension']) {
 		for (let is_v of [false, true]) {
 			for (let dir of [-1, 1]) {
 				for (let from_empty of [false, true]) {
@@ -233,11 +321,11 @@ check('drawing and resizing join at wall faces and connect at wall lines',
 						? [[null, [0, 0], is_v ? [6000, 0] : [0, 6000]]]
 						: [rect_lines(0, 0, 6000, 6000)]
 					let axis = kind == 'interior' ? 3000 : 0
-					let m = kind == 'flush' ? 7500 : 3000
+					let m = kind == 'extension' ? 7500 : 3000
 					if (kind == 'interior')
 						lines.push(is_v ? [null, [0, 3000], [6000, 3000]]
 							: [null, [3000, 0], [3000, 6000]])
-					if (kind == 'flush')
+					if (kind == 'extension')
 						lines.push(is_v ? [null, [6000, 0], [9000, 0]]
 							: [null, [0, 6000], [0, 9000]])
 					let a0 = axis - dir * 2000
@@ -256,8 +344,10 @@ check('drawing and resizing join at wall faces and connect at wall lines',
 						return fix.call(this)
 					}
 					let p = from_empty ? null : find_point(f, x, y)
-					let lo = kind == 'interior' ? -40 : kind == 'open' ? -90 : -140
-					let hi = kind == 'open' ? 90 : 40
+					// unmarked open walls have their room on the lower side.
+					let is_open = kind == 'open' || kind == 'extension'
+					let lo = kind == 'interior' || is_open ? -40 : -140
+					let hi = is_open ? 140 : 40
 					let face = axis + (dir > 0 ? lo : hi)
 					let delta = face - a0 - dir * 11
 					let r = f.start_resize_seg(p, x, y,
@@ -300,8 +390,11 @@ check('drawing and resizing join at wall faces and connect at wall lines',
 	let f = floor([[null, [0, 0], [1000, 0]]])
 	let before = JSON.stringify(f.house.save_state())
 	let r = f.start_resize_seg(null, 3000, -2000, 0, 100, 0, 1)
-	assert.equal(r.resize(0, 1910, 10)[1], -90)
-	assert.equal(r.snap_a, -90)
+	// the end's cap aligns only with faces facing the same way.
+	assert.equal(r.resize(0, 1955, 10)[1], -45)
+	assert.equal(r.snap_a, null)
+	assert.equal(r.resize(0, 2135, 10)[1], 140)
+	assert.equal(r.snap_a, 140)
 	r.cancel()
 	assert.equal(JSON.stringify(f.house.save_state()), before)
 })
@@ -671,18 +764,19 @@ check('moved walls align their faces with faces in the same space', () => {
 	assert.equal(r.segs[0].axis, 4500)
 	assert.equal(r.snap_a, 4500)
 	r.cancel()
-	// the free wall: its lower face to the top wall's room face, which
-	// puts it on the top wall's line; its end joins the right wall.
+	// the free wall snaps across to the room face, then moves away
+	// keeping both ends at their original x coordinates.
 	r = f.start_move_seg(find_seg(f, {is_v: false, axis: 2000}))
 	r.move(0, 1950)
 	assert.equal(r.segs[0].axis, 4000)
 	assert.equal(r.snap_a, 3960)
 	r.move(-1440, -100)
 	assert.equal(r.segs[0].axis, 1900)
-	assert.equal(r.segs[0].m2, 6000)
+	assert.equal(r.segs[0].m1, 4500)
+	assert.equal(r.segs[0].m2, 5850)
 	assert.equal(r.snap_a, null)
 	r.stop()
-	assert(find_seg(f, {is_v: true, axis: 6000, m1: 0, m2: 1900}))
+	assert(find_seg(f, {is_v: true, axis: 6000, m1: 0, m2: 4000}))
 })
 
 check('walls overlapping walls they are not connected to are flagged', () => {
@@ -1855,9 +1949,9 @@ check('opening boxes follow wall faces through turns, moves and resizing',
 		[3000, 1000, true, 2960, 3040],
 		[1500, 2000, false, 1960, 2040],
 		[7500, 4000, false, 3960, 4140],
-		[0, -1500, true, -140, 40],
-		[10000, 2000, true, 9910, 10090],
-		[12000, 6000, false, 5910, 6090],
+		[0, -1500, true, -40, 140],
+		[10000, 2000, true, 9960, 10140],
+		[12000, 6000, false, 5960, 6140],
 	]
 	for (let type of ['window', 'door']) {
 		for (let turn of [0, 180]) {

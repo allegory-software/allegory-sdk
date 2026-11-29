@@ -71,7 +71,15 @@ window.house_test_plans = {
 				// move either identical wall onto the other, then away.
 				[null, [8000, 10000], [14000, 10000]],
 				[null, [8000, 12000], [14000, 12000]],
+				// move the free wall up or down: its right end stays at x 21000.
+				[null, [17000, 5000], [21000, 5000]],
+				[null, [21100, 0], [21100, 4000]],
+				[null, [21150, 6000], [21150, 10000]],
+				// drag the horizontal wall down to meet the vertical wall.
+				['exact_move', [0, 14000], [5000, 14000]],
+				['exact_target', [5000, 16000], [5000, 19000]],
 			],
+			marks: {exact_target: {room_side: 1}},
 			objects: [
 				{type: 'window', x: 6000, y: 1000, rot: 90, w: 1200},
 			],

@@ -758,6 +758,8 @@ function create_floor_editor(id) {
 				key_dims_target = hs.object ?? hs.seg
 				hide_key_dims(5)
 			}
+			if (!hs.object && ui.keydown(' '))
+				plan.flip_seg(hs.seg)
 			let update = hs.object && object_views[hs.object.type].update
 			if (update)
 				update(hs.object_plan, hs.object)

@@ -169,8 +169,8 @@ function house_plan(t) {
 		edit0_floor1_objects = floor1 && copy_objects(floor1.objects)
 	}
 
-	// the floor above's objects depend on this floor (terraces): placed
-	// again, and part of the edit.
+	// place the floor's stairs and the floor above's objects again, then end
+	// the edit. The floor above's objects depend on this floor (terraces).
 	function finish_edit(floor) {
 		assert(edit0)
 		floor.fix_objects(true)
@@ -211,8 +211,8 @@ function house_plan(t) {
 		return bb
 	}
 
-	// the x (v) or y coordinates of all floors' points; for the grid: of all
-	// face outlines and object boxes.
+	// the x (if v) or y coordinates of all floors' points, or with for_grid,
+	// of all wall face corners and object boxes.
 	function snap_lines_for(v, for_grid) {
 		let mi = v ? 0 : 1
 		let ms = []
@@ -280,9 +280,9 @@ function house_plan(t) {
 		floor.house = house
 		// {pitch:, overhang:, eave_h:, max_overhang:,
 		// edge_points: [{x:, y:, pitch:, overhang:, eave_h:}, ...]}
-		// overhang: of gables. eave_h: eave height of sloped sides above the
-		// wall top (<= 0). max_overhang: of sloped sides: past it, the eave is
-		// higher. edge point pitch, overhang, eave_h: null = the roof's.
+		// overhang: of gables. eave_h: eave height of sloped sides relative to
+		// the wall top (<= 0). max_overhang: largest overhang of sloped sides;
+		// beyond it, the eave is raised. Edge point values: null = the roof's.
 		floor.roof = copy_roof(t.roof)
 		floor.i = floor_i
 		floor.id = 'floor'+floor_i
@@ -342,8 +342,8 @@ function house_plan(t) {
 			fix_objects()
 		}
 
-		// place the objects again in order, or only those connecting below.
-		// move invalid objects clear of the house to the ground.
+		// place the objects again in order, or only stairs with
+		// connects_below_only. Objects off the floor move to the ground.
 		function fix_objects(connects_below_only = false) {
 			let t0 = profile_time()
 			let objects = floor.objects
@@ -365,7 +365,7 @@ function house_plan(t) {
 				} else {
 					objects.splice(i, 1)
 					push_object(house.ground_objects, object)
-					if (object_type.marks_terrace) // the floor below's terraces.
+					if (object_type.marks_terrace) // the floor below's roof.
 						house.roof_geometry_no++
 				}
 			}
@@ -382,82 +382,48 @@ function house_plan(t) {
 			return is_lower == is_a1 ? seg.cycle1 : seg.cycle2
 		}
 
-		// set seg.wall_a1 and seg.wall_a2, the across coordinates of each seg's
-		// lower and upper face, from the spaces on its two sides: a room face is
-		// int_wall_thickness/2 from the line, an outside face of an exterior
-		// wall is the rest of ext_wall_thickness. A wall with outside on both
-		// sides is centred, or flush with the exterior walls of its run (the
-		// segs connected end to end on one line) when they all face outside on
-		// the same side.
+		// set each wall's face coordinates: seg.wall_a1 on the lower side of
+		// the line, seg.wall_a2 on the upper side. Room faces are at
+		// int_wall_thickness/2 from the line; exterior walls are
+		// ext_wall_thickness thick. Open walls (outside on both sides) are
+		// exterior walls with the room on seg.marks.room_side: -1 lower,
+		// 1 upper (default -1). Other walls have no room_side.
 		function set_wall_faces() {
-			let segs = floor.segs
-			let o_int  = house.int_wall_thickness / 2
-			let o_ext  = house.ext_wall_thickness - o_int
-			let o_open = house.ext_wall_thickness / 2
-			let i = 0
-			while (i < segs.length) {
-				let i0 = i
-				let has_lower_outside = false
-				let has_upper_outside = false
-				do {
-					let seg = segs[i]
-					let c1 = get_face_cycle(seg, true)
-					let c2 = get_face_cycle(seg, false)
-					let in_room1 = !c1.outer || c1.comp.inside
-					let in_room2 = !c2.outer || c2.comp.inside
-					if (in_room1 != in_room2) {
-						has_lower_outside ||= !in_room1
-						has_upper_outside ||= in_room1
+			let o_int = house.int_wall_thickness / 2
+			let o_ext = house.ext_wall_thickness - o_int
+			for (let seg of floor.segs) {
+				let c1 = get_face_cycle(seg, true)
+				let c2 = get_face_cycle(seg, false)
+				let in_room1 = !c1.outer || c1.comp.inside
+				let in_room2 = !c2.outer || c2.comp.inside
+				let o1 = o_int
+				let o2 = o_int
+				if (!in_room1 && !in_room2) {
+					if ((seg.marks?.room_side ?? -1) < 0)
+						o2 = o_ext
+					else
+						o1 = o_ext
+				} else {
+					if (!in_room1) o1 = o_ext
+					if (!in_room2) o2 = o_ext
+					if (seg.marks?.room_side != null) {
+						delete seg.marks.room_side
+						if (!count_keys(seg.marks, 1))
+							seg.marks = null
 					}
-					i++
-					let next = segs[i]
-					if (!next)
-						break
-					if (next.is_v != seg.is_v)
-						break
-					if (next.axis != seg.axis)
-						break
-					if (next.p1 != seg.p2)
-						break
-				} while (1)
-				for (let j = i0; j < i; j++) {
-					let seg = segs[j]
-					let c1 = get_face_cycle(seg, true)
-					let c2 = get_face_cycle(seg, false)
-					let in_room1 = !c1.outer || c1.comp.inside
-					let in_room2 = !c2.outer || c2.comp.inside
-					let o1 = o_int
-					let o2 = o_int
-					if (!in_room1 && !in_room2) {
-
-						o1 = o_open
-						o2 = o_open
-						if (has_lower_outside && !has_upper_outside) {
-							o1 = o_ext
-							o2 = o_int
-						} else if (has_upper_outside && !has_lower_outside) {
-							o1 = o_int
-							o2 = o_ext
-						}
-
-					} else {
-						if (!in_room1) o1 = o_ext
-						if (!in_room2) o2 = o_ext
-					}
-					seg.wall_a1 = seg.axis - o1
-					seg.wall_a2 = seg.axis + o2
 				}
+				seg.wall_a1 = seg.axis - o1
+				seg.wall_a2 = seg.axis + o2
 			}
 		}
 
-		// the offset of edge p0-p1 of a cycle passed to poly2.offset(): the
-		// distance from the seg line to the face on the side that the cycle
-		// walks. Also updates p0.max_offset.
+		// for poly2.offset(): the distance from edge p0-p1's line to the face
+		// on the cycle's side. Also updates p0.max_offset.
 		function set_cycle_offset(p0, p1) {
 			for (let seg of p0.segs) {
 				if (seg[0] != p1 && seg[1] != p1)
 					continue
-				// walking up or right: the lower face.
+				// going up or right: the lower face.
 				let is_a1 = seg.is_v ? p1[1] < p0[1] : p1[0] > p0[0]
 				let d = is_a1 ? seg.wall_a1 - seg.axis : seg.axis - seg.wall_a2
 				p0.max_offset = max(p0.max_offset, abs(d))
@@ -465,9 +431,8 @@ function house_plan(t) {
 			}
 		}
 
-		// set seg.is_overlapping on each seg whose body or end junction shares
-		// area with the body or junction of a wall that it is not connected to.
-		// touching faces do not count.
+		// set seg.is_overlapping on segs whose body or end junction overlaps
+		// that of a wall it's not connected to. Touching doesn't count.
 		function check_wall_overlaps() {
 			let segs = floor.segs
 			let ps = floor.ps
@@ -524,9 +489,9 @@ function house_plan(t) {
 
 			set_wall_faces()
 
-			// on each seg, the along coordinates seg.wall_m1 < seg.wall_m2 of
-			// the wall that no perpendicular wall at its ends covers, and the
-			// junction rect of each point after the body rects.
+			// set seg.wall_m1, seg.wall_m2: where the wall body starts and ends,
+			// outside the walls joined at its ends. Store each point's junction
+			// rect in wall_rects, after the wall bodies.
 			let r = 4 * floor.segs.length
 			for (let p of floor.ps) {
 				p.max_offset = 0
@@ -566,7 +531,7 @@ function house_plan(t) {
 					edges.get_point = poly_get_point
 					c.edges = c.offset(set_cycle_offset, edges)
 
-					// the faces of an inner cycle or of an island face a room.
+					// the faces of an inner cycle or of an island are room faces.
 					if (!c.outer || c.comp.inside) {
 						let ring = c.edges
 						for (let i = 0, n = ring.length; i < n; i++) {
@@ -629,7 +594,7 @@ function house_plan(t) {
 				if (!object_types[object.type].opens_room)
 					continue
 				let c = floor.hit_cycle_edges(object.x, object.y)
-				if (!c) // in a wall body or outside: no room.
+				if (!c) // the tag is in a wall or outside the rooms.
 					continue
 				floor.open_rooms.add(c)
 			}
@@ -638,11 +603,10 @@ function house_plan(t) {
 
 		//// ROOF AREAS --------------------------------------------------------
 
-		// the parts of the floor's outlines that the floor above leaves
-		// uncovered, one per connected part: [{paths, kind}, ...]. paths: on
-		// prism_union()'s grid, the outline first, then its holes. kind:
-		// 'terrace' if a terrace tag of the floor above is inside the area,
-		// else 'roof'.
+		// the parts of the floor's outlines not covered by the floor above:
+		// [{paths, kind}, ...]. paths: grid paths, outline first, then holes.
+		// kind: 'terrace' if a terrace tag of the floor above is inside, else
+		// 'roof'.
 		floor.make_areas = function() {
 			let t0 = profile_time()
 			let {Clipper64, PolyTree64, ClipType, FillRule, pointInPolygon,
@@ -650,10 +614,10 @@ function house_plan(t) {
 			let scale = prism_union.grid_scale
 			let floor1 = house.floors[floor.i+1]
 
-			// one ring per outline: the outer skin's corners, without the
-			// collinear points of the walls joining it.
+			// one ring per outline: only the outer face's corners, without the
+			// points where walls join it.
 			let rings = []
-			for (let comp of floor) { // root comps: islands are inside them.
+			for (let comp of floor) { // the comps that are not islands.
 				let eps = comp.outer_cycle.edges
 				let ring = []
 				for (let i = 0, n = eps.length; i < n; i++) {
@@ -671,8 +635,8 @@ function house_plan(t) {
 			for (let ring of rings)
 				add_ring_path(paths, ring)
 			let clipper = new Clipper64()
-			// keeps the corner where an area's side passes from an outline
-			// to a wall of the floor above.
+			// keeps the point where an area's side goes from the outline to a
+			// wall of the floor above.
 			clipper.addSubject(paths)
 			if (floor1)
 				clipper.addClip(add_outline_paths(floor1, []))
@@ -709,15 +673,14 @@ function house_plan(t) {
 			return areas
 		}
 
-		// the half-walls that stand on the floor above around the floor's
-		// terraces: the floor's exterior walls inside terrace_areas (areas from
-		// make_areas() of kind 'terrace'), as grid paths.
+		// the half-walls around the floor's terraces, on the slab above, as
+		// grid paths: the floor's exterior walls inside terrace_areas.
 		floor.make_half_wall_paths = function(terrace_areas) {
 			let {intersect, FillRule} = clipper2
 			let EO = FillRule.EvenOdd
 			let o_int = house.int_wall_thickness / 2
 			let wall_paths = [] // each outline's outer face and inner face
-			for (let comp of floor) { // root comps: islands are inside them.
+			for (let comp of floor) { // the comps that are not islands.
 				let c = comp.outer_cycle
 				let inner_edges = poly2()
 				inner_edges.get_point = poly_get_point
@@ -734,22 +697,20 @@ function house_plan(t) {
 		//// ROOF FACES --------------------------------------------------------
 
 		// the faces of the roof over the floor's roof areas, as returned by
-		// roof_skeleton(). roof_areas: areas from make_areas(). an area's
-		// side next to the outside of the floor's outlines is an eave side;
-		// its other sides run along the walls of the floor above: vertical,
-		// they don't move. the roof's edges are the sides of its perimeter:
-		// the eave sides moved outward by their overhang. an edge point sets
-		// the pitch, overhang and eave height of the nearest eave side. two or
-		// more points on one side: the roof's, like room points. the faces are
-		// the roof's top. each sloped side's plane passes through the floor's
-		// top on the outer skin, so its overhang is the eave height over the
-		// slope, up to max_overhang; past it, the eave is higher.
-		// eave_sides: optional array that receives the eave sides:
+		// roof_skeleton(). roof_areas: from make_areas(). Area sides facing
+		// the outside are eave sides; the others run along the walls of the
+		// floor above and stay vertical. The roof's edges are the eave sides
+		// moved out by their overhang. An edge point sets the pitch, overhang
+		// and eave height of the nearest eave side; with two or more, the
+		// side uses the roof's. Each sloped plane passes through the wall top
+		// at the outer face, so overhang = eave height / slope, up to
+		// max_overhang; beyond that, the eave is raised.
+		// eave_sides: optional array, receives the eave sides:
 		// [{nx, ny, c, wall_c, m1, m2, e1, e2, d, pitch, eave_z, is_eave,
-		// edge_point, is_only_slope}, ...] on the grid, see `sides`;
-		// edge_point: none, or null if 2+; is_only_slope: the only sloped eave
-		// side of its area.
-		// each face also gets `sides`: the eave sides in its plane.
+		// edge_point, is_only_slope}, ...] in grid units, see `sides`.
+		// edge_point: undefined if none, null if two or more. is_only_slope:
+		// the only sloped eave side of its area.
+		// Each face also gets `sides`: the eave sides in its plane.
 		// shared_edges: optional array, as in roof_skeleton().
 		floor.make_roof_faces = function(roof_areas, eave_sides, shared_edges) {
 			let t0 = profile_time()
@@ -758,8 +719,7 @@ function house_plan(t) {
 			let scale = prism_union.grid_scale
 			let {pointInPolygon, PointInPolygonResult} = clipper2
 
-			// the side p-q of an area path has the outside of the floor's
-			// outlines next to its middle.
+			// the side p-q of an area path has the outside next to its middle.
 			let outline_paths = add_outline_paths(floor, [])
 			function is_eave_side(p, q) {
 				let x = round((p.x + q.x) / 2) + sign(q.y - p.y)
@@ -772,9 +732,9 @@ function house_plan(t) {
 			}
 
 			let sides = [] // [{nx, ny, c, wall_c, m1, m2, e1, e2, d, pitch,
-				// is_eave, edge_point}, ...] n: outward normal, c: moved line,
-				// wall_c: wall line, m1..m2: extent, e1..e2: extent of the moved
-				// line, d: move.
+				// is_eave, edge_point}, ...] (nx, ny): outward normal. wall_c:
+				// side line. c: roof edge line, d out from wall_c. m1..m2: side
+				// extent. e1..e2: roof edge extent.
 			let sides_by_path = [] // [[side, ...], ...] per area path
 			for (let area of roof_areas)
 				for (let path of area.paths) {
@@ -821,12 +781,12 @@ function house_plan(t) {
 						? null : edge_point
 			}
 
-			// the perimeter, on prism_union()'s grid: the outlines, a strip
-			// `overhang` deep outside each side that moves, and a square at
-			// each outside corner between two sides that move. a sloped side
-			// moves. a gable side moves only with outside corners at both
-			// ends: at an inside corner, its line bounds the faces inside the
-			// house. outlines closer than twice the overhang merge.
+			// the roof's outline, on the grid: the areas, plus a strip outside
+			// each side that moves out, plus a rect at each outside corner
+			// between two such sides. Sloped sides move out. Gable sides move
+			// out only with outside corners at both ends: at an inside corner,
+			// the gable line bounds the faces inside the house. Areas closer
+			// than twice the overhang merge.
 			let paths = []
 			// the corner at path[i] of a ccw path is an outside corner.
 			function is_convex(path, i) {
@@ -857,10 +817,10 @@ function house_plan(t) {
 							d = is_moving ? round(overhang * scale) : 0
 							eave_z = wall_z
 						} else {
-							// level eaves: the overhang follows the pitch.
+							// eaves are level, so the overhang follows the pitch.
 							let slope = tan(pitch * rad)
 							let eave_h = edge_point?.eave_h ?? roof.eave_h
-							let overhang = -eave_h / slope // pitch 0: inf.
+							let overhang = -eave_h / slope // infinite for pitch 0
 							if (overhang < roof.max_overhang) {
 								d = round(overhang * scale)
 								eave_z = wall_z + eave_h
@@ -879,9 +839,8 @@ function house_plan(t) {
 							only_sloped_side = only_sloped_side === undefined
 								? side : null
 					}
-					// the ends of each side's moved line: where its neighbor's
-					// moved line crosses it; a collinear neighbor: the side's
-					// corner.
+					// each roof edge ends where the neighbours' roof edges cross
+					// it, or at the side's corner if a neighbour is collinear.
 					for (let i = 0; i < n; i++) {
 						let side = ring_sides[i]
 						let side0 = ring_sides[(i+n-1) % n]
@@ -898,11 +857,11 @@ function house_plan(t) {
 						let p = path[i]
 						let q = path[(i+1) % n]
 						let {nx, ny, d} = ring_sides[i]
-						if (d) // ccw strip.
+						if (d) // the overhang strip, ccw.
 							paths.push([p, {x: p.x + nx * d, y: p.y + ny * d},
 								{x: q.x + nx * d, y: q.y + ny * d}, q])
 						let side0 = ring_sides[(i+n-1) % n]
-						if (d && side0.d && is_convex(path, i)) { // ccw square.
+						if (d && side0.d && is_convex(path, i)) { // corner, ccw.
 							let dx0 = side0.nx * side0.d
 							let dy0 = side0.ny * side0.d
 							paths.push([p, {x: p.x + dx0, y: p.y + dy0},
@@ -920,10 +879,9 @@ function house_plan(t) {
 			let tree = new PolyTree64()
 			clipper.execute(ClipType.Union, FillRule.NonZero, tree)
 
-			// the area side that a perimeter side came from: on its moved line,
-			// facing the same way, nearest along the line. none: a vertical
-			// side, like the end of a strip on the perimeter or a side along
-			// the floor above's wall.
+			// the area side that outline side a-b comes from: same roof edge
+			// line, same facing, nearest along it. None: a-b is vertical (a
+			// strip end or a side along the floor above's wall).
 			let vertical_side = {pitch: 90, d: 0}
 			function find_side(a, b) {
 				let is_v = a.x == b.x
@@ -978,12 +936,11 @@ function house_plan(t) {
 			return faces
 		}
 
-		// the roof over the floor's roof areas and the half-walls around its
-		// terraces, made again when house.roof_geometry_no changes:
-		// {roof_paths, terrace_paths, roof_faces, eave_sides, shared_edges,
-		// half_wall_paths}. roof_paths, terrace_paths: the grid paths of the
-		// roof areas and of the terrace areas. eave_sides, shared_edges: as
-		// in make_roof_faces().
+		// the roof and the half-walls around the terraces, remade when
+		// house.roof_geometry_no changes: {roof_paths, terrace_paths,
+		// roof_faces, eave_sides, shared_edges, half_wall_paths}.
+		// roof_paths, terrace_paths: grid paths of the roof and terrace areas.
+		// eave_sides, shared_edges: as in make_roof_faces().
 		floor.make_roof_geometry = function() {
 			if (roof_geometry_no == house.roof_geometry_no)
 				return roof_geometry
@@ -1026,25 +983,24 @@ function house_plan(t) {
 
 		//// ROOF EDITING ------------------------------------------------------
 
-		// the point on the wall line of an eave side from make_roof_faces()
-		// across from the plan point (x, y): an edge point there maps back to
-		// that side.
+		// the point on an eave side's wall line across from (x, y). An edge
+		// point there belongs to that side.
 		function wall_point(side, x, y) {
 			let c = side.wall_c / prism_union.grid_scale
 			return {x: snap_length(side.nx ? c : x),
 				y: snap_length(side.nx ? y : c)}
 		}
 
-		// replace the roof with a copy of roof0, for each move of a drag to
-		// start from the roof as it was at the start.
+		// replace the roof with a copy of roof0, so each drag move starts from
+		// the roof at the drag start.
 		function reset_roof(roof0) {
 			floor.roof = copy_roof(roof0)
 			house.roof_geometry_no++
 			return floor.roof
 		}
 
-		// the edge point at index i of the roof's edge points, else a new one
-		// on the eave side's wall line across from (x, y).
+		// the roof's edge point at index i, or a new one on the eave side's
+		// wall line across from (x, y).
 		function get_edge_point(roof, i, side, x, y) {
 			let edge_point = roof.edge_points[i]
 			if (!edge_point) {
@@ -1054,7 +1010,7 @@ function house_plan(t) {
 			return edge_point
 		}
 
-		// set the roof's value k and every edge point's own value k to fn(it).
+		// apply fn to the roof's value k and to every edge point's own value k.
 		function shift_roof_values(roof, k, fn) {
 			roof[k] = fn(roof[k])
 			for (let edge_point of roof.edge_points)
@@ -1062,14 +1018,14 @@ function house_plan(t) {
 					edge_point[k] = fn(edge_point[k])
 		}
 
-		// two or more points on the eave side, or the area's only sloped
-		// side: no toggle, so the area keeps a roof.
+		// can't toggle a side with two or more edge points, or the area's only
+		// sloped side (the area would have no roof).
 		floor.can_toggle_gable = function(side) {
 			return side.edge_point !== null && !side.is_only_slope
 		}
 
-		// no edge point on the eave side: add a gable point across from
-		// (x, y). one point: switch it between gable and the roof's pitch.
+		// toggle gable. No edge point on the side: add a gable point across
+		// from (x, y). One point: switch it between gable and the roof's pitch.
 		floor.toggle_gable = function(side, x, y) {
 			if (!floor.can_toggle_gable(side))
 				return
@@ -1093,9 +1049,8 @@ function house_plan(t) {
 			finish_edit(floor)
 		}
 
-		// the line or point where the faces from make_roof_faces() meet:
-		// clear the own pitch of each of their sides, so the faces take the
-		// roof's pitch. a side with two or more edge points has the roof's.
+		// reset the faces meeting at a line or point to the roof's pitch by
+		// clearing their sides' edge point pitches.
 		floor.reset_faces = function(faces) {
 			begin_edit(floor)
 			for (let face of faces)
@@ -1106,18 +1061,15 @@ function house_plan(t) {
 			finish_edit(floor)
 		}
 
-		// move the eave side outward or inward. a gable: all gables by the
-		// same distance (the roof's overhang and every edge point's own). a
-		// sloped side: all eave heights by the same height (the roof's and
-		// every edge point's own), the side's change. with is_one, only the
-		// side's own, in its edge point (added across from (x, y) if none).
-		// is_one can change from one move to the next. a sloped side's
-		// overhang stays within 0..max_overhang and no eave rises above the
-		// wall top. a move with is_one on a side with two or more points (no
-		// own values) leaves the start values and returns false. with is_one,
-		// within snap_d the eave line snaps to a position in snap_cs ([c, ...]
-		// across the side, in plan units) and to the roof's value, which
-		// removes the side's own.
+		// move the eave side in or out. Gable: all overhangs change by the
+		// same distance (the roof's and every edge point's own). Sloped side:
+		// all eave heights change by the same amount. With is_one, only this
+		// side changes, through its edge point (added across from (x, y) if
+		// none); is_one can change between moves. Overhang stays within
+		// 0..max_overhang and no eave goes above the wall top. With is_one, a
+		// side with two or more edge points can't move: returns false. With
+		// is_one, the eave line snaps within snap_d to snap_cs ([c, ...] in
+		// plan units) and to the roof's value, which clears the side's own.
 		floor.start_move_eave = function(side, x, y, snap_cs) {
 			let s = start_edit()
 			let roof0 = edit0.roof
@@ -1138,8 +1090,8 @@ function house_plan(t) {
 					let min_d = snap_d
 					let snapped_dd = dd
 					for (let c of snap_cs) {
-						let d1 = (c - wall_c) * (side.nx + side.ny) // on c
-						if (abs(d1 - d0) < 1e-2) // the side's own line
+						let d1 = (c - wall_c) * (side.nx + side.ny) // overhang at c
+						if (abs(d1 - d0) < 1e-2) // the side's own eave line
 							continue
 						let snap_dd = abs(d1 - (d0 + dd))
 						if (snap_dd >= min_d)
@@ -1157,7 +1109,7 @@ function house_plan(t) {
 					dd = snapped_dd
 				}
 
-				let k, value // the side's own value with is_one
+				let k, value // with is_one: the side's own value
 				if (side.pitch != 90) {
 					let slope = tan(side.pitch * rad)
 					let d = clamp(side.d / scale + dd, 0,
@@ -1165,7 +1117,7 @@ function house_plan(t) {
 					let eave_h = snap_length(-d * slope)
 					if (!is_one) {
 						let dz = eave_h - (side.edge_point?.eave_h ?? roof.eave_h)
-						// the highest eave stops at the wall top.
+						// stop when the highest eave reaches the wall top.
 						let max_eave_h = roof.eave_h
 						for (let edge_point of roof.edge_points)
 							if (edge_point.eave_h != null)
@@ -1201,10 +1153,9 @@ function house_plan(t) {
 			return s
 		}
 
-		// the line or point where the faces from make_roof_faces() meet,
-		// grabbed at height z, can move: a point at or below the wall top
-		// cannot move inward; a side with two or more edge points has no
-		// own pitch.
+		// the line or point where the faces meet can't move if grabbed at or
+		// below the wall top, or if a side has two or more edge points (no own
+		// pitch).
 		floor.can_move_faces = function(faces, z) {
 			if (z <= floor.z + floor.h)
 				return false
@@ -1216,10 +1167,10 @@ function house_plan(t) {
 		}
 
 		// move the line or point where the faces meet, grabbed at height z:
-		// each face's plane passes through (x, y) at z, by the pitch in the
-		// edge point of each of its sides (added on the wall line if none).
-		// (x, y) on or past a face's wall line: its sides go vertical. all
-		// faces: move() leaves the start values and returns false.
+		// each face's pitch is set so its plane passes through (x, y) at z,
+		// stored in its sides' edge points (added on the wall line if none).
+		// A face with (x, y) on or past its wall line goes vertical. If all
+		// would, move() returns false.
 		floor.start_move_faces = function(faces, z) {
 			if (!floor.can_move_faces(faces, z))
 				return
@@ -1259,13 +1210,12 @@ function house_plan(t) {
 			return s
 		}
 
-		// change the pitch of the face from make_roof_faces() by d_pitch
-		// degrees: the roof's pitch and every edge point's own sloped pitch
-		// by the same amount, within 1..89. with is_one, only the face's: the
-		// pitch in the edge point of each of its sides (added at the side's
-		// middle if none). is_one can change from one move to the next. a
-		// move with is_one on a face with a side with two or more edge points
-		// (no own pitch) leaves the start values and returns false.
+		// change a face's pitch by d_pitch degrees: the roof's pitch and every
+		// edge point's own sloped pitch, all within 1..89. With is_one, only
+		// this face's, stored in its sides' edge points (added at the side's
+		// middle if none); is_one can change between moves. With is_one, a
+		// face with a side with two or more edge points can't change: move()
+		// returns false.
 		floor.start_move_pitch = function(face) {
 			let s = start_edit()
 			let roof0 = edit0.roof
@@ -1292,7 +1242,7 @@ function house_plan(t) {
 					return true
 				}
 
-				// the shallowest and the steepest sloped pitch stop at 1 and 89.
+				// stop at 1 for the shallowest pitch and 89 for the steepest.
 				let min_pitch = roof.pitch != 90 ? roof.pitch : 1/0
 				let max_pitch = roof.pitch != 90 ? roof.pitch : -1/0
 				for (let edge_point of roof.edge_points) {
@@ -1433,12 +1383,13 @@ function house_plan(t) {
 
 		//// EDIT HISTORY ------------------------------------------------------
 
-		// put back the floor, the ground objects and the floor above's objects
-		// from begin_edit(), without fix(), keeping the edit open. Returns the
+		// load the floor's state (edit0, or a state saved during the edit) and
+		// put back the ground objects and the floor above's objects from
+		// begin_edit(), without fix(), keeping the edit open. Returns the
 		// floor above, whose objects the caller places again.
-		function restore_edit() {
+		function restore_edit(state) {
 			assert(edit0)
-			load_state(edit0)
+			load_state(state)
 			house.ground_objects = copy_objects(edit0_ground_objects)
 			let floor1 = house.floors[floor.i+1]
 			if (floor1)
@@ -1446,9 +1397,9 @@ function house_plan(t) {
 			return floor1
 		}
 
-		// restore the state from begin_edit(), rebuild it once, close the edit.
+		// restore the state from begin_edit(), rebuild it once, end the edit.
 		function cancel_edit() {
-			let floor1 = restore_edit()
+			let floor1 = restore_edit(edit0)
 			floor.fix()
 			floor1?.fix_objects()
 			edit0 = null
@@ -1456,8 +1407,8 @@ function house_plan(t) {
 
 		//// OBJECTS -----------------------------------------------------------
 
-		// the object changed: its wall's holes, the open rooms and the
-		// terraces of the floor below.
+		// the object changed: update its wall's holes, the open rooms and the
+		// floor below's terraces.
 		function fix_walls_and_rooms(object) {
 			let object_type = object_types[object.type]
 			if (object_type.in_wall)
@@ -1468,9 +1419,8 @@ function house_plan(t) {
 				house.roof_geometry_no++
 		}
 
-		// place the object with its plan box centre near the pointer at (x, y).
-		// The centre is the drag reference: an object that placement turns
-		// stays under the pointer.
+		// place the object with its box centre near the pointer at (x, y), so
+		// an object turned by placement stays under the pointer.
 		function move_object(object, x, y, snap_d, snap_margin) {
 			let [x1, y1, x2, y2] = get_object_box(floor, object, move_box)
 			object.x = snap_length(object.x + x - (x1 + x2) / 2)
@@ -1491,8 +1441,8 @@ function house_plan(t) {
 			}
 		}
 
-		// let the object's type place it where it is or on a wall near it, then
-		// put it in its list: on the floor: the floor's, else the ground's.
+		// let the object's type place it, then move it to the floor's or the
+		// ground's object list.
 		function place_object(object, snap_d, snap_margin) {
 			let objects0 = object.on_floor ? floor.objects : house.ground_objects
 			place_object_on_floor(object, snap_d, snap_margin)
@@ -1514,8 +1464,7 @@ function house_plan(t) {
 			finish_edit(floor)
 		}
 
-		// the closed rect x1, y1, x2, y2 shares a point with the area that one
-		// of the floor's outlines encloses, walls included.
+		// the rect x1, y1, x2, y2 touches or overlaps the floor's outlines.
 		floor.is_rect_touching_house = function(x1, y1, x2, y2) {
 			for (let comp of floor.comps) {
 				if (comp.inside)
@@ -1533,7 +1482,7 @@ function house_plan(t) {
 						&& m_lo <= (is_v ? y2 : x2) && m_hi >= (is_v ? y1 : x1)
 					)
 						return true
-					// no side touches the rect: its corner is in or out.
+					// odd count of sides right of (x1, y1): the corner is inside.
 					if (is_v && c > x1 && m_lo <= y1 && y1 < m_hi)
 						is_odd = !is_odd
 				}
@@ -1545,7 +1494,7 @@ function house_plan(t) {
 
 		// start moving an object, which is on this floor or on the ground.
 		// s.move(dx, dy, snap_d, snap_margin = 0) places its box centre near
-		// the box centre at the start moved by (dx, dy).
+		// the start centre moved by (dx, dy).
 		// s.stop() commits the move as one edit.
 		floor.start_move_object = function(object) {
 			let s = start_edit()
@@ -1553,7 +1502,7 @@ function house_plan(t) {
 			return s
 		}
 
-		// the move function of an edit that moves the object from where it is.
+		// the move() function for moving the object from where it is.
 		function make_move_object_fn(object) {
 			let [x1, y1, x2, y2] = get_object_box(floor, object, move_box)
 			let x0 = (x1 + x2) / 2, y0 = (y1 + y2) / 2
@@ -1605,8 +1554,8 @@ function house_plan(t) {
 			finish_edit(floor)
 		}
 
-		// change an object with fn(object), which is on this floor or on the
-		// ground: one undoable edit, if fn changed anything.
+		// change an object (on this floor or the ground) with fn(object), as
+		// one undoable edit.
 		floor.update_object = function(object, fn) {
 			begin_edit(floor)
 			fn(object)
@@ -1615,12 +1564,12 @@ function house_plan(t) {
 		}
 
 		// add an object from a save_object() state, its box centre at (x, y)
-		// or on a wall within snap_d as by a move: one undoable edit.
+		// or snapped within snap_d, as one undoable edit.
 		floor.add_object = function(state, x, y, snap_d) {
 			let object = copy_objects([state])[0]
 			if (!object)
 				return
-			// the state's position: none or elsewhere; the move goes from here.
+			// ignore the state's position: the move starts at (x, y).
 			object.x = x
 			object.y = y
 			begin_edit(floor)
@@ -1631,8 +1580,33 @@ function house_plan(t) {
 
 		//// SEGMENT DELETION --------------------------------------------------
 
+		// set room_side on the walls that become open when exterior wall seg
+		// is disconnected: the walls of its room with the outside on their
+		// other side. Needs the cycles, so call it before disconnecting.
+		function set_opening_sides(seg) {
+			let c1 = get_face_cycle(seg, true)
+			let c2 = get_face_cycle(seg, false)
+			let in_room1 = !c1.outer || c1.comp.inside
+			let in_room2 = !c2.outer || c2.comp.inside
+			if (in_room1 == in_room2)
+				return
+			let room = in_room1 ? c1 : c2
+			for (let seg1 of floor.segs) {
+				let d1 = get_face_cycle(seg1, true)
+				let d2 = get_face_cycle(seg1, false)
+				if (d1 != room && d2 != room)
+					continue
+				let d = d1 == room ? d2 : d1 // the other side
+				if (!d.outer || d.comp.inside)
+					continue
+				seg1.marks ??= {}
+				seg1.marks.room_side = d1 == room ? -1 : 1
+			}
+		}
+
 		floor.delete_seg = function(seg) {
 			begin_edit(floor)
+			set_opening_sides(seg)
 			floor.rem_seg(seg)
 			floor.fix()
 			finish_edit(floor)
@@ -1697,10 +1671,10 @@ function house_plan(t) {
 			}
 		}
 
-		// [line, face] of the nearest wall of graph g in the way of seg moving
-		// across toward sign: its line and its face toward seg. For a
-		// perpendicular wall both are its nearest end (its flat cap).
-		// [sign * 1/0, sign * 1/0] if there is none.
+		// [line, face] of the nearest wall of g that blocks seg moving across
+		// (sign -1: smaller coordinate, 1: larger): its line and its face
+		// toward seg. For a perpendicular wall, both are its nearest end.
+		// None: [sign * 1/0, sign * 1/0].
 		function seg_move_bump_limit(g, seg, sign) {
 			let v = seg.is_v
 			let a = seg.axis
@@ -1730,9 +1704,9 @@ function house_plan(t) {
 			return [min_a1, min_face]
 		}
 
-		// the nearest seg of graph g perpendicular to a seg through point p
-		// (vertical if v), beyond p in the direction sign along it: the wall
-		// that stops a wall end at p. Returns undefined if there is none.
+		// the nearest wall of g that blocks a wall end at p (wall vertical if
+		// v) moving along (sign -1: smaller coordinate, 1: larger): a
+		// perpendicular seg past p that crosses the wall's line, or undefined.
 		function seg_resize_bump_limit(g, v, p, sign) {
 			let a = p[v ? 1 : 0]
 			let m = p[v ? 0 : 1]
@@ -1754,19 +1728,18 @@ function house_plan(t) {
 			return min_seg
 		}
 
-		// the inner cycle (room) whose faces cycle c's faces look at, or null
-		// for outside. c is an inner cycle, an island's outer cycle, or a root
-		// outer cycle.
+		// the room (inner cycle) that cycle c's faces face, or null for the
+		// outside. c: an inner cycle, an island's outer cycle or a root outer
+		// cycle.
 		function get_room_cycle(c) {
 			return c?.outer ? c.comp.parent_cycle : c
 		}
 
-		// the face coordinates across axis v toward rooms c1 and c2 (null:
-		// outside) of graph g, for alignment snapping: the faces of the room
-		// and of its islands, or the outlines of the root comps. dir 1 or -1
-		// keeps only faces with their space on that side; 0 keeps all. Edges
-		// between the points exclude_p_id1 and exclude_p_id2 (the moving wall)
-		// are skipped.
+		// snap lines for aligning faces: the face coordinates (vertical if v)
+		// of g in rooms c1 and c2 (the room and its islands), or for null, the
+		// outlines. dir 1 or -1: only faces with the room on that side; 0: all.
+		// Skips the moving wall's faces (between exclude_p_id1 and
+		// exclude_p_id2).
 		function room_snap_lines(g, v, c1, c2, dir,
 			exclude_p_id1, exclude_p_id2) {
 			let ms = []
@@ -1785,7 +1758,7 @@ function house_plan(t) {
 					if ((p_id1 == exclude_p_id1 || p_id1 == exclude_p_id2)
 						&& (p_id2 == exclude_p_id1 || p_id2 == exclude_p_id2))
 						continue
-					// the space is on the (dy, -dx) side of every face edge.
+					// the room is on the (dy, -dx) side of every face edge.
 					let space_d = mi ? p1[0] - p2[0] : p2[1] - p1[1]
 					if (dir * space_d < 0)
 						continue
@@ -1806,9 +1779,9 @@ function house_plan(t) {
 			return make_snap_lines(v, ms)
 		}
 
-		// snap a wall at line a: its lower face at a - o1 to lines1 or its
-		// upper face at a + o2 to lines2, whichever is closer. Sets s.snap_a
-		// to the snapped face or null; returns the wall's line.
+		// snap a wall at line a: its lower face (a - o1) to lines1 or its upper
+		// face (a + o2) to lines2, whichever is closer. Sets s.snap_a to the
+		// snapped face or null. Returns the wall's line.
 		function snap_wall_faces(a, o1, o2, lines1, lines2, s, snap_d) {
 			let a1 = a - o1
 			let a2 = a + o2
@@ -1846,18 +1819,16 @@ function house_plan(t) {
 
 			pop_log()
 
-			// the built floor at the start, kept for the queries of the drag.
+			// the floor at the start, for lookups during the drag.
 			let floor0 = plane_graph().swap(floor)
 
 			let s = {
 				segs: [seg0], // [seg1, ...] the moved wall's segs after fix()
-				snap_a: undefined, // coordinate|null: unsnapped
+				snap_a: undefined, // snapped line, or null
 				snap_v: seg0.is_v, // the snap guide is vertical
 			}
 
-			// both ends free: the ends snap along, moving the whole wall.
-			let is_free_wall = seg0[0].segs.length == 1 && seg0[1].segs.length == 1
-			// the lines that stop the move across and their faces toward seg.
+			// the lines that stop the move, and their faces toward seg.
 			let [min_a, min_face] = seg_move_bump_limit(floor0, seg0, -1)
 			let [max_a, max_face] = seg_move_bump_limit(floor0, seg0,  1)
 			let v = seg0.is_v
@@ -1867,40 +1838,21 @@ function house_plan(t) {
 			let p_id2 = seg0[1].id
 			let c1 = get_room_cycle(get_face_cycle(seg0, true)) // lower room
 			let c2 = get_room_cycle(get_face_cycle(seg0, false)) // upper room
-			// alignment targets of the lower and the upper face, and of the
-			// m1 and the m2 end caps of a free wall.
+			// snap lines for the lower and upper face.
 			let snap_lines1 = room_snap_lines(floor0, v, c1, c1, -1, p_id1, p_id2)
 			let snap_lines2 = room_snap_lines(floor0, v, c2, c2,  1, p_id1, p_id2)
-			let m1_snap_lines = is_free_wall
-				&& room_snap_lines(floor0, !v, c1, c1, -1, p_id1, p_id2)
-			let m2_snap_lines = is_free_wall
-				&& room_snap_lines(floor0, !v, c1, c1,  1, p_id1, p_id2)
-			let end_p = [] // [x, y] scratch: a free wall's end
 
 			let seg_id = seg0.id
 			let seg_i = floor0.segs.indexOf(seg0) // kept by restore_edit()
-			let dx0 // the last move() input
+			let dx0 // the last move() args
 			let dy0
 			let snap_d0
 
-			// the line of the wall in front of a free wall's end at m (toward
-			// sign), if the end is within snap_d of that wall's face.
-			function get_join_line(m, a, sign, snap_d) {
-				end_p[v ? 0 : 1] = a
-				end_p[v ? 1 : 0] = m
-				let seg1 = seg_resize_bump_limit(floor0, v, end_p, sign)
-				if (!seg1)
-					return
-				let face = sign < 0 ? seg1.wall_a2 : seg1.wall_a1
-				if (abs(m - face) <= snap_d)
-					return seg1.axis
-			}
-
-			// restore the edit's start, move the seg by the last move() input
-			// (or remove it), fix() once and collect the moved wall's segs.
-			function apply_move(want_remove_seg = false) {
+			// restore the edit's start, move the seg by the last move() args,
+			// fix() once and collect the moved wall's segs.
+			function apply_move() {
 				s.segs.length = 0
-				let floor1 = restore_edit()
+				let floor1 = restore_edit(edit0)
 				let seg = floor.segs[seg_i]
 				detach_colinear_segs(seg)
 				let dx = dx0 ?? 0
@@ -1909,9 +1861,9 @@ function house_plan(t) {
 
 				let clamped_a = clamp(seg0.axis + (v ? dx : dy), min_a, max_a)
 				let snapped_a
-				// a face within snap_d of the face of the wall in the way, or
-				// past it: merge into that wall. Any other face snap then stays
-				// within the limits.
+				// a face within snap_d of the blocking wall's face, or past it:
+				// merge into that wall. Otherwise snapping moves less than
+				// snap_d, so it can't reach the blocking walls.
 				if (clamped_a - o1 <= min_face + snap_d) {
 					s.snap_a = min_face
 					snapped_a = min_a
@@ -1923,40 +1875,7 @@ function house_plan(t) {
 						snap_lines1, snap_lines2, s, snap_d)
 				}
 
-				if (is_free_wall) {
-
-					let a = snapped_a
-
-					// snap both end-points on main-axis.
-					let m1 = seg0.m1
-					let m2 = seg0.m2
-					let m1s = get_join_line(m1, a, -1, snap_d)
-					let m2s = get_join_line(m2, a,  1, snap_d)
-					// snapping to join a wall disables snapping to align.
-					if (m1s == null && m2s == null) {
-						m1s = m1_snap_lines.snap(m1, snap_d)
-						m2s = m2_snap_lines.snap(m2, snap_d)
-					}
-					if (m1s != null && m2s != null) // both ends snapped
-						if (abs(m1s - m1) <= abs(m2s - m2)) // pick the one closer to snap line
-							m2s = null
-						else
-							m1s = null
-					if (m1s != null)
-						m2s = m1s + (seg0.m2 - seg0.m1)
-					else if (m2s != null)
-						m1s = m2s - (seg0.m2 - seg0.m1)
-
-					let p1 = seg[seg0.i1]
-					let p2 = seg[seg0.i2]
-					p1[0] = snap_length(v ? a : m1s ?? m1)
-					p2[0] = snap_length(v ? a : m2s ?? m2)
-					p1[1] = snap_length(!v ? a : m1s ?? m1)
-					p2[1] = snap_length(!v ? a : m2s ?? m2)
-
-				} else {
-					seg.axis = snapped_a
-				}
+				seg.axis = snapped_a
 
 				let seg_dx = seg[0][0] - seg0[0][0]
 				let seg_dy = seg[0][1] - seg0[0][1]
@@ -1969,8 +1888,6 @@ function house_plan(t) {
 				let a = seg.axis
 				let m1 = seg.m1
 				let m2 = seg.m2
-				if (want_remove_seg)
-					floor.rem_seg(seg)
 				floor.fix()
 				floor1?.fix_objects()
 				add_line_segs(s.segs, v, a, m1, m2)
@@ -1985,10 +1902,8 @@ function house_plan(t) {
 				apply_move()
 			}
 
-			s.stop = function(remove_seg) {
+			s.stop = function() {
 				push_log('STOP MOVE SEG:', seg_id)
-				if (remove_seg)
-					apply_move(true)
 				commit_edit(floor)
 				floor0.free()
 				pop_log()
@@ -2008,9 +1923,8 @@ function house_plan(t) {
 		}
 		floor.start_move_seg = start_move_seg
 
-		// start resizing a seg by its end at p (or drawing one from p or from
-		// (mx0, my0)) along (sdx, sdy), and resize it by (dx, dy) before
-		// returning.
+		// start resizing a seg by its end at p, or drawing one from p or
+		// (mx0, my0), along (sdx, sdy); resize it by (dx, dy) before returning.
 		function start_resize_seg(p, mx0, my0, dx, dy, sdx, sdy, snap_d) {
 
 			// based on direction of drag, either detach a seg or add a seg, and start resizing it.
@@ -2021,7 +1935,6 @@ function house_plan(t) {
 			mx0 = snap_length(mx0)
 			my0 = snap_length(my0)
 			let p0 = p ? [...p] : [mx0, my0]
-			let p_id = p?.id // the hovered point, kept by restore_edit()
 			let v = !!sdy // the resized seg is vertical
 			// p is a free end-point and we're dragging along its main axis:
 			// resize its seg.
@@ -2030,79 +1943,66 @@ function house_plan(t) {
 			// segment we want to detach and resize. None: draw a new seg.
 			let seg0 = p
 				&& (is_free_end ? p.segs[0] : seg_around_point(p, sdx, sdy))
-			let seg0_i = seg0 ? floor.segs.indexOf(seg0) : null // kept by restore
-			let seg0_id = seg0?.id
-			// ids given to the points and the seg that create_resize_seg()
-			// adds, so every replay adds them again with the same ids.
-			let new_p_id
-			let new_start_p_id
-			let new_seg_id
-
-			// get the seg to resize on the restored floor: detach it at p, or
-			// add a new one from p0.
-			function create_resize_seg() {
-				let p = p_id == null ? null : floor.ps_ids.get(p_id)
-				let seg = seg0_i == null ? null : floor.segs[seg0_i]
-				if (seg && !is_free_end) {
-					// detach seg at branch point p so we can then resize it
-					// by its free end-point.
-					let x = p[0]
-					let y = p[1]
-					let new_p = floor.add_point(x, y, new_p_id)
-					new_p_id = new_p.id
-					floor.set_seg_point(seg, seg.pi(p), new_p)
-				}
-
-				// create new seg, anchored to "hovered point" or to
-				// "mouse pos when clicked"
-				if (!seg) {
-					let [x1, y1] = p0
-					let x2 = snap_length(x1 + dx * abs(sdx))
-					let y2 = snap_length(y1 + dy * abs(sdy))
-					let p1 = p ?? floor.add_point(x1, y1, new_start_p_id)
-					new_start_p_id = p1.id
-					let p2 = floor.add_point(x2, y2, new_p_id)
-					new_p_id = p2.id
-					seg = floor.add_seg(p1, p2, new_seg_id)
-					new_seg_id = seg.id
-				}
-				return seg
-			}
 
 			// the blocking walls.
 			let min_seg = seg_resize_bump_limit(floor, v, p0, -1)
 			let max_seg = seg_resize_bump_limit(floor, v, p0,  1)
-			let min_a = min_seg?.axis ?? -1/0 // the lines that stop the end
+			let min_a = min_seg?.axis ?? -1/0 // their lines: the end stops there
 			let max_a = max_seg?.axis ?? 1/0
-			let min_face = min_seg?.wall_a2 ?? -1/0 // the faces that join it
+			let min_face = min_seg?.wall_a2 ?? -1/0 // their faces: the end joins
 			let max_face = max_seg?.wall_a1 ?? 1/0
-			// the seg's other end: a zero-length seg gets removed by fix().
+			// the seg's other end: reaching it gives a zero-length seg, which
+			// fix() removes.
 			let pi = seg0 ? seg0.pi(p) : 1 // the moving end
 			let other_p = seg0 ? seg0[1-pi] : p0
-			// the rooms on the seg's sides, or for a new seg, the rooms in which
-			// it is drawn toward min_seg and toward max_seg.
+			// the rooms on the seg's sides, or for a new seg, toward min_seg and
+			// toward max_seg.
 			let c1 = get_room_cycle(seg0?.cycle1
 				?? (min_seg && get_face_cycle(min_seg, false)))
 			let c2 = get_room_cycle(seg0?.cycle2
 				?? (max_seg && get_face_cycle(max_seg, true)))
-			// alignment targets of the end cap below and above other_a, without
-			// the cap being resized.
-			let cap_p_id = is_free_end ? p_id : null
+			// snap lines for the moving end below and above other_a: faces
+			// facing the same way as the end's cap, without the faces at the
+			// end being resized.
+			let cap_p_id = is_free_end ? p.id : null
 			let snap_lines = room_snap_lines(floor, !v, c1,
-				seg0 ? c2 : c1, 0, cap_p_id)
-			let max_snap_lines = !seg0 && c1 != c2
-				? room_snap_lines(floor, !v, c2, c2, 0, cap_p_id) : snap_lines
+				seg0 ? c2 : c1, -1, cap_p_id)
+			let max_snap_lines = room_snap_lines(floor, !v, seg0 ? c1 : c2,
+				c2, 1, cap_p_id)
 			let other_a = other_p[v ? 1 : 0]
 			snap_lines.push(other_a)
-			if (max_snap_lines != snap_lines)
-				max_snap_lines.push(other_a)
+			max_snap_lines.push(other_a)
+
+			// the seg to resize: seg0 at its free end, seg0 detached at p, or a
+			// new seg from p0.
+			let seg = seg0
+			if (seg && !is_free_end) {
+				// detach seg at branch point p so we can then resize it
+				// by its free end-point.
+				set_opening_sides(seg)
+				floor.set_seg_point(seg, pi, floor.add_point(p[0], p[1]))
+			}
+			if (!seg) {
+				let [x1, y1] = p0
+				let x2 = snap_length(x1 + dx * abs(sdx))
+				let y2 = snap_length(y1 + dy * abs(sdy))
+				let p1 = p ?? floor.add_point(x1, y1)
+				seg = floor.add_seg(p1, floor.add_point(x2, y2))
+				// room on the right of the drag (plan y is down): inside
+				// when drawing clockwise.
+				seg.marks = {room_side: sdx || -sdy}
+			}
+			let seg_id = seg.id
+			let end_p_id = seg[pi].id // the moving end
+			// the floor with the seg to resize, loaded on every resize.
+			let drag0 = floor.save_state()
 			let end_p = [] // [x, y] the last resized end
 
 			pop_log()
 
 			let s = {
 				segs: [], // [seg1, ...] the resized wall's segs after fix()
-				snap_a: undefined, // coordinate|null: unsnapped
+				snap_a: undefined, // snapped line, or null
 				snap_v: !v, // the snap guide is vertical
 			}
 
@@ -2132,9 +2032,9 @@ function house_plan(t) {
 				end_p[0] = x1
 				end_p[1] = y1
 				s.segs.length = 0
-				let floor1 = restore_edit()
-				let seg = create_resize_seg()
-				let p = seg[pi]
+				let floor1 = restore_edit(drag0)
+				let p = floor.ps_ids.get(end_p_id)
+				let seg = p.segs[0]
 				p[0] = x1
 				p[1] = y1
 				let axis = seg.axis
@@ -2148,7 +2048,7 @@ function house_plan(t) {
 			}
 
 			s.stop = function() {
-				push_log('STOP RESIZE SEG:', seg0_id ?? new_seg_id)
+				push_log('STOP RESIZE SEG:', seg_id)
 				commit_edit(floor)
 				pop_log()
 			}
@@ -2158,11 +2058,70 @@ function house_plan(t) {
 			}
 
 			s.resize(dx, dy, snap_d)
-			log('resizing seg:', seg0_id ?? new_seg_id)
+			log('resizing seg:', seg_id)
 
 			return s
 		}
 		floor.start_resize_seg = start_resize_seg
+
+		// flip the room side of seg0 and the segs joined end to end with it on
+		// its line, keeping their faces: the line moves by o2 - o1. Only if
+		// all are open walls with the same room side and the moved run does
+		// not overlap another wall segment on its destination line.
+		floor.flip_seg = function(seg0) {
+			let run_segs = [seg0]
+			for (let i = 0; i < 2; i++) {
+				let seg = seg0
+				let p = seg0[i]
+				let seg1 = opposite_seg(seg, seg.pi(p))
+				while (seg1) {
+					run_segs.push(seg1)
+					seg = seg1
+					p = seg[1-seg.pi(p)]
+					seg1 = opposite_seg(seg, seg.pi(p))
+				}
+			}
+			let room_side = seg0.marks?.room_side ?? -1
+			let m1 = seg0.m1
+			let m2 = seg0.m2
+			for (let seg of run_segs) {
+				let c1 = get_face_cycle(seg, true)
+				let c2 = get_face_cycle(seg, false)
+				if (!c1.outer || c1.comp.inside)
+					return
+				if (!c2.outer || c2.comp.inside)
+					return
+				if ((seg.marks?.room_side ?? -1) != room_side)
+					return
+				m1 = min(m1, seg.m1)
+				m2 = max(m2, seg.m2)
+			}
+			let v = seg0.is_v
+			let d = (seg0.wall_a2 - seg0.axis) - (seg0.axis - seg0.wall_a1)
+			let a = seg0.axis + d
+			if (a != seg0.axis)
+				for (let seg of floor.segs)
+					if (seg.is_v == v && seg.axis == a
+						&& segs_overlap(m1, m2, seg.m1, seg.m2))
+						return
+			begin_edit(floor)
+			for (let object of floor.objects) {
+				let seg = object.seg_i != null && floor.segs[object.seg_i]
+				if (!seg || !run_segs.includes(seg))
+					continue
+				if (v)
+					object.x += d
+				else
+					object.y += d
+			}
+			for (let seg of run_segs) {
+				seg.marks ??= {}
+				seg.marks.room_side = -room_side
+				seg.axis = a
+			}
+			floor.fix()
+			finish_edit(floor)
+		}
 
 		//// INIT --------------------------------------------------------------
 
@@ -2177,17 +2136,16 @@ function house_plan(t) {
 
 	//// WALLS AND SLABS ------------------------------------------------------
 
-	// The code builds the walls and slabs of the house as prisms and fuses
-	// them into faces with prism_union(). A floor's walls stand on its slab;
-	// their plan region is the even-odd fill of all the floor's skins: the
-	// outlines minus the rooms plus the islands minus their rooms. Slab i is
-	// at the bottom of floor i, under the outlines of floors i-1 and i,
-	// except under the open rooms of floor i over the rooms of floor i-1
-	// and under the roofs of floor i-1. The islands of an open room are not
-	// in the room. Each floor has a roof over the parts of its outlines that
-	// the floor above leaves uncovered, except over terraces. The roof bodies
-	// cut the walls and slabs under them. A floor's walls under its roof
-	// rise to the roof underside. The top floor's terraces get a slab on top.
+	// Walls and slabs are made as prisms, which prism_union() merges into
+	// faces. A floor's walls stand on its slab and cover its outlines minus
+	// the rooms, plus the islands minus their rooms. Slab i is at the bottom
+	// of floor i, under the outlines of floors i-1 and i, except where an
+	// open room of floor i is over a room of floor i-1, and under the roofs
+	// of floor i-1. An open room's islands are not part of it. Each floor
+	// has a roof over the parts of its outlines not covered by the floor
+	// above, except over terraces. Roof bodies are cut out of the walls and
+	// slabs under them, so walls under a roof end at its underside. The top
+	// floor's terraces get a slab on top.
 
 	// add a plan ring of [x, y] points to clipper paths on prism_union()'s
 	// grid.
@@ -2200,7 +2158,7 @@ function house_plan(t) {
 		return paths
 	}
 
-	// the highest point of roof faces from make_roof_faces(), at least z.
+	// the highest point of the roof faces, at least z.
 	function max_face_z(faces, z) {
 		for (let face of faces) {
 			let [a, b, c] = face.plane
@@ -2228,7 +2186,7 @@ function house_plan(t) {
 	}
 
 	function add_outline_paths(floor, paths) {
-		for (let comp of floor) // root comps: islands are inside them.
+		for (let comp of floor) // the comps that are not islands.
 			add_ring_path(paths, comp.outer_cycle.edges)
 		return paths
 	}
@@ -2292,8 +2250,9 @@ function house_plan(t) {
 		return !clipper2.difference(rect, paths, clipper2.FillRule.EvenOdd).length
 	}
 
-	// test slab coverage along the whole edge on the requested side;
-	// include boundary crossings from that side without a sampling strip.
+	// the slab paths cover the edge m1..m2 on line c (vertical if is_v) on
+	// side dir of the line (1: up, -1: down). Paths that only touch the line
+	// count only on the dir side, so no test strip is needed.
 	function is_slab_side_covered(paths, is_v, c, m1, m2, dir) {
 		let scale = prism_union.grid_scale
 		c = round(c * scale)
@@ -2395,8 +2354,9 @@ function house_plan(t) {
 			})
 		}
 
-		// add the floor's wall prisms up to top_z, inside or outside its
-		// roof_paths: the cut walls and the walls above and below the holes.
+		// add the floor's wall prisms from its slab top up to top_z: the walls
+		// minus the holes, plus the wall under and over each hole. Only inside
+		// roof_paths with under_roof, else only outside.
 		function add_wall_prisms(floor, geometry, roof_paths, top_z,
 			under_roof
 		) {
@@ -2425,7 +2385,7 @@ function house_plan(t) {
 			add_level_prism(cut_wall_paths, bottom_z, top_z)
 		}
 
-		// areas: the roof areas of each floor; the terraces of top_floor.
+		// collect the roof areas of each floor and the terraces of top_floor.
 		let roof_paths_by_floor = [] // [[path, ...], ...] grid paths
 		let roof_faces_by_floor = [] // [faces, ...]
 		let eave_sides_by_floor = [] // [[side, ...], ...] from make_roof_faces()
@@ -2433,7 +2393,7 @@ function house_plan(t) {
 		for (let floor_i = 0; floor_i < floor_n; floor_i++) {
 			let floor = floors[floor_i]
 
-			// top_floor without its roofs: no roof areas and no terraces.
+			// with no_roof, top_floor gets no roof areas and no terraces.
 			if (floor == top_floor && no_roof) {
 				roof_paths_by_floor.push(empty_array)
 				eave_sides_by_floor.push(empty_array)
@@ -2443,8 +2403,8 @@ function house_plan(t) {
 
 			let roof_geometry = floor.make_roof_geometry()
 
-			// terraces of top_floor: for the slab on top of it. terraces of
-			// the other floors: half-walls around them on the slab above.
+			// top_floor's terraces get a slab on top (below). Other floors'
+			// terraces get half-walls around them, on the slab above.
 			if (floor == top_floor) {
 				terrace_paths = roof_geometry.terrace_paths
 			} else if (roof_geometry.half_wall_paths.length) {
@@ -2458,9 +2418,8 @@ function house_plan(t) {
 			roof_faces_by_floor.push(roof_geometry.roof_faces)
 		}
 
-		// walls: from the top of the floor's slab to the top of the floor.
-		// under the floor's roofs: up to their highest point, so the roof
-		// bodies cut them to the roof underside.
+		// walls: from the floor's slab top to the floor's top. Under its roofs,
+		// up to the roof's highest point, then cut by the roof bodies.
 		for (let floor_i = 0; floor_i < floor_n; floor_i++) {
 			let floor = floors[floor_i]
 			let geometry = floor.make_wall_geometry()
@@ -2475,7 +2434,7 @@ function house_plan(t) {
 			}
 		}
 
-		// slabs: slab i is at the bottom of floor i.
+		// slabs. Slab i is at the bottom of floor i.
 		for (let i = 0; i < floor_n; i++) {
 			let floor = floors[i]
 			add_level_prism(
@@ -2483,15 +2442,15 @@ function house_plan(t) {
 				floor.z, floor.z + slab_t)
 		}
 
-		// terraces of top_floor: a slab on top of it.
+		// a slab on top of top_floor's terraces.
 		if (terrace_paths.length) {
 			let z = top_floor.z + top_floor.h
 			add_level_prism(terrace_paths, z, z + slab_t)
 		}
 
-		// roofs: one body per roof face, with the face on top, roof_thickness
-		// thick at right angles to it. the roof cuts the walls and slabs under
-		// it. where faces of different pitches meet, the underside has a step.
+		// roofs: one body per face, with the face on top, roof_thickness thick
+		// at right angles to it. It cuts the walls and slabs under it. Faces
+		// with different pitches leave a step in the underside.
 		for (let roof_faces of roof_faces_by_floor) {
 			for (let face of roof_faces) {
 				let paths = []
@@ -2501,13 +2460,13 @@ function house_plan(t) {
 			}
 		}
 
-		// overhang strips of two perpendicular sloped sides with different
-		// eave heights overlap: a body with the lower side's plane over the
-		// overlap, under the higher eave up to the wall. prism_union() keeps
-		// the higher top.
+		// where the overhang strips of two perpendicular sloped sides with
+		// different eave heights overlap, add a body with the lower eave's
+		// plane to fill the gap under the higher eave. prism_union() keeps the
+		// higher top.
 		for (let floor_i = 0; floor_i < floor_n; floor_i++) {
 			let sides = eave_sides_by_floor[floor_i]
-			let side_planes = map() // {side -> plane} of the side's face
+			let side_planes = map() // {side -> plane of the side's face}
 			for (let face of roof_faces_by_floor[floor_i])
 				for (let side of face.sides)
 					side_planes.set(side, face.plane)
@@ -2518,7 +2477,7 @@ function house_plan(t) {
 					if (side1.pitch == 90 || side2.pitch == 90
 						|| !side1.nx == !side2.nx || side1.eave_z == side2.eave_z)
 						continue
-					// strips on the grid: across from wall_c to c, along m1..m2.
+					// the strips' overlap. Strip: wall_c..c across, m1..m2 along.
 					let x1 = -1/0, y1 = -1/0, x2 = 1/0, y2 = 1/0
 					for (let side of [side1, side2]) {
 						let c1 = min(side.wall_c, side.c)
@@ -2532,7 +2491,7 @@ function house_plan(t) {
 						continue
 					let plane = side_planes.get(
 						side1.eave_z < side2.eave_z ? side1 : side2)
-					if (!plane) // lower side has no face: no roof to continue.
+					if (!plane) // the lower eave's side has no face.
 						continue
 					add_roof_prism([[{x: x1, y: y1}, {x: x2, y: y1},
 						{x: x2, y: y2}, {x: x1, y: y2}]], plane)
@@ -2591,7 +2550,7 @@ function house_plan(t) {
 
 	//// ROOM SIDES -----------------------------------------------------------
 
-	// describe a room edge as a directed wall side for rectangle queries.
+	// the room edge p1-p2 as a room side [dir, c, m1, m2], in out.
 	function read_wall_side(p1, p2, out) {
 		let is_v = p1[0] == p2[0]
 		let m1 = is_v ? p1[1] : p1[0]
@@ -2603,7 +2562,8 @@ function house_plan(t) {
 		return out
 	}
 
-	// test overlap along a wall side when finding snaps and resize limits.
+	// the rect of half sizes (hx, hy) around (x, y) overlaps the side along
+	// its length.
 	function wall_side_overlaps(side, x, y, hx, hy) {
 		let is_v = side[0] % 2 == 1
 		let along = is_v ? y : x
@@ -2612,8 +2572,8 @@ function house_plan(t) {
 			&& along - h_along < max(side[2], side[3])
 	}
 
-	// the min coordinate across side of a rect of size (w, h) resting against
-	// it on the room's side.
+	// the lower coordinate across the side of a (w, h) rect resting against
+	// it in the room.
 	function wall_side_min(side, w, h) {
 		let [dir, c] = side
 		let size = dir % 2 ? w : h
@@ -2624,12 +2584,11 @@ function house_plan(t) {
 
 	/// geometry queries ------------------------------------------------------
 
-	// the room side nearest to the rect of half sizes (hx, hy) around (x, y),
-	// among the vertical sides (want_v) or the horizontal sides (want_h) that
-	// the rect overlaps along: [dir, c, m1, m2] if it is within snap_d.
-	// reuse out when supplied; otherwise allocate only for a found side.
-	// a room's free space is on the left of the walking direction of its
-	// sides, so the wall is on the right.
+	// the room side [dir, c, m1, m2] within snap_d nearest to the rect of
+	// half sizes (hx, hy) around (x, y), among the vertical (want_v) or
+	// horizontal (want_h) sides overlapping it along. Stored in out if given,
+	// else allocated only if found. The room is on the left of its sides
+	// (m1 to m2), the wall on the right.
 	function find_wall_side(floor, x, y, hx, hy, snap_d,
 		want_v, want_h, out) {
 		let min_gap = 1/0
@@ -2650,9 +2609,9 @@ function house_plan(t) {
 		return found_side
 	}
 
-	// the rect of half sizes (hx, hy) around (x, y) is inside the plan's
-	// rooms, touching their sides: no side crosses it and its center is
-	// inside an odd number of room rings.
+	// the rect of half sizes (hx, hy) around (x, y) is inside the rooms
+	// (touching is ok): no side crosses it and its centre is inside an odd
+	// number of room rings.
 	function is_rect_in_rooms(floor, x, y, hx, hy) {
 		let is_odd = false
 		for (let side of floor.room_sides) {
@@ -2674,8 +2633,8 @@ function house_plan(t) {
 
 	/// object coordinates ----------------------------------------------------
 
-	// reuse one rotation matrix. Round quarter turns to keep wall alignment
-	// exact.
+	// the rotation matrix for rot degrees (one reused matrix). Quarter turns
+	// are rounded to keep wall alignment exact.
 	function object_rotation(rot) {
 		let m = object_matrix.reset().rotate(-rot * rad)
 		if (rot % 90 == 0) {
@@ -2867,9 +2826,9 @@ function house_plan(t) {
 		return object1.x - object2.x || object1.y - object2.y
 	}
 
-	// calculate the opening's plan bounding box from its start along the wall
-	// line: its width along the wall and its faces across it. Off the wall:
-	// the exterior thickness, centred on the line.
+	// the opening's plan box from its start on the wall line: object.w along
+	// the wall, face to face across it. Off a wall: exterior thickness,
+	// centred on the line.
 	function opening_box(plan, object, out) {
 		let is_v = opening_is_v(object)
 		let a1 = -house.ext_wall_thickness / 2
@@ -2895,14 +2854,14 @@ function house_plan(t) {
 		return out
 	}
 
-	// snap the opening to the nearest wall segment that its box touches and
-	// that has space, the box laid along the wall around the same centre.
-	// Rotate it if the wall runs along the other axis. Otherwise leave it in
-	// place. Return the fixed axes: both on a wall.
+	// snap the opening to the nearest wall that its box touches and that has
+	// space, keeping the box centre along the wall, turning it if needed.
+	// Else leave it in place. Returns the snapped axes (1: x, 2: y): 3 on a
+	// wall, 0 off.
 	function place_opening(plan, object) {
 
-		// the nearest wall segment with space for the opening that its box
-		// touches. The box centre is at (cx, cy).
+		// the nearest seg that the box touches with space for the opening.
+		// The box centre is (cx, cy).
 		let [x1, y1, x2, y2] = get_object_box(plan, object, box)
 		let cx = (x1 + x2) / 2
 		let cy = (y1 + y2) / 2
@@ -2916,8 +2875,8 @@ function house_plan(t) {
 		for (let seg_i = 0; seg_i < plan.segs.length; seg_i++) {
 			let seg = plan.segs[seg_i]
 
-			// box clear of the wall or seg farther than the nearest one found:
-			// skip it. m: the start along seg, centred on the box centre.
+			// skip segs whose wall the box doesn't touch, or farther than the
+			// nearest so far. m: the start along the seg, centred on the box.
 			let is_v = seg.is_v
 			let ca = is_v ? cx : cy
 			let cm = is_v ? cy : cx
@@ -2937,8 +2896,8 @@ function house_plan(t) {
 					seg_objects.push(object1)
 			seg_objects.sort(compare_seg_objects)
 
-			// the starting coordinate nearest to m where this opening fits on
-			// seg, clear of the other openings: none if there is no space.
+			// the start nearest to m where the opening fits between the
+			// others, or null.
 			let fit_m
 			let lo = seg.wall_m1
 			for (let i = 0; i <= seg_objects.length; i++) {
@@ -2964,12 +2923,12 @@ function house_plan(t) {
 			m1 = fit_m
 		}
 
-		// on a wall: on the floor, along the wall, at the found coordinate.
+		// on a wall: on the floor, along the wall, at the found start.
 		object.on_floor = seg_i1 != null
 		if (object.on_floor) {
 			let seg1 = plan.segs[seg_i1]
 			object.seg_i = seg_i1
-			if (opening_is_v(object) != seg1.is_v) // keep facing on the same axis.
+			if (opening_is_v(object) != seg1.is_v) // turn along the wall.
 				object.rot = seg1.is_v ? 90 : 0
 			object.x = seg1.is_v ? seg1.axis : m1
 			object.y = seg1.is_v ? m1 : seg1.axis
@@ -2989,15 +2948,15 @@ function house_plan(t) {
 			return 1/0
 		let seg = plan.segs[seg_i]
 		let is_v = seg.is_v
-		let dir = is_v ? uy : ux // wall direction
+		let dir = is_v ? uy : ux // resize direction along the wall
 		let m = is_v ? object.y : object.x
-		let end_m = dir > 0 ? m : m + object.w // fixed endpoint
+		let end_m = dir > 0 ? m : m + object.w // the fixed end
 		let limit_m = dir > 0 ? seg.wall_m2 : seg.wall_m1
 		for (let object1 of plan.objects) {
 			if (object1 == object || object1.seg_i != seg_i)
 				continue
 			let m1 = is_v ? object1.y : object1.x
-			let edge_m = dir > 0 ? m1 : m1 + object1.w // other opening endpoint
+			let edge_m = dir > 0 ? m1 : m1 + object1.w // its near end
 			if (dir * (edge_m - end_m) >= 0 && dir * (edge_m - limit_m) < 0)
 				limit_m = edge_m
 		}
@@ -3033,9 +2992,9 @@ function house_plan(t) {
 
 	/// furniture -------------------------------------------------------------
 
-	// snap allowed furniture faces to room walls within snap_d. Rotate around
-	// the centre if needed, and keep that rotation after leaving the wall.
-	// Return the fixed axes: those of side_x and side_y.
+	// snap the furniture's snap_faces to room walls within snap_d, turning it
+	// around its centre if needed; the turn stays after leaving the wall.
+	// Returns the snapped axes: 1 for side_x, 2 for side_y.
 	function place_furniture(plan, object, snap_d, snap_margin = 0) {
 
 		// forget the previous snaps.
@@ -3048,8 +3007,8 @@ function house_plan(t) {
 
 		if (faces) {
 
-			// find a room side and rotation for the allowed faces around the
-			// box centre; prefer the previous side within the switching margin.
+			// find a room side and rotation that put a snap face against it.
+			// The previous side wins unless another is nearer by snap_margin.
 			let [x1, y1, x2, y2] = get_object_box(plan, object, box)
 			let cx = (x1 + x2) / 2, cy = (y1 + y2) / 2
 			let [lx1, ly1, lx2, ly2] = object_type.local_box(plan, object, box)
@@ -3139,7 +3098,7 @@ function house_plan(t) {
 		let is_x = !!ux // resize along plan x
 		let dir = ux || uy
 		let [x1, y1, x2, y2] = get_object_box(plan, object, box)
-		let end = dir > 0 ? (is_x ? x1 : y1) : (is_x ? x2 : y2) // fixed endpoint
+		let end = dir > 0 ? (is_x ? x1 : y1) : (is_x ? x2 : y2) // fixed end
 
 		// the nearest room side across the resize axis, beyond the fixed end.
 		let x = (x1 + x2) / 2, y = (y1 + y2) / 2
@@ -3604,8 +3563,8 @@ function house_plan(t) {
 
 	function start_resize_countertop(plan, object, handle) {
 
-		// the contour at the press, the dragged edge i..j, its handle segment
-		// and its outward normal.
+		// the contour at the press, the dragged edge i..j, the handle's part
+		// of it and its outward normal.
 		let a = object.contour.slice(), n = a.length
 		let i = floor((handle-1) / 3)*2, j = (i+2) % n
 		let zone = (handle-1) % 3
@@ -3624,7 +3583,7 @@ function house_plan(t) {
 		let is_depth = !zone && i != 0 && i != n/2
 		let opposite = (n-i) % n
 		let depth = (a[i]-a[opposite])*nx + (a[i+1]-a[opposite+1])*ny
-		let s = {edge_i: null} // moved edge offset in contour; null: unchanged
+		let s = {edge_i: null} // the moved edge's index in contour, or null
 		s.resize = function(dx, dy, snap_d = 0, nosnap = false) {
 
 			// the pointer's displacement across the edge.
@@ -3658,7 +3617,7 @@ function house_plan(t) {
 				d += shift
 			}
 
-			// clamp the edge between its neighbours; snap the depth.
+			// keep the edge between its neighbours' ends; snap the depth.
 			if (!zone) {
 				d = clamp(d, min_d, max_d)
 				if (is_depth && !nosnap) {
@@ -3670,9 +3629,9 @@ function house_plan(t) {
 				}
 			}
 
-			// rebuild the contour from the one at the press. corner zone
-			// moved out: add a leg. middle of an edge: move the edge. free
-			// end moved past a neighbour's end: remove that leg.
+			// rebuild the contour from the one at the press. A corner dragged
+			// out adds a leg; an edge's middle moves the edge; a free end
+			// dragged past a neighbour's end removes that leg.
 			let b = object.contour
 			b.length = n
 			for (let k = 0; k < n; k++) b[k] = a[k]
@@ -3748,13 +3707,13 @@ function house_plan(t) {
 		start_resize: start_resize_rect,
 	}
 
-	// find the countertop slab that has room for the object, nearest to its
-	// box centre within snap_d. A slab lies between a front edge (not a free
-	// end, not against a wall) and the opposite edge, along both. Return
-	// [x, y, rot, lo, hi, depth]: the object's box corner and its rotation
-	// facing the front edge, the slab's span along the edge and its depth.
-	// Inset the object from the front edge by the type's countertop_inset,
-	// or centre it across the slab without one. Return null if none is found.
+	// find the countertop slab with room for the object nearest to its box
+	// centre, within snap_d. A slab: between a front edge (not a free end,
+	// not against a wall) and the opposite edge, where both overlap. Returns
+	// [x, y, rot, lo, hi, depth]: the object's box corner, its rotation
+	// facing the front edge, the slab's extent along the edge and its depth,
+	// or null. The object is inset by its type's countertop_inset from the
+	// front edge, or centred in depth without one.
 	function find_countertop_slab(plan, object, snap_d) {
 		let inset = object_types[object.type].countertop_inset
 		let w = object.w, l = object.l
@@ -3773,10 +3732,10 @@ function house_plan(t) {
 					continue
 
 				// the edge i..j and the opposite edge k..k2: their coordinates
-				// across (c, c2) and the span that they share along (lo..hi).
+				// across (c, c2) and their overlap along (lo..hi).
 				let j = (i+2) % n, k = n-i, k2 = (k+2) % n
 				let is_v = a[i] == a[j]
-				let m = is_v ? 1 : 0 // offset of the coordinate along
+				let m = is_v ? 1 : 0 // index of the coordinate along
 				let c = a[i+1-m], c2 = a[k+1-m]
 				let lo = max(min(a[i+m], a[j+m]), min(a[k+m], a[k2+m]))
 				let hi = min(max(a[i+m], a[j+m]), max(a[k+m], a[k2+m]))
@@ -3791,7 +3750,7 @@ function house_plan(t) {
 				if (d > snap_d || d > min_d)
 					continue
 
-				// edge against a wall: not a front edge.
+				// an edge against a wall is not a front edge.
 				let hx = abs(a[i+0] - a[j+0]) / 2
 				let hy = abs(a[i+1] - a[j+1]) / 2
 				if (find_wall_side(plan,
@@ -3801,9 +3760,8 @@ function house_plan(t) {
 					continue
 
 				// the box corner across (am) and along (mm), and the rotation
-				// that turns the object's local bottom towards the front edge.
-				// Same distance: prefer the nearer front edge, then the current
-				// rotation.
+				// turning the object's local bottom toward the front edge. On a
+				// tie, prefer the nearer front edge, then the current rotation.
 				let dir = sign(c - c2) // from the opposite edge to the edge
 				let rot = is_v ? (dir > 0 ? 270 : 90) : (dir > 0 ? 0 : 180)
 				let am = inset == null ? round((c + c2 - l) / 2)
@@ -3911,7 +3869,7 @@ function house_plan(t) {
 		return out
 	}
 
-	// place the stairs at a valid slab opening on their owning upper floor.
+	// place the stairs in an opening of the slab under their (upper) floor.
 	function place_stair(plan, object, snap_d) {
 		let s = stair_shape(plan, object)
 		object.on_floor = false
@@ -3926,9 +3884,9 @@ function house_plan(t) {
 		let roof_paths0 = floor0.make_roof_geometry().roof_paths
 		let slab = slab_paths(floor0, plan, roof_paths0, openings)
 
-		// find a wall connection with room for the stairs in the opening and
-		// slab across the whole landing edge beyond the wall. (x, y): the
-		// landing edge's midpoint, which stays when the stairs turn.
+		// find a wall face for the landing edge, with room for the stairs in
+		// the opening and slab along the whole edge past the wall. (x, y): the
+		// landing edge's middle, which stays when the stairs turn.
 		let w = object.w, l = s.l
 		let [x, y] = object_to_plan(plan, object, w / 2, 0, object_point1)
 		let min_gap = 1/0
@@ -4091,8 +4049,8 @@ function house_plan(t) {
 		return floor
 	}
 
-	// remove the floor. the undo entry keeps the floor so that undo can put it
-	// back, and the older entries that load into it stay valid.
+	// remove the floor. The undo entry keeps the floor, so undo can put it
+	// back and older entries that load into it stay valid.
 	house.remove_floor = function(floor) {
 		assert(!edit0)
 		assert(house.floors.length > 1)
@@ -4101,9 +4059,9 @@ function house_plan(t) {
 		house.edit_no++
 	}
 
-	// put a fixed floor back at its index from pop_floor()'s entry: its own
-	// state is unchanged; the floor above and the ground get their objects
-	// back. return the entry that removes it again.
+	// put a floor back at its index from pop_floor()'s entry. The floor is
+	// unchanged; the floor above and the ground get their objects back.
+	// Returns the entry that removes it again.
 	function push_floor(entry) {
 		let floor = entry.floor
 		insert(house.floors, floor.i, floor)
@@ -4120,9 +4078,9 @@ function house_plan(t) {
 		return {op: 'add_floor', floor: floor}
 	}
 
-	// take the floor out; it keeps its index for push_floor(). the floor
-	// above now stands on the floor below: place its objects again. return
-	// the entry that puts it all back.
+	// take the floor out; it keeps its index for push_floor(). The floor
+	// above's objects are placed again on the floor below. Returns the entry
+	// that puts it all back.
 	function pop_floor(floor) {
 		let floor1 = house.floors[floor.i+1]
 		let entry = {
@@ -4216,7 +4174,7 @@ function house_plan(t) {
 		push_log_if(DEBUG_PLAN_LOAD, 'LOADING PLAN')
 
 		house.ground_objects = copy_objects(t.ground_objects ?? [])
-			// objects on no floor, seen on all
+			// objects on no floor, shown on all
 		replenish_ground_objects()
 		house.floors = []
 
@@ -4241,8 +4199,8 @@ function house_plan(t) {
 
 	//// HISTORY --------------------------------------------------------------
 
-	// the live settings and floors of the house, for the load undo entry.
-	// the entry keeps the floor objects so that older entries stay valid.
+	// the current settings and floors, for a load's undo entry. It keeps the
+	// floor objects so older entries stay valid.
 	function take_state() {
 		let state = {
 			floors: house.floors,
@@ -4260,8 +4218,8 @@ function house_plan(t) {
 		fix_snap_lines()
 	}
 
-	// replace the settings and floors with a save_state() result, as one edit.
-	// on a bad state: restore the old state, rethrow.
+	// replace the settings and floors with a save_state() result, as one
+	// edit. On a bad state, the old state is restored and the error rethrown.
 	house.load_state = function(state) {
 		assert(!edit0)
 		let state0 = take_state()
@@ -4276,8 +4234,8 @@ function house_plan(t) {
 		house.edit_no++
 	}
 
-	// apply the opposite of an entry and return the entry that reverts that,
-	// for the other stack: undo and redo are the same operation.
+	// revert an entry and return the entry that reverts that, for the other
+	// stack: undo and redo are the same operation.
 	function revert_entry(entry) {
 		let {op, floor} = entry
 		if (op == 'edit') {
@@ -4324,7 +4282,7 @@ function house_plan(t) {
 	}
 
 	// undo and redo return the entry of the operation that they performed,
-	// {op:, floor:, ...}, or null with nothing to undo or redo.
+	// {op:, floor:, ...}, or null if there is nothing to undo or redo.
 	house.undo = function() {
 		assert(!edit0)
 		if (!undo_stack.length)
