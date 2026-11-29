@@ -28,7 +28,6 @@ require'views_db'
 require'views_os'
 require'webb_call'
 require'views_pm'
-require'views_pm_cwicr'
 
 do
 	local test_actions = {
