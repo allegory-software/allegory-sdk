@@ -565,7 +565,7 @@ function init(id, e) {
 				e.enter_edit()
 				break
 			case 'revert_cell':
-				e.revert_cell(ri, field.fi, {input: e})
+				e.revert_cell(ri, field.fi)
 				break
 			case 'select_all':
 				e.select_all_cells()
@@ -588,7 +588,7 @@ function init(id, e) {
 			case 'revert_all':
 				if (confirm(S('revert_changes_confirmation',
 						'Are you sure you want to revert all changes?')))
-					e.revert_changes({input: e})
+					e.revert_changes()
 				break
 			case 'stretch_cols':
 				e.stretch_cols = ui.state_of(menu_id, 'picked_checked')
@@ -809,7 +809,7 @@ function init(id, e) {
 				let focus_id = input.id+'.focus_group'
 				ui.code_edit_update_value(input.id)
 				if (ui.focus_inside(focus_id) && ui.keydown('escape')) {
-					e.revert_cell(ri, field.fi, {input: e})
+					e.revert_cell(ri, field.fi)
 					ui.capture_keys()
 				}
 				let value = ui.interaction_value(input.id)
@@ -923,7 +923,7 @@ function init(id, e) {
 			if (save)
 				e.save()
 			else
-				e.revert_row(e.focused_ri, {input: e})
+				e.revert_row(e.focused_ri)
 			row_form = null
 			ui.focus(id)
 		}
@@ -2540,7 +2540,7 @@ function init(id, e) {
 				if (e.is_new(ri) && !e.is_row_edited(ri, true))
 					e.remove_rows([ri], 'delete', {input: e, refocus: true})
 				else
-					e.revert_cell(ri, field.fi, {input: e})
+					e.revert_selected_cells()
 				return false
 			}
 		}
@@ -2623,16 +2623,7 @@ function init(id, e) {
 		}
 
 		if (!e.editing) {
-			if (!e.is_picker && ctrl && keydown('z')) {
-				if (shift)
-					e.redo()
-				else
-					e.undo()
-				return false
-			} else if (!e.is_picker && ctrl && keydown('y')) {
-				e.redo()
-				return false
-			} else if (ctrl && keydown('c')) {
+			if (ctrl && keydown('c')) {
 				copy_selected_cells()
 				return false
 			} else if (ctrl && keydown('x')) {

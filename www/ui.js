@@ -11720,7 +11720,7 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 	if (ri != null) {
 		ui.state_of(id)
 		if (ui.focus_inside(focus_id) && ui.keydown('escape')) {
-			nav.revert_cell(ri, field.fi, {input: nav})
+			nav.revert_cell(ri, field.fi)
 			ui.capture_keys()
 		}
 		value = nav.cell_input_val(ri, field.fi)
@@ -11874,7 +11874,7 @@ function nav_editor_update(id, s) {
 	// ctrl+r: drop the edits and reload the nav. ui_grid.js captures it from
 	// the browser.
 	if (nav.ready && ui.focus_inside(id) && ui.keydown('ctrl r')) {
-		nav.revert_changes({input: nav})
+		nav.revert_changes()
 		let ri = nav.focused_ri
 		if (ri != null) {
 			let def = s.def

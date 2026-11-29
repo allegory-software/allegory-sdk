@@ -982,7 +982,6 @@ ui.nav = function(id, opt) {
 	e.quicksearch_text = null // typed prefix of the focused cell's text
 	let has_sel_bits = null // false: sel_mask is all zero
 	let all_fields_mask = null // one bit per field
-	let visible_fields_mask = null // one bit per visible field
 	let sel_anchor_ri = null
 	let sel_anchor_fi = null
 	let sel_end_ri = null
@@ -1010,11 +1009,6 @@ ui.nav = function(id, opt) {
 	e.load_error = null // error of the last load, or null
 	let active_req = null // pending id, save, load, fetch or action request
 	let save_batch = null // pending batch: {rows: [...], ris: Set(ri)}
-	let undo_stack = [] // [entry, ...]: entries to undo, last on top
-	let redo_stack = [] // [entry, ...]: undone entries, last on top
-	let history_new_rows = map() // {ri -> {ri, pk?}}
-	let history_rows = null // open undo entry: {ri -> {row, before}}
-	let edit0 = null // the edited cell's cell_edit() when the editor opened
 	let want_save = false // save requested during a pending request
 	let want_reload = false // reload requested during a pending request
 	let has_failed_save = false // a save request failed: fetch before saving
@@ -1034,7 +1028,6 @@ ui.nav = function(id, opt) {
 			group_fis: group_fis,
 			has_sel_bits: has_sel_bits,
 			all_fields_mask: all_fields_mask,
-			visible_fields_mask: visible_fields_mask,
 			sel_anchor_ri: sel_anchor_ri,
 			sel_anchor_fi: sel_anchor_fi,
 			sel_end_ri: sel_end_ri,
@@ -1197,9 +1190,9 @@ ui.nav = function(id, opt) {
 			let col_i1 = e.all_fields[sel_anchor_fi].vfi
 			let col_i2 = e.all_fields[sel_end_fi].vfi
 			col_mask = new Uint32Array(e.mask_word_n)
-			for (let col_i = min(col_i1, col_i2);
-				col_i <= max(col_i1, col_i2); col_i++
-			) {
+			let col_i = min(col_i1, col_i2)
+			let max_col_i = max(col_i1, col_i2)
+			for (col_i; col_i <= max_col_i; col_i++) {
 				let field = e.visible_fields[col_i]
 				if (is_rect_field(field))
 					col_mask[field.fi >>> 5] |= 1 << (field.fi & 31)
@@ -1306,8 +1299,7 @@ ui.nav = function(id, opt) {
 				for (let w = 0; w < word_n; w++)
 					e.sel_mask[word_i + w] ^= all_fields_mask[w]
 			} else {
-				let word_i = ri * word_n + (fi >>> 5) // word of the cell
-				e.sel_mask[word_i] ^= 1 << (fi & 31)
+				set_cell_bit(e.sel_mask, ri, fi, !cell_bit(e.sel_mask, ri, fi))
 			}
 			has_sel_bits = true
 		} else {
@@ -1622,7 +1614,6 @@ ui.nav = function(id, opt) {
 		if (e.is_picker || !e.can_change_val(ri, fi))
 			return false
 		e.editing = true
-		edit0 = cell_edit(ri, fi)
 		e.advance_on_exit = opt?.advance_on_exit ?? false
 		let sel_i   = opt?.sel_i
 		let sel_len = opt?.sel_len
@@ -1640,33 +1631,11 @@ ui.nav = function(id, opt) {
 	e.exit_edit = function(ev) {
 		if (!e.editing)
 			return
-		let ri = e.focused_ri
-		let fi = e.focused_fi
 		e.editing = false
 		e.advance_on_exit = false
 		e.edit_open_popup = false
-		if (cell_edit(ri, fi) === edit0)
-			return
-		if (ev?.cancel) {
-			set_input_val(ri, fi, edit0 === no_edit ? unedited_val(ri, fi) : edit0)
-			e.expand_to_view_row(ri)
-			e.validate_row(ri)
-		} else {
-			// Record only the edited cell: a merge can change the row's other
-			// cells while the editor is open.
-			let col = e.all_fields[fi].name
-			let before = edit_state_row(ri)
-			if (edit0 === no_edit)
-				delete before.edits[col]
-			else
-				before.edits[col] = edit0
-			undo_stack.push([{
-				row: history_row(ri),
-				before: before,
-				after: edit_state_row(ri),
-			}])
-			redo_stack.length = 0
-		}
+		if (ev?.cancel)
+			e.revert_cell(e.focused_ri, e.focused_fi)
 	}
 
 	// cells that act on a click instead of opening an editor.
@@ -1711,7 +1680,6 @@ ui.nav = function(id, opt) {
 		for (let vfi = 0; vfi < fields.length; vfi++)
 			fields[vfi].vfi = vfi
 		e.visible_fields = fields // visible fields, in display order
-		visible_fields_mask = fields_mask(fields)
 		set_focus(e.focused_ri, e.focused_fi)
 	}
 
@@ -1999,21 +1967,15 @@ ui.nav = function(id, opt) {
 				toggled_group_paths.delete(group_path(ri))
 	}
 
-	function expand_row_for_view(ri) {
+	e.expand_to_view_row = function(ri) {
 		set_bits(e.row_flags, ri, ROW_PASS, true)
 		if (e.visible_i[ri] == NONE) {
 			for (let p = e.parent_ri[ri]; p != NONE; p = e.parent_ri[p]) {
 				set_row_collapsed(p, false)
 				e.row_flags[p] |= ROW_PASS_DESC
 			}
-			return true
-		}
-		return false
-	}
-
-	e.expand_to_view_row = function(ri) {
-		if (expand_row_for_view(ri))
 			update_visible_ris()
+		}
 	}
 
 	// ri = row index or array in tree order; null: all roots.
@@ -3313,8 +3275,6 @@ ui.nav = function(id, opt) {
 
 	// set cell's edited value; clear the edit if v equals server value (revert).
 	function set_input_val(ri, fi, v) {
-		if (history_rows)
-			record_history_row(ri)
 		let was_modified = is_row_modified(ri)
 		// for an unset cell, clear the edit only for undefined.
 		// treat null as an input value.
@@ -3350,285 +3310,6 @@ ui.nav = function(id, opt) {
 		return true
 	}
 
-	/// undo history ----------------------------------------------------------
-
-	const no_edit = Symbol()
-
-	function cell_edit(ri, fi) {
-		return cell_bit(e.modified_mask, ri, fi) ? e.input_vals[fi][ri] : no_edit
-	}
-
-	function history_row(ri) {
-		if (!(e.row_flags[ri] & ROW_NEW))
-			return {pk: loaded_row_pk(ri)}
-		let row = history_new_rows.get(ri)
-		if (!row) {
-			row = {ri}
-			history_new_rows.set(ri, row)
-		}
-		return row
-	}
-
-	function history_ri(row) {
-		return row.pk ? e.lookup(e.pk, row.pk) : row.ri
-	}
-
-	function set_history_row_ri(row, ri) {
-		row.ri = ri
-		if (e.row_flags[ri] & ROW_NEW)
-			history_new_rows.set(ri, row)
-		else
-			row.pk = loaded_row_pk(ri)
-	}
-
-	// An undo entry is a list of row changes: {row, before, after}, with the
-	// row's states in the edit_state_row() shape, or null when the row
-	// doesn't exist. The state of a row that the entry creates or drops also
-	// has i: its index in sorted_ris. is_insert is set on the entry of a
-	// user insert.
-
-	// Record the row's state before the open entry's first write to it.
-	// -> its change: {row, before}.
-	function record_history_row(ri) {
-		let change = history_rows.get(ri)
-		if (!change) {
-			change = {
-				row: history_row(ri),
-				before: edit_state_row(ri),
-			}
-			history_rows.set(ri, change)
-		}
-		return change
-	}
-
-	// Open the undo entry of a user operation. -> false if one is open: a
-	// nested operation records into it.
-	function open_history() {
-		if (history_rows)
-			return false
-		history_rows = map()
-		return true
-	}
-
-	// Store the states of the recorded rows after the operation, with i for
-	// the rows that it created. Push the entry without the unchanged rows.
-	function push_history(is_insert) {
-		let created_states = map() // {ri -> after}: rows that it created
-		for (let change of history_rows.values()) {
-			let ri = history_ri(change.row)
-			change.after = ri != null ? edit_state_row(ri) : null
-			if (!change.before && change.after)
-				created_states.set(ri, change.after)
-		}
-		if (created_states.size)
-			for (let i = 0; i < e.row_n; i++) {
-				let after = created_states.get(e.sorted_ris[i])
-				if (after)
-					after.i = i
-			}
-		let entry = [] // the changed rows
-		for (let change of history_rows.values()) {
-			let {before, after} = change
-			let is_changed = before && after
-				? before.is_removed != after.is_removed
-					|| state_diff_fis(before, after).length > 0
-				: before != after
-			if (is_changed)
-				entry.push(change)
-		}
-		history_rows = null
-		if (!entry.length)
-			return
-		if (is_insert)
-			entry.is_insert = true
-		undo_stack.push(entry)
-		redo_stack.length = 0
-	}
-
-	// -> the cell's input value in a row state, undefined for an unset cell.
-	function state_input_val(state, col) {
-		return Object.hasOwn(state.edits, col) ? state.edits[col]
-			: state.vals[col]
-	}
-
-	// -> [fi, ...]: the columns whose input values differ between the states.
-	function state_diff_fis(state1, state2) {
-		let fis = []
-		for (let field of rowset_fields)
-			if (state_input_val(state1, field.name)
-				!== state_input_val(state2, field.name))
-				fis.push(field.fi)
-		return fis
-	}
-
-	// Create a dropped row again from its state. -> its slot.
-	function add_dropped_row(row, state) {
-		let ri = add_recorded_row(state)
-		set_recorded_edits(ri, state.edits)
-		update_invalid(ri)
-		set_history_row_ri(row, ri)
-		return ri
-	}
-
-	// Redo the entry, or undo it. For each row, write only what differs
-	// between its two states, over whatever the row holds now.
-	function restore_entry(entry, redo) {
-		// drop the rows that the entry takes out, unless saved since.
-		let drop_ris = [] // rows to drop
-		for (let {row, before, after} of entry) {
-			if (redo ? after : before)
-				continue
-			let ri = history_ri(row)
-			if (ri != null && e.row_flags[ri] & ROW_NEW)
-				drop_ris.push(ri)
-		}
-		if (drop_ris.length)
-			e.remove_rows(drop_ris, 'delete', {refocus: true})
-
-		// Ungroup before restoring a grouping column, or any cell of a grouped
-		// tree nav: can_set_group_cols() refuses grouping in those cases.
-		if (e.is_grouped) {
-			let want_ungroup = false
-			for (let {row, before, after} of entry) {
-				if (want_ungroup)
-					break
-				if (!before || !after || history_ri(row) == null)
-					continue
-				for (let fi of state_diff_fis(before, after))
-					if (e.can_be_tree || group_fis.has(fi))
-						want_ungroup = true
-			}
-			if (want_ungroup)
-				e.set_group_by(null)
-		}
-
-		// restore the cells and the deletion marks of the rows that exist in
-		// both states, and collect the dropped rows to create again.
-		let created_rows = [] // [[i, row, state], ...]: rows to create again
-		let place_ris = [] // rows with a restored pos or parent_id
-		let shown_ris = [] // restored rows to keep visible
-		let is_restored = false // a cell or a deletion mark was restored
-		for (let {row, before, after} of entry) {
-			let state0 = redo ? before : after // the state to restore from
-			let state1 = redo ? after : before // the state to restore
-			if (!state1)
-				continue
-			let ri = history_ri(row)
-			if (!state0) {
-				if (ri == null)
-					created_rows.push([state1.i, row, state1])
-				continue
-			}
-			// a row that is gone was unloaded or removed by app code: skip it.
-			if (ri == null)
-				continue
-			let fis = state_diff_fis(state0, state1)
-
-			// Skip a parent_id that would put the row under itself: the tree
-			// walk from the roots would drop both rows.
-			if (e.can_be_tree && fis.includes(e.parent_field.fi)) {
-				let parent_id = state_input_val(state1, e.parent_field.name)
-				let parent_ri = parent_id != null
-					? e.lookup(e.id_field.name, [parent_id]) ?? NONE : NONE
-				if (is_in_subtrees(parent_ri, [ri]))
-					continue
-			}
-
-			let is_placed = false // pos or parent_id restored
-			for (let fi of fis) {
-				let v = state_input_val(state1, e.all_fields[fi].name)
-				set_input_val(ri, fi, v)
-				if (fi == e.pos_field?.fi || fi == e.parent_field?.fi)
-					is_placed = true
-			}
-			if (fis.length) {
-				e.validate_row(ri)
-				shown_ris.push(ri)
-				is_restored = true
-			}
-			if (is_placed)
-				place_ris.push(ri)
-			if (state0.is_removed != state1.is_removed) {
-				if (state1.is_removed)
-					mark_row_removed(ri)
-				else
-					unmark_removed(ri)
-				is_restored = true
-			}
-		}
-
-		// Create the dropped rows again in increasing i, each before the row
-		// now at its i, or at the end.
-		created_rows.sort(([i1], [i2]) => i1 - i2)
-		let created_ris = [] // rows created again
-		for (let [i, row, state] of created_rows) {
-			let ri = add_dropped_row(row, state)
-			insert_ris(Uint32Array.of(ri), i < e.row_n ? e.sorted_ris[i] : null)
-			created_ris.push(ri)
-			place_ris.push(ri)
-			shown_ris.push(ri)
-		}
-		if (created_ris.length)
-			add_to_indexes(created_ris)
-
-		// place the rows by pos and parent_id, then update the rows shown.
-		if (place_ris.length) {
-			update_row_places(place_ris)
-			if (e.is_grouped)
-				regroup()
-		}
-		for (let ri of shown_ris)
-			expand_row_for_view(ri)
-		if (is_restored || created_ris.length)
-			update_tree_and_visible_ris()
-	}
-
-	function apply_history(from, to, redo) {
-		if (save_batch || has_failed_save)
-			return false
-		e.exit_edit()
-		let entry = from.pop()
-		if (!entry)
-			return false
-		restore_entry(entry, redo)
-		to.push(entry)
-		return true
-	}
-
-	// If the last undo entry inserted exactly the rows of ris and they have
-	// no edits since, undo that insert and discard it, so that the insert
-	// and the removal leave nothing behind. -> true if undone.
-	function undo_inserted_rows(ris) {
-		if (save_batch || has_failed_save)
-			return false
-		let entry = undo_stack[undo_stack.length - 1]
-		if (!entry?.is_insert)
-			return false
-		let n = 0 // inserted rows
-		for (let {row, before} of entry) {
-			// a row with a before state is a sibling renumbered by place_pos().
-			if (before)
-				continue
-			let ri = history_ri(row)
-			if (!ris.includes(ri) || e.is_row_edited(ri))
-				return false
-			n++
-		}
-		if (n != ris.length)
-			return false
-		undo_stack.pop()
-		restore_entry(entry, false)
-		return true
-	}
-
-	e.undo = function() {
-		return apply_history(undo_stack, redo_stack, false)
-	}
-
-	e.redo = function() {
-		return apply_history(redo_stack, undo_stack, true)
-	}
-
 	// store the parsed value when parsing succeeds, or keep the typed text
 	// when it fails. Clear the edit if the value equals the server value.
 	function set_cell_val_only(ri, fi, v, ev) {
@@ -3655,14 +3336,8 @@ ui.nav = function(id, opt) {
 	}
 
 	e.set_cell_val = function(ri, fi, v, ev) {
-		// exit_edit() records the editor's typing as one change.
-		let is_edit = !!ev?.input && e.editing
-			&& ri == e.focused_ri && fi == e.focused_fi
-		let is_entry = !!ev?.input && !is_edit && open_history()
 		if (set_cell_val_only(ri, fi, v, ev))
 			e.validate_row(ri)
-		if (is_entry)
-			push_history()
 	}
 
 	// Write a pos or parent_id cell during a move, without the edit
@@ -3670,8 +3345,6 @@ ui.nav = function(id, opt) {
 	// storage for new rows and store an edit for saved rows.
 	function write_cell(ri, fi, v, is_indexed = true) {
 		if (e.row_flags[ri] & ROW_NEW) {
-			if (history_rows)
-				record_history_row(ri)
 			let field = e.all_fields[fi]
 			field.col_storage.set(e.col_vals[fi], ri, v)
 			set_cell_bit(e.unset_mask, ri, fi, false)
@@ -3706,26 +3379,22 @@ ui.nav = function(id, opt) {
 		return is_moved
 	}
 
-	e.revert_cell = function(ri, fi, ev) {
+	e.revert_cell = function(ri, fi) {
 		if (!cell_bit(e.modified_mask, ri, fi))
 			return
 		e.exit_edit()
-		let is_entry = !!ev?.input && open_history()
 		let is_moved = revert_cell_val(ri, fi)
 		update_invalid(ri)
 		if (is_moved) {
 			update_row_places([ri])
 			update_tree_and_visible_ris()
 		}
-		if (is_entry)
-			push_history()
 	}
 
 	// drop a new row, or restore the server values of a saved row.
 	// mark a new row while its save is pending or a failed save is unresolved.
-	e.revert_row = function(ri, ev) {
+	e.revert_row = function(ri) {
 		e.exit_edit()
-		let is_entry = !!ev?.input && open_history()
 		if (e.row_flags[ri] & ROW_NEW) {
 			let new_ris = [] // the row, if it can be dropped
 			mark_removed(ri, new_ris, false)
@@ -3737,15 +3406,12 @@ ui.nav = function(id, opt) {
 			update_row_places([ri])
 			update_tree_and_visible_ris()
 		}
-		if (is_entry)
-			push_history()
 	}
 
 	// drop new rows, unmark rows marked for deletion, and revert edited cells.
 	// mark new rows while their save is pending or a failed save is unresolved.
-	e.revert_changes = function(ev) {
+	e.revert_changes = function() {
 		e.exit_edit()
-		let is_entry = !!ev?.input && open_history()
 		let new_ris = [] // new rows, dropped in one pass at the end
 		let moved_ris = [] // rows whose pos or parent_id was reverted
 
@@ -3776,8 +3442,6 @@ ui.nav = function(id, opt) {
 			e.input_vals = [] // edited values by fi, then ri
 			e.cell_errors = [] // cell errors by fi, then ri
 		}
-		if (is_entry)
-			push_history()
 	}
 
 	// Set selected cells to null, with the same edit restrictions as
@@ -3785,27 +3449,47 @@ ui.nav = function(id, opt) {
 	// Validate each modified row once, after setting its cells.
 	e.set_null_selected_cells = function(ev) {
 		e.exit_edit()
-		let is_entry = !!ev?.input && open_history()
-		let word_n = e.mask_word_n
-		let sel_mask = e.sel_mask
 		e.each_selected_row(ri => {
 			let is_modified = false
-			for (let w = 0; w < word_n; w++) {
-				// selection bits for visible fields in this word
-				let bits = sel_mask[ri * word_n + w] & visible_fields_mask[w]
-				// Find the column for the lowest set bit, then clear that bit.
-				while (bits) {
-					let fi = w * 32 + 31 - Math.clz32(bits & -bits)
-					if (set_cell_val_only(ri, fi, null, ev))
-						is_modified = true
-					bits &= bits - 1
-				}
+			for (let field of e.visible_fields) {
+				let fi = field.fi
+				if (!cell_bit(e.sel_mask, ri, fi))
+					continue
+				if (set_cell_val_only(ri, fi, null, ev))
+					is_modified = true
 			}
 			if (is_modified)
 				e.validate_row(ri)
 		})
-		if (is_entry)
-			push_history()
+	}
+
+	// Revert selected edited cells. Revert only visible fields, even in
+	// row-select mode.
+	e.revert_selected_cells = function() {
+		e.exit_edit()
+		let moved_ris = [] // rows whose pos or parent_id was reverted
+		e.each_selected_row(ri => {
+			let is_reverted = false
+			let is_moved = false
+			for (let field of e.visible_fields) {
+				let fi = field.fi
+				if (!cell_bit(e.sel_mask, ri, fi))
+					continue
+				if (!cell_bit(e.modified_mask, ri, fi))
+					continue
+				if (revert_cell_val(ri, fi))
+					is_moved = true
+				is_reverted = true
+			}
+			if (is_reverted)
+				update_invalid(ri)
+			if (is_moved)
+				moved_ris.push(ri)
+		})
+		if (moved_ris.length) {
+			update_row_places(moved_ris)
+			update_tree_and_visible_ris()
+		}
 	}
 
 	/// clipboard -------------------------------------------------------------
@@ -3959,7 +3643,6 @@ ui.nav = function(id, opt) {
 		if (vfi0 == null || vri0 == null || vri0 == NONE)
 			return
 		e.exit_edit()
-		open_history()
 		let rows = is_grid_cells ? grid_paste_rows(data, vfi0)
 			: text_paste_rows(text, vfi0)
 		let ev = {input: e}
@@ -3984,7 +3667,6 @@ ui.nav = function(id, opt) {
 			if (sel_ris.length > 1) {
 				for (let ri of sel_ris)
 					paste_row(ri, rows[0][1])
-				push_history()
 				return
 			}
 		}
@@ -4014,7 +3696,6 @@ ui.nav = function(id, opt) {
 			for (let i = 0; i < ris.length; i++)
 				paste_row(ris[i], overflow[i])
 		}
-		push_history()
 	}
 
 	/// editing policy --------------------------------------------------------
@@ -4314,7 +3995,6 @@ ui.nav = function(id, opt) {
 		}
 		let was_editing = e.editing
 		e.exit_edit()
-		let is_entry = !!ev?.input && open_history()
 
 		// take a slot for each new row and fill in its cells.
 		let parent_id = tree_parent_ri != NONE
@@ -4342,11 +4022,6 @@ ui.nav = function(id, opt) {
 			}
 			e.row_flags[ri] = ROW_NEW | ROW_PASS | ROW_PINNED
 			e.parent_ri[ri] = parent_ri
-			if (history_rows)
-				history_rows.set(ri, {
-					row: history_row(ri),
-					before: null,
-				})
 
 			// Write parent_id so that the server and set_tree_parents() can read
 			// the row's parent.
@@ -4374,8 +4049,6 @@ ui.nav = function(id, opt) {
 			place_pos(base_i, k, true)
 		add_to_indexes(ris)
 		update_tree_and_visible_ris()
-		if (is_entry)
-			push_history(true)
 
 		// With ev.focus_it, focus the first new row in the same field, and keep
 		// editing if the user was editing.
@@ -4530,18 +4203,11 @@ ui.nav = function(id, opt) {
 		if (parent_ri != NONE) {
 			if (e.row_flags[parent_ri] & ROW_NEW)
 				return false
-			if (is_in_subtrees(parent_ri, ris))
-				return false
+			for (let p = parent_ri; p != NONE; p = e.parent_ri[p])
+				if (ris.includes(p))
+					return false
 		}
 		return true
-	}
-
-	// -> true if ri is one of ris or one of their descendants.
-	function is_in_subtrees(ri, ris) {
-		for (let p = ri; p != NONE; p = e.parent_ri[p])
-			if (ris.includes(p))
-				return true
-		return false
 	}
 
 	// Allow the user to move sibling rows with their descendants only while
@@ -4586,7 +4252,6 @@ ui.nav = function(id, opt) {
 		if (!can_move)
 			return false
 		e.exit_edit()
-		let is_entry = !!ev?.input && open_history()
 
 		// take the rows out of the stored order.
 		let k = ris.length
@@ -4616,8 +4281,6 @@ ui.nav = function(id, opt) {
 		if (e.pos_field)
 			place_pos(i, k)
 		update_tree_and_visible_ris(false)
-		if (is_entry)
-			push_history()
 		return true
 	}
 
@@ -4631,20 +4294,6 @@ ui.nav = function(id, opt) {
 		let is_dropped = new Uint8Array(cap) // 1: row being dropped
 		for (let ri of ris)
 			is_dropped[ri] = 1
-		if (e.editing && is_dropped[e.focused_ri])
-			e.exit_edit()
-
-		// record the rows with their index in sorted_ris, to create them again.
-		if (history_rows)
-			for (let i = 0; i < e.row_n; i++) {
-				let ri = e.sorted_ris[i]
-				if (!is_dropped[ri])
-					continue
-				let before = record_history_row(ri).before
-				if (before)
-					before.i = i
-			}
-
 		let row_n = compact_list(e.base_ris, e.row_n, is_dropped)
 		if (e.sorted_ris != e.base_ris)
 			compact_list(e.sorted_ris, e.row_n, is_dropped)
@@ -4658,11 +4307,6 @@ ui.nav = function(id, opt) {
 		for (let ri of ris)
 			if (is_dropped[ri]) {
 				is_dropped[ri] = 0
-				let history_row = history_new_rows.get(ri)
-				if (history_row) {
-					history_row.ri = null
-					history_new_rows.delete(ri)
-				}
 				free_slot(ri)
 			}
 		if (e.is_grouped)
@@ -4682,22 +4326,14 @@ ui.nav = function(id, opt) {
 		if (flags & ROW_NEW && !save_batch?.ris.has(ri) && !has_failed_save) {
 			new_ris.push(ri)
 		} else {
-			mark_row_removed(ri)
+			let was_modified = is_row_modified(ri)
+			set_bits(e.row_flags, ri, ROW_REMOVED, true)
+			update_modified_n(ri, was_modified)
 		}
 		return true
 	}
 
-	function mark_row_removed(ri) {
-		if (history_rows)
-			record_history_row(ri)
-		let was_modified = is_row_modified(ri)
-		set_bits(e.row_flags, ri, ROW_REMOVED, true)
-		update_modified_n(ri, was_modified)
-	}
-
 	function unmark_removed(ri) {
-		if (history_rows)
-			record_history_row(ri)
 		let was_modified = is_row_modified(ri)
 		set_bits(e.row_flags, ri, ROW_REMOVED, false)
 		update_modified_n(ri, was_modified)
@@ -4760,10 +4396,8 @@ ui.nav = function(id, opt) {
 	// dropped, focus the row now at the first dropped row's position.
 	e.remove_rows = function(ris, op, ev) {
 		let has_parents = e.is_tree || e.is_grouped
-		let is_entry = false // this call opened the undo entry
 		if (op == 'undelete') {
 			e.exit_edit()
-			is_entry = !!ev?.input && open_history()
 			for (let ri of ris)
 				if (has_parents)
 					unmark_subtree_removed(ri)
@@ -4771,9 +4405,6 @@ ui.nav = function(id, opt) {
 					unmark_removed(ri)
 		} else {
 			e.exit_edit()
-			if (ev?.input && undo_inserted_rows(ris))
-				return
-			is_entry = !!ev?.input && open_history()
 			let had_focus = e.focused_ri != null
 			let top_vri = 1/0 // first removed row's position in visible_ris
 			for (let ri of ris)
@@ -4803,8 +4434,6 @@ ui.nav = function(id, opt) {
 					e.move_focus(ri, true, -0, 0)
 			}
 		}
-		if (is_entry)
-			push_history()
 	}
 
 	// Undo deletion marks on selected rows. Return false if none were marked.
@@ -4953,11 +4582,6 @@ ui.nav = function(id, opt) {
 				// of a previously unset cell.
 				clear_edit_if_same(ri, fi)
 			}
-		}
-		let history_row = history_new_rows.get(ri)
-		if (history_row) {
-			history_new_rows.delete(ri)
-			set_history_row_ri(history_row, ri)
 		}
 		return is_moved
 	}
@@ -5567,66 +5191,36 @@ ui.nav = function(id, opt) {
 		return e.pk_fields.map(field => e.cell_input_val(ri, field.fi))
 	}
 
-	function loaded_row_pk(ri) {
-		return e.pk_fields.map(field => col_val(ri, field.fi))
-	}
-
 	// Return the pending changes as plain JSON, by pk and column name:
 	//   {rows: [{pk: [v1, ...], is_new, is_removed, vals: {col: v},
 	//     edits: {col: v}}, ...]}
 	// vals holds the set column values: a new row's own values, or the server
 	// values of a saved row.
-	function get_edit_state(state_history_rows) {
+	e.get_edit_state = function() {
 		let rows = []
 		for (let i = 0; i < e.row_n; i++) {
 			let ri = e.base_ris[i]
 			if (!is_row_modified(ri))
 				continue
-			let row = edit_state_row(ri)
-			rows.push(row)
-			if (state_history_rows) {
-				let history_row = history_new_rows.get(ri)
-				if (history_row)
-					state_history_rows.set(row, history_row)
+			let vals = {} // set column values, by col
+			let edits = {} // edited values, by col
+			for (let field of rowset_fields) {
+				let fi = field.fi
+				if (!cell_bit(e.unset_mask, ri, fi))
+					vals[field.name] = col_val(ri, fi)
+				if (cell_bit(e.modified_mask, ri, fi))
+					edits[field.name] = e.input_vals[fi][ri]
 			}
+			let flags = e.row_flags[ri]
+			rows.push({
+				pk: row_pk(ri),
+				is_new: !!(flags & ROW_NEW),
+				is_removed: !!(flags & ROW_REMOVED),
+				vals: vals,
+				edits: edits,
+			})
 		}
 		return {rows: rows}
-	}
-
-	e.get_edit_state = function() {
-		return get_edit_state()
-	}
-
-	// -> {pk, is_new, is_removed, vals, edits}: the row of get_edit_state().
-	function edit_state_row(ri) {
-		let vals = {} // set column values, by col
-		let edits = {} // edited values, by col
-		for (let field of rowset_fields) {
-			let fi = field.fi
-			if (!cell_bit(e.unset_mask, ri, fi))
-				vals[field.name] = col_val(ri, fi)
-			if (cell_bit(e.modified_mask, ri, fi))
-				edits[field.name] = e.input_vals[fi][ri]
-		}
-		let flags = e.row_flags[ri]
-		return {
-			pk: row_pk(ri),
-			is_new: !!(flags & ROW_NEW),
-			is_removed: !!(flags & ROW_REMOVED),
-			vals: vals,
-			edits: edits,
-		}
-	}
-
-	// Write the recorded edits {col: v} into the row and check them.
-	function set_recorded_edits(ri, edits) {
-		for (let col in edits) {
-			let field = e.all_fields_map[col]
-			set_input_val(ri, field.fi, edits[col])
-			// an edit equal to the server value is gone: nothing to check.
-			if (cell_bit(e.modified_mask, ri, field.fi))
-				set_cell_errors(ri, field.fi, validate_cell(field, edits[col]))
-		}
 	}
 
 	// Add a recorded row that the server didn't return, with its recorded
@@ -5655,7 +5249,7 @@ ui.nav = function(id, opt) {
 	//     because it doesn't match the params.
 	//   new row not found: add it again, unless it is marked for deletion,
 	//     because then its insert never committed.
-	function replay_edit_state(edit_state, state_history_rows) {
+	function replay_edit_state(edit_state) {
 		let added_ris = [] // recorded rows added again
 		for (let row of edit_state.rows) {
 			let ri = e.lookup(e.pk, row.pk)
@@ -5669,12 +5263,18 @@ ui.nav = function(id, opt) {
 				ri = add_recorded_row(row)
 				added_ris.push(ri)
 			}
-			let history_row = state_history_rows?.get(row)
-			if (history_row)
-				set_history_row_ri(history_row, ri)
-			set_recorded_edits(ri, edits)
-			if (row.is_removed)
-				mark_row_removed(ri)
+			for (let col in edits) {
+				let field = e.all_fields_map[col]
+				set_input_val(ri, field.fi, edits[col])
+				// an edit equal to the server value is gone: nothing to check.
+				if (cell_bit(e.modified_mask, ri, field.fi))
+					set_cell_errors(ri, field.fi, validate_cell(field, edits[col]))
+			}
+			if (row.is_removed) {
+				let was_modified = is_row_modified(ri)
+				set_bits(e.row_flags, ri, ROW_REMOVED, true)
+				update_modified_n(ri, was_modified)
+			}
 			update_invalid(ri)
 		}
 
@@ -5730,8 +5330,7 @@ ui.nav = function(id, opt) {
 		if (!src_col_vals)
 			return
 		client_rowset = is_server_rowset ? null : rs
-		let state_history_rows = history_new_rows.size ? map() : null
-		let edit_state = get_edit_state(state_history_rows)
+		let edit_state = e.get_edit_state()
 		// collapse flags on data rows matter only in a nav that can be a tree.
 		let old_rows = null // rows before the reload, for restore_tree_flags()
 		if (e.can_be_tree) {
@@ -5746,7 +5345,7 @@ ui.nav = function(id, opt) {
 		rowset_tree_col = rs.tree_col
 		e.can_load_changed_rows = rs.can_load_changed_rows ?? false
 		txn_id = rs.txn_id ?? null
-		load_rows(src_col_vals, edit_state, old_rows, state_history_rows)
+		load_rows(src_col_vals, edit_state, old_rows)
 	}
 
 	/// partial loading -------------------------------------------------------
@@ -5982,8 +5581,6 @@ ui.nav = function(id, opt) {
 		// init: from here on, no more returns.
 
 		e.exit_edit()
-		undo_stack.length = 0
-		redo_stack.length = 0
 		client_rowset = is_server_rowset ? null : rs
 		if (!is_server_rowset)
 			e.loaded = true
@@ -6108,7 +5705,7 @@ ui.nav = function(id, opt) {
 	// load rows from src_col_vals and re-apply filters, order_by, group_by,
 	// cols, flat mode, edit state, collapsed and children loaded flags.
 	// resets focus, selection, quicksearch.
-	function load_rows(src_col_vals, edit_state, old_rows, state_history_rows) {
+	function load_rows(src_col_vals, edit_state, old_rows) {
 		e.exit_edit()
 		e.ready = false
 		e.row_n = src_col_vals[0].length
@@ -6170,11 +5767,8 @@ ui.nav = function(id, opt) {
 		e.group_ris = new Uint32Array(0)
 		group_fis = new Set()
 
-		for (let row of history_new_rows.values())
-			row.ri = null
-		history_new_rows.clear()
 		if (edit_state)
-			replay_edit_state(edit_state, state_history_rows)
+			replay_edit_state(edit_state)
 
 		if (e.can_be_tree)
 			set_tree_parents()

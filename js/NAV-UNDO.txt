@@ -1,0 +1,409 @@
+NAV UNDO/REDO -- design plan (2026-11-29)
+==============================================================================
+
+Undo and redo of the user's pending changes in ui_nav.js: cell edits,
+pastes, set-null, reverts, row inserts, deletes, undeletes and moves, with
+undo groups for edit sessions (grid editor, row form, bound inputs).
+
+
+STATE OF THE CODE --------------------------------------------------------------
+
+	staged     first rewrite: cell edits only, with a stale check at undo time
+	           (see REJECTED DESIGNS 2), plus Cosmin's paste rework (paste into
+	           selected rows, insert rows for overflow).
+	unstaged   third rewrite in www/ui_nav.js: whole-row snapshot entries and
+	           the grid editor's edit0 session (see REJECTED DESIGNS 4 and 5).
+	           To be replaced by this plan. Parts listed under CODE / Kept stay.
+	           www/ui_grid.js, www/ui.js: ev arguments on the reverts, grid
+	           ctrl+Z/ctrl+Y, ctrl+Insert fix; Cosmin's text_align and delete
+	           toggle changes (his, unrelated).
+	untracked  tests/ui_nav_undo_test.mjs: cells, inserts, new and saved row
+	           deletes, undeletes, insert-remove pairs, saved inserts, saves,
+	           reverts, edit sessions, pastes, moves with and without a pos
+	           column. Expectations change where this plan changes behavior;
+	           groups need new cases.
+
+
+SETTLED DECISIONS --------------------------------------------------------------
+
+	- ctrl+Z always undoes the user's last action. No stuck undo (an entry
+	  refused and kept for later) and no skipping to the next entry: users
+	  read both as lost history. No stale check.
+	- Restore writes only the recorded changes, over whatever is there now
+	  (like collaborative editors, which undo only the user's own changes).
+	  Unrecorded changes to other cells of the row are kept.
+	- Undo after a save turns the saved values back into pending edits.
+	- Undo of an insert after the row was saved does nothing for that row
+	  (conceded: marking it needed a mark/unmark branch, a children check
+	  and a redo rule). The user deletes it explicitly.
+	- Undelete is undoable.
+	- Removing an untouched row whose insert is the last undo entry (arrow
+	  up on the last row, escape, delete) undoes that insert and discards it:
+	  the insert/remove pair leaves no history. The entry is known to be an
+	  insert because insert_rows() marks it (is_insert).
+	- When undo or redo drops the focused row, the row now at its position
+	  gets focus, as remove_rows() does with ev.refocus.
+	- A row created again goes back at its old index in sorted_ris, or at
+	  the end if fewer rows are left. With a pos column or in a tree, its
+	  own pos and parent_id place it. Conceded: after a re-sort, reload or
+	  merge between the delete and the undo, the row lands next to
+	  different rows (placing it before the row that followed it needed
+	  next_row, next_kept_ris and insert_runs).
+	- Moves are recorded as pos and parent_id cells. Without a pos column,
+	  undo restores only parent_id, not the sibling order (conceded: that
+	  order isn't saved to the server, and no UI moves rows yet).
+	- Reverts are commands: revert_cell, revert_row and revert_changes take
+	  ev, and user calls pass {input}. Menu Revert cell, menu Revert all and
+	  Escape on a grid cell outside editing are undoable reverts. Rule: fix
+	  the API when it unblocks the implementation, never compensate.
+	- A cancel is not undoable: it ends an undo group and undoes it (see
+	  UNDO GROUPS).
+	- The history is cleared on load() and by the nav editor's ctrl+R
+	  (revert all, then reload).
+	- A row whose undo can't be applied safely is skipped and the rest of
+	  the entry is restored: the row is gone or unloaded, its insert was
+	  saved since, or restoring its parent_id would create a cycle. The
+	  entry moves to the redo stack even if none of its rows could be
+	  restored.
+	- An undo that restores an edit on a grouping column, or any edit in a
+	  grouped tree nav, ungroups first: can_set_group_cols() refuses grouping
+	  in those cases, and the nav never hides an edited cell.
+	- Undo stays refused after a failed save until the fetch settles it
+	  (has_failed_save): the server may have inserted the row, and the fetch
+	  turns it into the saved row only if it committed.
+	- Row form: one undo group per row. Prev / Next commit the row's group
+	  and open one for the next row. Save commits the group and closes the
+	  form; it no longer calls e.save(). Cancel cancels the group (only the
+	  changes made in the form are undone) and closes the form. Escape in an
+	  input of the form acts as the form's Cancel.
+	- A bound ui.nav_input outside the row form has its own group, from
+	  focus in to focus out; Escape in it cancels that group. The nav editor
+	  works the same way.
+	- Cosmin accepts losing behavior where undo would be too complicated
+	  or not worth it. Conceded so far: the three "conceded" items above.
+	  Not worth conceding: history across reloads (detail navs reload on
+	  every master change) and the cycle check (rows would vanish).
+
+
+ROOT CAUSE OF THE EARLIER DESIGNS ----------------------------------------------
+
+The changes were recorded at the wrong level three times:
+	1. per user operation (set_cell_val, paste, insert_rows, ...): writes on
+	   other paths (revert, set-null) went unseen, and every clear point,
+	   stale check, blocked state and change kind compensated for them.
+	2. at the primitives, but as whole-row snapshots: a one-cell change
+	   cost whole rows, finding it took a diff, and an edit session needed
+	   its own state (edit0) because snapshots across frames would record
+	   merges as typing.
+	3. groups built on top of snapshot entries: one entry per keystroke,
+	   and joining them needed per-cell patching against merges.
+The primitives that write pending state know exactly what changed: a cell
+and its value before and after, a deletion mark, a row created or dropped.
+Record that, while a user operation runs. A group then is an entry kept
+open across user operations: recording "the first before, the latest
+after" already joins them.
+
+
+STATE --------------------------------------------------------------------------
+
+	undo_stack        [entry, ...]: entries to undo, last on top
+	redo_stack        [entry, ...]: undone entries, last on top
+	history_new_rows  {ri -> history row}: new rows' identity (see KEPT)
+	history_rows      {ri -> change}: the entry that the running user
+	                  operation records into, or null when none runs
+	undo_group        {ri -> change}: the open group's entry, or null
+
+An entry is a list of changes, with is_insert set by insert_rows():
+	change = {
+		row,        history row: {pk} for a saved row, {ri} for a new row
+		cells,      {fi -> {before, after}}: input values, undefined for an
+		            unset cell (unset and null differ)
+		removed,    {before, after}: the deletion mark, if it changed
+		created,    the row's state after the entry, with i, if the entry
+		            created the row
+		dropped,    the row's state before the drop, with i, if the entry
+		            dropped the row
+	}
+A row state is the edit_state_row() shape {pk, is_new, is_removed, vals,
+edits}; i is the row's index in sorted_ris. Only created and dropped rows
+keep a state.
+
+
+RECORDING ----------------------------------------------------------------------
+
+While history_rows is set, each primitive records what it writes:
+
+	set_input_val                cell: before = the input value before the
+	                             first write, after = the value written
+	write_cell, new-row branch   cell, the same (new rows' pos, parent_id,
+	                             reserved ids)
+	mark_row_removed,            removed: before = the mark before the first
+	unmark_removed               change, after = the mark set
+	insert_rows                  created (state taken at push)
+	drop_rows                    dropped: the row's state and its index i,
+	                             before freeing the slot
+
+The cells of a row created in the same entry are not recorded: its created
+state holds them. A row created and dropped in the same entry leaves no
+change. Moves need no hook of their own: move_rows writes pos and
+parent_id through write_cell and set_input_val.
+
+User operations set history_rows when they start and push when they
+return. Nested calls record into the outer entry (paste -> insert_rows,
+revert_changes -> remove_rows undelete):
+	set_cell_val with ev.input
+	paste_cells, set_null_selected_cells
+	insert_rows, remove_rows (delete and undelete), move_rows
+	revert_cell, revert_row, revert_changes with ev.input
+Undo, reloads, merges and saves set no history_rows: their writes are not
+recorded.
+
+Push, when the outer operation returns: take the created rows' states,
+with i (one walk of sorted_ris for all of them). Drop cells and marks whose
+before equals their after, and changes left empty. Then:
+	- with a group open: history_rows stays the group's entry; nothing is
+	  pushed.
+	- otherwise: push the entry if it isn't empty and clear the redo stack.
+
+
+UNDO GROUPS --------------------------------------------------------------------
+
+A group is an entry kept open across user operations, from the start of an
+edit session to its end. Each user operation inside it records into the
+group's entry instead of a new one, so a cell keeps its value from before
+the group and takes the latest value written. Only user operations record,
+so merges and reloads during the group stay out of it.
+
+	e.open_undo_group()     -> false if a group is open: the caller then
+	                        doesn't own it and must not end it
+	e.commit_undo_group()   push the group's entry if it isn't empty,
+	                        clearing the redo stack; close the group
+	e.cancel_undo_group()   restore the group's entry (undo) and discard
+	                        it; close the group. The redo stack is kept.
+
+Owners:
+	grid editor        enter_edit() opens, exit_edit() commits, or cancels
+	                   with ev.cancel
+	row form           opening the form and Prev / Next open; Save and Prev
+	                   / Next commit; Cancel cancels
+	bound ui.nav_input focus in opens, focus out commits (ui.focus_inside()
+	                   of the previous frame), Escape cancels. Inside the row
+	                   form the form owns the group: the input doesn't open
+	                   one, and its Escape reaches the form's Cancel (see
+	                   OPEN 2)
+	nav editor         as a bound ui.nav_input
+
+
+RESTORE (undo: target = before; redo: target = after) --------------------------
+
+No stale checks. Write only the recorded changes.
+
+Existence:
+	- undo of a creation (redo of a drop): drop the row if it is still new;
+	  skip it if it was saved since. Refocus as a user delete when the
+	  focused row is dropped.
+	- undo of a drop (redo of a creation): create the row again from its
+	  dropped (created) state, if missing (add_dropped_row).
+	- rows are created again in increasing i, each inserted with
+	  insert_ris() before the row now at i, or at the end when i >= row_n.
+	- A missing row whose existence the entry didn't change doesn't say
+	  what happened to it (unloaded by a master change, removed by app
+	  code): skip it, never create it again.
+
+Cells: write the target value through set_input_val(): new rows' column
+values too, so that unset and server values stay as they are. Restoring
+"no edit" instead would fail after a save: edit A to B, save, undo must
+write A as a pending edit, not keep the saved B. On undo, cells of a
+dropped row are written after it is created again. Validate the restored
+rows afterwards: set_input_val() doesn't.
+
+Deletion mark: set or clear it to the target.
+
+Places: restore pos and parent_id as cells. Before restoring a parent_id,
+check that the new parent isn't the row or one of its descendants (the
+walk shared with is_move_valid()); otherwise skip the row: after an
+unrecorded move or merge the old parent can be under the row, and a cycle
+drops both from the root-based tree walk. Without a pos column the sibling
+order isn't restored (conceded).
+
+Grouping: if the restored cells include a grouping column, or the nav is a
+grouped tree nav and any cell is restored, ungroup first.
+
+Then once: update_row_places() for the rows placed or created, regroup()
+if still grouped and rows were placed or created, stages 3-5.
+
+Refusals kept: while a save request is pending (save_batch), and after a
+failed save until the fetch settles it (has_failed_save).
+
+
+COSTS --------------------------------------------------------------------------
+
+	- No operation running: one null check per primitive call (reload
+	  replay calls set_input_val once per edit).
+	- Per user operation: one change per touched row, one {before, after}
+	  per touched cell, a row state per created or dropped row. A 1000-row
+	  paste into existing rows takes 1000 changes and their cells, no row
+	  states.
+	- Typing in a group: one map lookup and one value written per
+	  keystroke; an allocation only on a cell's first write in the group.
+	- Undo: the recorded cells and marks, validate_row() per restored row,
+	  then update_row_places(), regroup() when grouped and placed (rebuilds
+	  all groups) and stages 3-5, once. An entry that drops rows and changes
+	  others runs stages 3-5 twice (the drop goes through remove_rows()).
+	- Nothing per frame, except the focus check of each bound ui.nav_input.
+
+
+CODE ---------------------------------------------------------------------------
+
+Kept from the third rewrite:
+	row identity: history_row, history_ri, set_history_row_ri and the
+	  history_new_rows hooks in drop_rows, set_server_vals, get_edit_state,
+	  replay_edit_state, load_rows (with state_history_rows)
+	edit_state_row, set_recorded_edits, mark_row_removed, insert_ris,
+	  add_dropped_row, is_in_subtrees, loaded_row_pk
+	expand_row_for_view split, grid ctrl+Z/ctrl+Y keys, ctrl+Insert fix
+	open_history and the user operations' entry points, is_insert and the
+	  pair rule, restore_entry's drop phase, ungrouping, cycle check and
+	  placement
+	ev on the reverts and the grid's and ui.js's {input} on them
+
+Removed:
+	whole-row snapshots at first touch and at push, state_input_val,
+	  state_diff_fis
+	edit0, no_edit, cell_edit, the entry built in exit_edit(), the
+	  editor-cell branch in set_cell_val()
+	{input} on row form Cancel's revert_row and on the nav editor's ctrl+R
+	  revert_changes
+
+Rewritten:
+	record_history_row (cells, marks, created, dropped), push_history,
+	  restore_entry's cells and marks
+	enter_edit / exit_edit as a group owner
+
+Added:
+	undo_group, open_undo_group, commit_undo_group, cancel_undo_group
+	e.clear_history() for the nav editor's ctrl+R
+	row form group handling in ui_grid.js, ui.nav_input and nav editor
+	  group handling in ui.js
+
+Size estimate: about 300 lines of undo code against HEAD in ui_nav.js
+(the third rewrite: about 360), plus about 40 lines in ui_grid.js and
+ui.js. Stop and report if the rewrite heads clearly past it.
+
+
+REJECTED DESIGNS ---------------------------------------------------------------
+
+1. Cosmin's first version: recording per operation, clearing the history on
+   save, reverts and programmatic sets, discarding entries on row drops,
+   merges and reloads (with a requested-rows scan). Too big: invalidation
+   at every event.
+2. First rewrite: check at undo time that each cell still holds the
+   recorded value; discard stale entries and undo the next one. Rejected:
+   skipping to the next entry is unexpected, and entries refused while a
+   row is marked for deletion, a cell isn't editable (grouped-by column)
+   or rows can't move get stuck.
+3. Second rewrite: three change kinds (cells, status, place), each with its
+   own recorder in the user operations, stale check and restore. About 600
+   lines. Rejected for size. The current design also records cells, marks
+   and existence, but in the primitives, with one recorder each and no
+   stale checks; places are cells.
+4. Whole-row snapshots, first compared per row (an unrecorded change to one
+   cell discarded undo for the whole row), then kept with only the
+   differing fields written (third rewrite). Rejected: a one-cell change
+   costs whole rows, finding it takes a diff, and snapshots can't span
+   frames because merges would be recorded as typing.
+5. A separate session state for the grid editor (edit_change, then edit0):
+   it duplicated what the undo stack records, for one widget only.
+6. Groups as a mark on the undo stack, joining the entries above it at
+   commit: one entry per keystroke, and "first before, last after" per row
+   undoes merges made between keystrokes unless joined per cell.
+
+
+REVIEW OF THE RESTORE RULES (2026-11-29) ---------------------------------------
+
+A review of the first version of this plan found five gaps, all confirmed
+against the code and now in SETTLED DECISIONS and RESTORE:
+	1. restoring "no edit" loses the pre-save value: restore input values.
+	2. a whole-row snapshot at edit exit records merges as typing, and
+	   pushing on the first keystroke loses redo on cancel: record only what
+	   the user wrote, push at the end of the session (now: groups).
+	3. undoing a saved insert through remove_rows() marks merged children;
+	   restoring a parent_id can create a cycle: check for cycles, skip
+	   what can't be applied. (Undo of a saved insert was then conceded:
+	   it does nothing.)
+	4. a missing row doesn't say what happened to it: create rows again
+	   only for entries that changed existence.
+	5. restoring an edit on a grouping column breaks the grouping rules:
+	   ungroup first.
+
+
+USER ACTIONS -------------------------------------------------------------------
+
+	action                        call                          undo
+	----------------------------  ----------------------------  ------------
+	grid editor typing            set_cell_val (editing cell)   group
+	grid editor Escape            exit_edit {cancel}            group cancel
+	bool cell click, Space        do_cell_click                 entry
+	Delete (marked rows)          undelete_selected_rows        entry
+	Delete                        remove_rows delete            entry
+	ctrl+Delete, menu Set null    set_null_selected_cells       entry
+	Insert, ctrl+Insert, menu     insert_rows                   entry
+	arrow down on last row        insert_rows                   entry
+	arrow up / Escape on an       remove_rows (pair rule)       drops the
+	  untouched new row                                           insert entry
+	Escape, not editing           undelete_selected_rows, or    entry
+	                              revert_cell
+	paste                         paste_cells                   entry
+	menu Revert cell              revert_cell                   entry
+	menu Revert all               revert_changes                entry
+	row form open, Prev / Next    open_undo_group               group start
+	row form typing, code editor  set_cell_val                  group
+	row form Escape, Cancel       cancel_undo_group             group cancel
+	row form Save, Prev / Next    commit_undo_group             group end
+	bound ui.nav_input typing     set_cell_val                  group
+	bound ui.nav_input Escape     cancel_undo_group             group cancel
+	nav editor value              set_cell_val                  group
+	nav editor ctrl+R             revert_changes, clear_history none, history
+	                                                            cleared
+
+Answers to the questions of the first groups draft (Cosmin):
+	1. row form Cancel cancels the form's group.
+	2. one group per row.
+	3. Save commits the group, without e.save().
+	4. Escape outside editing reverts (undoable).
+	5. Escape in a row form input acts as the form's Cancel: the input's
+	   Escape handler takes the key before the form's cancel button, so it
+	   has to give the same result.
+	6. bound ui.nav_input groups: focus in to focus out; the same for the
+	   nav editor.
+	7. nav editor ctrl+R clears the undo and redo stacks.
+
+
+OPEN ---------------------------------------------------------------------------
+
+	1. User operations from outside an open group: with the row form open,
+	   the user clicks the grid and presses Delete. Recommended: the group
+	   is the focus session of its owner, so focus leaving the form commits
+	   it (as for a bound ui.nav_input); Prev / Next and Cancel are inside
+	   the form. Then an operation outside the group never records into it.
+	   Cost: Cancel after leaving the form and coming back cancels only the
+	   changes since coming back.
+
+	A: ok
+
+	2. How a row form input's Escape reaches the form's Cancel. ui.nav_input
+	   reverts the cell and captures Escape, so click_default_button() never
+	   clicks the form's cancel button. Recommended: ui.nav_input handles
+	   Escape only when it owns the open group; otherwise the key goes to
+	   the cancel button.
+
+
+
+	3. undo() and redo() while a group is open. Recommended: commit the
+	   group first, as they call exit_edit() first now.
+
+
+NOT RECORDED -------------------------------------------------------------------
+
+	Programmatic set_cell_val (no ev.input), reserve_ids, server merges and
+	reloads, save acks.
