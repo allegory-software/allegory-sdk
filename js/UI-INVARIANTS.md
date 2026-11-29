@@ -576,11 +576,11 @@ an already inserted new row, the nav invalidates cached indexes using the
 written column. It rebuilds each invalidated index on its next use. It
 preserves indexes using only other columns.
 
-Deleting. On Delete the grid marks the selected rows for deletion; on
-Escape it undeletes the marked rows among them. There is no toggle. The
-grid asks before deleting, counting the selected rows, except for a single
-new row. can_remove_row() decides for the user only; code that drives the
-nav is not checked.
+Deleting. If any selected row is marked for deletion, Delete undeletes
+the marked rows in the selection. Otherwise, Delete deletes the selected
+rows. Escape also undeletes the marked rows in the selection. The grid
+deletes rows without asking for confirmation. can_remove_row() decides
+for the user only; code that drives the nav is not checked.
 
 A record can be removed only if every record under it can be. When the user
 may not remove a record, the nav keeps that record's ancestors too.

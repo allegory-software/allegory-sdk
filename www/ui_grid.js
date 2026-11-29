@@ -172,7 +172,7 @@ function make_help_lines(horiz) {
 			? '\u2193 on last row: Add row'
 			: '\u2192 on last row: Add row',
 		'Ctrl+Insert: Insert a copy of the focused row',
-		'Delete: Delete the selected rows',
+		'Delete: Delete/undelete selected rows',
 		'',
 		'Copy & Paste',
 		'',
@@ -364,14 +364,8 @@ function init(id, e) {
 			}
 		if (!can_remove)
 			return false
-		let n = ris.length // selected row count
-		let is_one_new_row = n == 1 && e.is_new(ris[0]) // one unsaved row
-		if (is_one_new_row || confirm(S('delete_records_confirmation',
-				'Are you sure you want to delete {0:record:records}?', n))) {
-			e.remove_rows(ris, 'delete', {input: e, refocus: true})
-			return true
-		}
-		return false
+		e.remove_rows(ris, 'delete', {input: e, refocus: true})
+		return true
 	}
 
 	/// context menu ----------------------------------------------------------
@@ -571,7 +565,7 @@ function init(id, e) {
 				e.enter_edit()
 				break
 			case 'revert_cell':
-				e.revert_cell(ri, field.fi)
+				e.revert_cell(ri, field.fi, {input: e})
 				break
 			case 'select_all':
 				e.select_all_cells()
@@ -594,7 +588,7 @@ function init(id, e) {
 			case 'revert_all':
 				if (confirm(S('revert_changes_confirmation',
 						'Are you sure you want to revert all changes?')))
-					e.revert_changes()
+					e.revert_changes({input: e})
 				break
 			case 'stretch_cols':
 				e.stretch_cols = ui.state_of(menu_id, 'picked_checked')
@@ -815,7 +809,7 @@ function init(id, e) {
 				let focus_id = input.id+'.focus_group'
 				ui.code_edit_update_value(input.id)
 				if (ui.focus_inside(focus_id) && ui.keydown('escape')) {
-					e.revert_cell(ri, field.fi)
+					e.revert_cell(ri, field.fi, {input: e})
 					ui.capture_keys()
 				}
 				let value = ui.interaction_value(input.id)
@@ -849,7 +843,7 @@ function init(id, e) {
 			ui.sb(tab.id+'.inputs', 1, 'auto', 'auto')
 				ui.min_w(ui.em(20))
 				ui.pv(ui.sp1()) // make room for input shadow
-				ui.v_aligned(0, ui.sp2(), 'l', 't')
+				ui.v_aligned(0, ui.sp2(), 's', 't')
 					ui.h(0)
 						ui.min_w(ui.em(10))
 						ui.box()
@@ -861,7 +855,7 @@ function init(id, e) {
 							ui.text('', section.name || S('other', 'Other'))
 						}
 						for (let input of section.inputs)
-							ui.nav_input(input.id, input, 1, 'l')
+							ui.nav_input(input.id, input, 1, 's')
 					}
 				ui.end_v_aligned()
 			ui.end_sb()
@@ -929,7 +923,7 @@ function init(id, e) {
 			if (save)
 				e.save()
 			else
-				e.revert_row(e.focused_ri)
+				e.revert_row(e.focused_ri, {input: e})
 			row_form = null
 			ui.focus(id)
 		}
@@ -1570,12 +1564,20 @@ function init(id, e) {
 						? number_filter_help_lines : text_filter_help_lines)
 			let input_id = filter_box_id(field)
 			let filter_field = field.filter_field
+			let text_align
+			if (filter_field.control == 'input') {
+				text_align = 's'
+				if (filter_field.align == 'right')
+					text_align = 'sr'
+				else if (filter_field.align == 'center')
+					text_align = 'sc'
+			}
 			let focused = ui.focused(input_id)
 			let state = focused ? 'focused' : null
 			ui.bb(focused ? 'input' : 'bg0', state, 0, 'faint')
 			ui.ph(ui.em(0.5))
 			filter_field.build_input(input_id, field.filter,
-				{min_w: 0, min_h: cell_h, no_box: true},
+				{min_w: 0, min_h: cell_h, no_box: true, text_align},
 				filter_field.control)
 			if (ui.state_of(input_id, 'validation').failed && ui.focused(input_id)) {
 				ui.error_popup(input_id+'.error', cell_i)
@@ -1880,7 +1882,8 @@ function init(id, e) {
 				else if (align == 'center')
 					editor_opt.text_align = 'sc'
 				editor_opt.open = want_dropdown_open
-				field.build_input(editor_id, input_val, editor_opt, field.control)
+				field.build_input(editor_id, input_val ?? null,
+					editor_opt, field.control)
 				editor_text_id = ui.state_of(editor_id, 'text_id') ?? null
 				want_dropdown_open = false
 				if (want_editor_focus) {
@@ -2537,7 +2540,7 @@ function init(id, e) {
 				if (e.is_new(ri) && !e.is_row_edited(ri, true))
 					e.remove_rows([ri], 'delete', {input: e, refocus: true})
 				else
-					e.revert_cell(ri, field.fi)
+					e.revert_cell(ri, field.fi, {input: e})
 				return false
 			}
 		}
@@ -2547,7 +2550,7 @@ function init(id, e) {
 			let vals = null // add an empty row
 
 			if (ctrl && ri != null) { // copy the row without its primary key
-				let vals = []
+				vals = []
 				for (let fi = 0; fi < e.all_fields.length; fi++)
 					vals[fi] = e.cell_input_val(ri, fi)
 				for (let pk_field of e.pk_fields)
@@ -2572,11 +2575,10 @@ function init(id, e) {
 				return false
 			}
 
-			// delete: delete selected rows, asking first unless the selection
-			// is a single new row.
-			let ris = !ctrl && !e.editing ? selected_ris() : empty_array
-			if (ris.length) {
-				if (delete_rows(ris))
+			if (!ctrl && !e.editing) {
+				if (e.undelete_selected_rows({input: e}))
+					return false
+				if (delete_rows(selected_ris()))
 					return false
 			}
 
@@ -2621,7 +2623,16 @@ function init(id, e) {
 		}
 
 		if (!e.editing) {
-			if (ctrl && keydown('c')) {
+			if (!e.is_picker && ctrl && keydown('z')) {
+				if (shift)
+					e.redo()
+				else
+					e.undo()
+				return false
+			} else if (!e.is_picker && ctrl && keydown('y')) {
+				e.redo()
+				return false
+			} else if (ctrl && keydown('c')) {
 				copy_selected_cells()
 				return false
 			} else if (ctrl && keydown('x')) {

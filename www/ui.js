@@ -6659,17 +6659,7 @@ ui.select_text = function(id, i, len) {
 	set_text_selection(ui.state(id), i, len)
 }
 
-ui.text_selection = function(id, from_end, wanted) {
-	if (wanted) {
-		// the selection requested by ui.select_text(). un-clamped, so passing
-		// it on through a text too short for it doesn't shorten it.
-		let s = ui.state(id)
-		if (s.sel_i != null)
-			return [s.sel_i, s.sel_len]
-	}
-	// where the caret is now. `from_end` helps decide the direction.
-	let s = ui.state(id)
-	let n = (s.text ?? '').length
+function text_selection(s, n, from_end) {
 	let a = s.anchor ?? 0 // the end it was made from
 	let c = s.caret  ?? 0 // the end it was dragged to
 	let i1 = min(a, c)
@@ -6677,7 +6667,16 @@ ui.text_selection = function(id, from_end, wanted) {
 	return [(i1 != i2 ? c < a : from_end) ? i1 - n - 1 : i1, i2 - i1]
 }
 
-// the user moved the caret or typed: cancel the ui.select_text() request.
+ui.text_selection = function(id, from_end, wanted) {
+	let s = ui.state_of(id)
+	if (!s)
+		return [from_end ? -1 : 0, 0]
+	// pass the range through a text too short for it without shortening it.
+	if (wanted && s.sel_i != null)
+		return [s.sel_i, s.sel_len]
+	return text_selection(s, (s.text ?? '').length, from_end)
+}
+
 function forget_selection(s) {
 	s.sel_i = null
 	s.sel_len = null
@@ -6694,8 +6693,8 @@ function remember_select_all(input) {
 	s.sel_i = 0
 	s.sel_len = 1/0
 	s.sel_pending = false
-	input._ui_anchor = 0
-	input._ui_caret = input.value.length
+	s.anchor = 0
+	s.caret = input.value.length
 }
 
 function apply_select_text(input) {
@@ -6711,11 +6710,8 @@ function apply_select_text(input) {
 	// a negative i counts from the right, which is the end the selection was
 	// dragged towards, which is where the caret goes.
 	let backward = i >= 0
-	// this fires selectionchange event which must not be taken for a user
-	// event, so record the pair the way read_input_sel() will report it.
-	input._ui_anchor = backward ? i2 : i1
-	input._ui_caret  = backward ? i1 : i2
 	input.setSelectionRange(i1, i2, backward ? 'backward' : 'forward')
+	read_input_sel(s, input)
 }
 
 /// input DOM elements -------------------------------------------------------
@@ -6807,8 +6803,12 @@ function input_blur(ev) {
 // anchor = selection start, caret = selection end; equal = no selection.
 function read_input_sel(t, input) {
 	let backward = input.selectionDirection == 'backward'
-	t.anchor = backward ? input.selectionEnd   : input.selectionStart
-	t.caret  = backward ? input.selectionStart : input.selectionEnd
+	let anchor = backward ? input.selectionEnd   : input.selectionStart
+	let caret  = backward ? input.selectionStart : input.selectionEnd
+	let changed = anchor != t.anchor || caret != t.caret
+	t.anchor = anchor
+	t.caret = caret
+	return changed
 }
 
 function set_text_input_value(id, s, text) {
@@ -6823,22 +6823,43 @@ function set_text_input_value(id, s, text) {
 		ui.set_saved_value(id, input_value)
 }
 
-function input_text_changed() {
+function input_deletes_text(ev) {
+	return ev.inputType == 'deleteContentBackward'
+		|| ev.inputType == 'deleteContentForward'
+}
+
+function input_before_delete(ev) {
+	if (!input_deletes_text(ev))
+		return
+	let s = ui.state_of(this._ui_id)
+	if (!s) return
+	let changed = read_input_sel(s, this)
+	if (s.anchor == s.caret) {
+		forget_selection(s)
+		return
+	}
+	// Save the range for the next cell before the browser collapses it.
+	if (s.sel_i == null || changed)
+		[s.sel_i, s.sel_len] = text_selection(s, this.value.length)
+	else if (s.sel_len == 1/0)
+		s.sel_len = abs(s.anchor - s.caret)
+	s.sel_pending = false
+}
+
+function input_text_changed(ev) {
 	let s = ui.state_of(this._ui_id)
 	if (!s) return
 	set_text_input_value(this._ui_id, s, this.value)
 	read_input_sel(s, this)
-	forget_selection(s)
+	if (!input_deletes_text(ev))
+		forget_selection(s)
 	animate()
 }
 
 function input_selection_changed() {
 	let s = ui.state_of(this._ui_id)
 	if (!s) return
-	read_input_sel(s, this)
-	// setSelectionRange() fires selectionchange, so we need to suppress
-	// forget_selection() then.
-	if (s.anchor != this._ui_anchor || s.caret != this._ui_caret)
+	if (read_input_sel(s, this))
 		forget_selection(s)
 	animate()
 }
@@ -6963,6 +6984,8 @@ function input_create(id, input_type) {
 		input.classList.add('ui-input')
 		input.addEventListener('focus', remote ? remote_input_focus : input_focus)
 		input.addEventListener('blur' , remote ? remote_input_blur  : input_blur )
+		if (!remote)
+			input.addEventListener('beforeinput', input_before_delete)
 		input.addEventListener('input', remote
 			? remote_input_text_changed : input_text_changed)
 		screen.appendChild(input)
@@ -7034,9 +7057,15 @@ draw[CMD_TEXT] = function(a, i) {
 		) {
 			if (input.value != s) {
 				input.value = s
-				let backward = input.selectionDirection == 'backward'
-				input._ui_anchor = backward ? input.selectionEnd : input.selectionStart
-				input._ui_caret  = backward ? input.selectionStart : input.selectionEnd
+				if (input._ui_ss_ids) {
+					let backward = input.selectionDirection == 'backward'
+					input._ui_anchor = backward ? input.selectionEnd : input.selectionStart
+					input._ui_caret  = backward ? input.selectionStart : input.selectionEnd
+				} else {
+					let ts = ui.local_state(id)
+					if (ts)
+						read_input_sel(ts, input)
+				}
 			}
 			let anchor = ss_frame?.anchor
 			let caret  = ss_frame?.caret
@@ -11691,7 +11720,7 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 	if (ri != null) {
 		ui.state_of(id)
 		if (ui.focus_inside(focus_id) && ui.keydown('escape')) {
-			nav.revert_cell(ri, field.fi)
+			nav.revert_cell(ri, field.fi, {input: nav})
 			ui.capture_keys()
 		}
 		value = nav.cell_input_val(ri, field.fi)
@@ -11845,7 +11874,7 @@ function nav_editor_update(id, s) {
 	// ctrl+r: drop the edits and reload the nav. ui_grid.js captures it from
 	// the browser.
 	if (nav.ready && ui.focus_inside(id) && ui.keydown('ctrl r')) {
-		nav.revert_changes()
+		nav.revert_changes({input: nav})
 		let ri = nav.focused_ri
 		if (ri != null) {
 			let def = s.def
