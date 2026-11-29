@@ -205,9 +205,7 @@ end
 
 local function document_rowset(opt)
 	local tbl = opt.table
-	local schema = checkfound(db():atomic('any', function(tbl)
-		return db():table_schema(tbl)
-	end, tbl))
+	local schema = assert(db_schema.tables[tbl])
 	local detail = opt.detail == true
 	local row_label = opt.row_label
 	local cols = opt.cols
