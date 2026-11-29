@@ -12,7 +12,7 @@ const ui = window.ui
 const {
 	pr,
 	round, min, max, floor, ceil, abs, clamp,
-	array_move, assign, copy_to_clipboard, obj, empty_obj, empty_array,
+	array_move, assign, obj, empty_obj, empty_array,
 	noop, words,
 	S,
 } = glue
@@ -514,12 +514,6 @@ function init(id, e) {
 		menu_items = items
 	}
 
-	function copy_selected_cells() {
-		let text = e.copy_cells()
-		if (text != null)
-			copy_to_clipboard(text)
-	}
-
 	function update_menu_pick() {
 		let picked_item = ui.state_of(menu_id, 'picked_item')
 		if (!picked_item)
@@ -559,7 +553,7 @@ function init(id, e) {
 				e.showhide_field(menu_field, false, null, {input: e})
 				break
 			case 'copy_cells':
-				copy_selected_cells()
+				e.copy_cells()
 				break
 			case 'edit_cell':
 				e.enter_edit()
@@ -2623,14 +2617,11 @@ function init(id, e) {
 		}
 
 		if (!e.editing) {
-			if (ctrl && keydown('c')) {
-				copy_selected_cells()
-				return false
-			} else if (ctrl && keydown('x')) {
+			if (ctrl && keydown('x')) {
 
 				return false
 			} else if (!e.is_picker && keydown('paste')) {
-				e.paste_cells(ui.clipboard_text)
+				e.paste_cells(ui.clipboard_text, ui.clipboard_data)
 				return false
 			}
 		}
@@ -2878,7 +2869,12 @@ function create_grid(id, opt) {
 		ui.on_free(id, nav.free)
 	}
 	init(id, nav)
-	ui.state(id).nav = nav // the grid's nav
+	let s = ui.state(id)
+	s.nav = nav // the grid's nav
+	s.on_copy = function(ev) {
+		if (nav.ready && !nav.editing)
+			nav.copy_cells(ev)
+	}
 	return nav
 }
 ui.grid = ui.stateful_widget(create_grid)

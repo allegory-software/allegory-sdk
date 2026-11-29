@@ -123,7 +123,7 @@ KEYBOARD INPUT
   KEYS          ui.keydown  ui.keyup  ui.keypressed  ui.key_chars
   EVENT STREAM  ui.key_events  ui.keys_down  ui.keys_up
   CAPTURE       ui.capture_keys  ui.capture_keydown  ui.capture_keyup
-  CLIPBOARD     ui.clipboard_text
+  CLIPBOARD     ui.clipboard_text  ui.clipboard_data
 
 FOCUS
   ACCESS        ui.focused_id  ui.focused_by_key  ui.focus  ui.focused
@@ -1329,6 +1329,7 @@ function apply_tooltip() {
 	ui.keys_up         () -> n  count keyup events
 
 	ui.clipboard_text -> text read from the clipboard
+	ui.clipboard_data -> {type -> text} from the current paste event
 
 	ui.capture_keys    ()     remove current keydown() and keyup() events
 	ui.capture_keydown (key)  stop the browser from acting on a keydown
@@ -1411,9 +1412,22 @@ document.addEventListener('keyup', function(ev) {
 	process_key(ev, 'up', ev.key)
 })
 
+document.addEventListener('copy', function(ev) {
+	if (ev.defaultPrevented || ev.target != canvas)
+		return
+	// Read the callback without running the widget's update outside a build.
+	let s = state_map.get(ui.focused_id)
+	s?.on_copy?.(ev)
+})
+
 document.addEventListener('paste', function(ev) {
 	// getting the clipboard contents and setting keydown of pseudo-key 'paste'.
-	ui.clipboard_text = ev.clipboardData.getData('text/plain')
+	let data = obj()
+	for (let type of ev.clipboardData.types)
+		if (type != 'Files')
+			data[type] = ev.clipboardData.getData(type)
+	ui.clipboard_data = data
+	ui.clipboard_text = data['text/plain'] ?? ''
 	process_key(null, 'down', 'paste')
 	// because nobody is there to depress this key.
 	ui.local_pointer.key_state.delete('paste')
@@ -3060,6 +3074,7 @@ function clear_frame_input() {
 	key_ups.clear()
 	ui.key_events.length = 0
 	clicked_button_id = null
+	ui.clipboard_data = null
 	requested_action = null
 	requested_target_id = null
 	requested_enabled = null

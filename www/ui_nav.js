@@ -3495,6 +3495,7 @@ ui.nav = function(id, opt) {
 	/// clipboard -------------------------------------------------------------
 
 	const cells_format = 'sdk-grid-cells-1'
+	const cells_type = 'application/x-sdk-grid-cells+json'
 
 	function clipboard_lookup_keys() {
 		let keys_by_fi = []
@@ -3518,7 +3519,7 @@ ui.nav = function(id, opt) {
 		return keys_by_fi
 	}
 
-	e.copy_cells = function() {
+	e.copy_cells = function(ev) {
 		let fields = e.visible_fields
 		let selected_cols = []
 		let rows = []
@@ -3560,7 +3561,47 @@ ui.nav = function(id, opt) {
 				lookup_keys: lookup_keys[field.fi],
 			})
 		}
-		return json({format: cells_format, cols: cols, rows: rows})
+
+		let lines = []
+		let last_col = cols.at(-1)
+		let cell_texts = new Array(last_col.offset + 1)
+		for (let [offset, cells] of rows) {
+			cell_texts.fill('')
+			for (let col of cols) {
+				let v = cells[col.name]
+				if (v == null)
+					continue
+				let field = fields[vfi0 + col.offset]
+				let cell_text = String(field.to_input(v) ?? '')
+				if (/[\t\n]/.test(cell_text))
+					cell_text = '"' + cell_text.replace(/"/g, '""') + '"'
+				cell_texts[col.offset] = cell_text
+			}
+			lines[offset] = cell_texts.join('\t')
+		}
+
+		let text = lines.join('\r\n')
+		let data = json({format: cells_format, cols: cols, rows: rows})
+		let has_copied_cells = false
+		function on_copy(ev) {
+			ev.clipboardData.setData('text/plain', text)
+			ev.clipboardData.setData(cells_type, data)
+			ev.preventDefault()
+			has_copied_cells = true
+		}
+		if (ev) {
+			on_copy(ev)
+			return
+		}
+
+		document.addEventListener('copy', on_copy, true)
+		try {
+			document.execCommand('copy')
+		} finally {
+			document.removeEventListener('copy', on_copy, true)
+		}
+		if (!has_copied_cells)
+			return copy_to_clipboard(text)
 	}
 
 	function text_paste_rows(text, vfi0) {
@@ -3629,7 +3670,8 @@ ui.nav = function(id, opt) {
 		return rows
 	}
 
-	e.paste_cells = function(text) {
+	e.paste_cells = function(text, clipboard_data) {
+		text = clipboard_data?.[cells_type] || text
 		let data = try_json_arg(text)
 		let is_grid_cells = data?.format === cells_format
 		if (is_grid_cells) {
@@ -3671,17 +3713,18 @@ ui.nav = function(id, opt) {
 			}
 		}
 
-		let overflow = []
-		for (let [offset, vals] of rows) {
+		let insert_n = 0
+		for (let row of rows) {
+			let [offset, vals] = row
 			if (!vals.length)
 				continue
 			let vri = vri0 + offset
 			if (vri < e.visible_n)
 				paste_row(e.visible_ris[vri], vals)
 			else
-				overflow.push(vals)
+				rows[insert_n++] = row
 		}
-		if (overflow.length) {
+		if (insert_n) {
 			let at_ri = null
 			if (e.is_tree || e.is_grouped)
 				for (let vri = e.visible_n - 1; vri >= 0; vri--) {
@@ -3691,10 +3734,12 @@ ui.nav = function(id, opt) {
 						break
 					}
 				}
-			let ris = e.insert_rows(new Array(overflow.length).fill(null), at_ri,
+			let ris = e.insert_rows(new Array(insert_n).fill(null), at_ri,
 				{input: e, after: true})
-			for (let i = 0; i < ris.length; i++)
-				paste_row(ris[i], overflow[i])
+			for (let i = 0; i < ris.length; i++) {
+				let [, vals] = rows[i]
+				paste_row(ris[i], vals)
+			}
 		}
 	}
 
