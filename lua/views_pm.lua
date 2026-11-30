@@ -99,7 +99,7 @@ db_schema:import(function()
 	end
 
 	tables.wi = { icon'list-tree', label'Work Items',
-		wi     , idpk, label'Work Item',
+		wi     , idpk, en_label'Work Item',
 		name   , long_name, not_null,
 		code   , name, icon'code',
 		project, id, fk, --custom wi per project
