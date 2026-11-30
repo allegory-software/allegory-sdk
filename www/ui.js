@@ -12565,12 +12565,13 @@ ui.live_move_mixin = function(e) {
 
 	ui.dock  (id, layout, on_build_tab, opt=)   build a dock layout
 	  tab.live               : t|f      build unselected tab hidden for layout
+	  tablist.vertical_tabs  : t|f      stack tabs beside the pane
 	  opt.tabs_side           : 't'|'b'  tab strip side (default 't')
 	  opt.can_add_remove_tabs : t|f      allow add/remove tabs
 	  opt.can_move_tabs       : t|f      reorder (default can_add_remove_tabs)
 	  opt.can_change_layout   : t|f      allow docking tabs anywhere
 	  opt.save_layout         : t|f      restore/save layout (default true)
-	  opt.strip_max_w         : w        grow tab strip to fit tabs up to w
+	  opt.strip_max_w         : w        grow horizontal strip up to w
 	ui.set_dock_tab   (id, tab_id, props)   update tab properties
 	ui.remove_dock_tab (id, tab_id)          remove a dock tab
 	ui.select_dock_tab (id, tab_id)          select a dock tab
@@ -12596,7 +12597,7 @@ MODIFIED STATE
 */
 
 function tabbox(
-	id, s, tab, is_selected, is_hover, has_close_button, is_strip_bottom,
+	id, s, tab, is_selected, is_hover, has_close_button, vertical_tabs,
 	move_area
 ) {
 	let title = tab.title ?? 'New Tab'
@@ -12608,16 +12609,20 @@ function tabbox(
 	ui.measure(box_id)
 	ui.focus_ring(box_id)
 	let state = is_hover && !is_selected ? 'hover' : null
-	let border_sides = move_area !== undefined && move_area != 'strip' ? 1
-		: is_selected ? 'r'
-		: is_strip_bottom ? 'tr' : 'br'
+	let border_sides
+	if (move_area !== undefined && move_area != 'strip')
+		border_sides = 1
+	else if (vertical_tabs)
+		border_sides = is_selected ? 'b' : s.is_strip_bottom ? 'bl' : 'br'
+	else
+		border_sides = is_selected ? 'r' : s.is_strip_bottom ? 'tr' : 'br'
 	ui.bb(is_selected ? 'bg' : 'bg1', state, border_sides, 'intense')
-	ui.ph(ui.em(1.5), ui.em(.25))
+	ui.ph(ui.em(vertical_tabs ? .75 : 1.5), ui.em(.25))
 	ui.pv(ui.em(0.65))
    ui.min_h(ui.line_h())
 	ui.h(0, ui.sp())
 		if (tab.icon)
-			ui.icon('', tab.icon)
+			ui.icon('', tab.icon, 0)
 		let can_edit_title = !!tab.layout || tab.can_edit_title
 		let is_starting_edit = can_edit_title && ui.dblclicked(box_id)
 		if (can_edit_title && (is_starting_edit || s.edit_tab_id == tab.id)) {
@@ -12654,8 +12659,11 @@ function tabbox(
 	ui.end_stack()
 }
 
-function tab_gap(w) {
-	ui.min_w(w)
+function tab_gap(size, vertical_tabs) {
+	if (vertical_tabs)
+		ui.min_h(size)
+	else
+		ui.min_w(size)
 	// scroll the strip to show where the dragged tab would drop.
 	ui.scroll_to_view_next_box()
 	ui.stack('', 0)
@@ -12664,31 +12672,36 @@ function tab_gap(w) {
 }
 
 function tab_strip(
-	id, s, tablist, selected_tab, cs, added_tab_id, opt
+	id, s, tablist, tablist_id, selected_tab, cs, added_tab_id, opt,
+	orientation_changed
 ) {
-	let tablist_id = id+'.tablist'+tablist.key
-	let is_new_strip = !ui.state_of(tablist_id) // strip appears: show selected
+	let reveal_selected = orientation_changed || !ui.state_of(tablist_id)
+	let vertical_tabs = tablist.vertical_tabs
+	let hv = vertical_tabs ? 'v' : 'h'
 	let tabs = tablist.tabs
 	let is_moving = cs?.moved // the user is dragging a tab of this dock
-	let has_gap = is_moving // insert a gap at the drop position
-		&& cs.drop_tablist == tablist && cs.drop_area == 'strip'
-	ui.stack('', 0)
-	ui.measure(tablist_id+'.strip')
+	let strip_id = tablist_id+'.strip'
+	ui.stack(strip_id, 0)
+	ui.measure(strip_id)
 	if (is_moving && cs.src_tablist == tablist)
 		draw_dock_drag(id, s, cs)
-	ui.bb('bg1', null, 'b', 'intense')
+	let border_side = vertical_tabs ? s.is_strip_bottom ? 'l' : 'r' : 'b'
+	ui.bb('bg1', null, border_side, 'intense')
 	let skip_tab = is_moving && cs.src_tablist == tablist // dragged tab
 		? tabs[cs.tab_i] : null
 	// gap_i counts only the tabs that the strip draws, so not skip_tab.
-	let gap_i = has_gap ? cs.drop_insert_i : null
-	let gap_w = has_gap // gap width
+	let gap_i = is_moving && cs.drop_tablist == tablist && cs.drop_area == 'strip'
+		? cs.drop_insert_i : null
+	let gap_size = gap_i != null
 		? ui.state_of(id+'.tabbox.'
-			+cs.src_tablist.tabs[cs.tab_i].id, 'w') : null
-	ui.h(1, 0, 's', 's')
-	ui.h(1, 0, 's', 's')
-	ui.sb_max_wh(opt.strip_max_w)
-	ui.sb(tablist_id, 1, 'auto-hover', 'contain')
-	ui.h(0, 0, 'l', 't')
+			+cs.src_tablist.tabs[cs.tab_i].id, vertical_tabs ? 'h' : 'w')
+		: null
+	ui.hv(hv, 1, 0, 's', 's')
+	if (!vertical_tabs)
+		ui.sb_max_wh(opt.strip_max_w)
+	ui.sb(tablist_id, 1, vertical_tabs ? 'contain' : 'auto-hover',
+		vertical_tabs ? 'auto-hover' : 'contain')
+	ui.hv(hv, 0, 0, vertical_tabs ? 's' : 'l', 't')
 	ui.measure(tablist_id+'.tabs')
 	let drawn_n = 0 // number of tabs drawn so far
 	for (let tab_i = 0, n = tabs.length; tab_i < n; tab_i++) {
@@ -12696,38 +12709,41 @@ function tab_strip(
 		if (tab == skip_tab)
 			continue
 		if (drawn_n == gap_i)
-			tab_gap(gap_w)
+			tab_gap(gap_size, vertical_tabs)
 		let box_id = id+'.tabbox.'+tab.id
 		// pointer on the close button: hit() answers for it, not for the tab.
 		let is_selected = tab == selected_tab
-		let is_dragging = cs?.dragging && cs.src_tablist == tablist && cs.tab_i == tab_i
 		let is_hover = hit(id+'.tabclose.'+tab.id) || captured_or_hit(box_id)
-		let has_close_button = s.can_add_remove_tabs && (is_hover || is_dragging) && !is_moving
-		if (tab.id == added_tab_id || is_new_strip && is_selected)
+		let has_close_button = s.can_add_remove_tabs && is_hover && !is_moving
+		if (tab.id == added_tab_id || reveal_selected && is_selected)
 			ui.scroll_to_view_next_box()
-		tabbox(id, s, tab, is_selected, is_hover, has_close_button, s.is_strip_bottom)
+		tabbox(id, s, tab, is_selected, is_hover, has_close_button,
+			vertical_tabs)
 		drawn_n++
 	}
 	if (drawn_n == gap_i)
-		tab_gap(gap_w)
-	// stabilize tab strip height for when it has no tabs to set a height.
-	ui.pv(ui.em(0.65))
-   ui.min_h(ui.line_h())
- 	ui.box()
-	ui.end_h()
+		tab_gap(gap_size, vertical_tabs)
+	// Reserve space for the strip even when it has no tabs.
+	if (vertical_tabs) {
+		ui.min_w(ui.line_h())
+	} else {
+		ui.pv(ui.em(0.65))
+		ui.min_h(ui.line_h())
+	}
+	ui.box()
+	ui.end_hv()
 	ui.end_sb()
 	if (s.can_add_remove_tabs) {
 		ui.font_size(1)
 		ui.ph(ui.sp())
 		ui.bare_button(tablist_id+'.plus', 'plus', '')
 	}
-	ui.end_h()
-	ui.h(0, 0, 'r', 'c')
+	ui.hv(hv, 0, 0, vertical_tabs ? 's' : 'r', vertical_tabs ? 'b' : 'c')
 	ui.rec_box(tab_strip_rec_i, 0)
 	if (opt.on_build_strip)
 		opt.on_build_strip(tablist_id, selected_tab, tablist, s.root)
-	ui.end_h()
-	ui.end_h()
+	ui.end_hv()
+	ui.end_hv()
 	ui.end_stack()
 }
 
@@ -12736,7 +12752,7 @@ Copy a layout: assign unique stable keys for ids, remove empty tablists and
 replace single-branch splits, and select the first tab when the selected tab
 from the layout is missing.
 layout: one of:
-	{tabs: [{id, title, ...}, ...], selected_tab_id: tab_id}, or
+	{tabs: [{id, title, ...}, ...], selected_tab_id: tab_id, vertical_tabs}, or
 	{split: 'h'|'v', size, unit, fixed_side, side1: node, side2: node}
 */
 function create_dock_layout(s, layout) {
@@ -12773,12 +12789,18 @@ function create_dock_layout(s, layout) {
 			key: key,
 			tabs: tabs,
 			selected_tab_id: (selected_tab ?? tabs[0]).id,
+			vertical_tabs: layout_node.vertical_tabs,
 		}
 	}
 
 	// no tabs at all: an empty root tablist, whose strip shows only the "+".
 	return add_node(layout)
-		?? {key: s.next_key++, tabs: [], selected_tab_id: null}
+		?? {
+			key: s.next_key++,
+			tabs: [],
+			selected_tab_id: null,
+			vertical_tabs: layout.vertical_tabs,
+		}
 }
 
 function walk_dock_tablists(
@@ -12857,6 +12879,7 @@ function serialize_dock_layout(node) {
 		key: node.key,
 		tabs: tabs,
 		selected_tab_id: node.selected_tab_id,
+		vertical_tabs: node.vertical_tabs,
 	}
 }
 function serialize_dock_tab(tab) {
@@ -12991,16 +13014,15 @@ capture state fields for a dragged tab:
 	drop_insert_i : position in drop_tablist's tabs without the dragged tab.
 */
 
-let dock_snap_h = .5 // snapping range above and below a strip, in strip h
+let dock_snap_fr = .5 // snapping range on each side of the strip
 let dock_edge_fr = .25 // tab pane edge zone, as a fraction of its w or h
 
-// the code snaps a dragged tab to a strip when the pointer is near the strip
-// vertically and over its width.
 function hit_tablist_strip(node, id, cs) {
 	let strip = ui.state_of(id+'.tablist'+node.key+'.strip')
-	if (!(ui.mx >= strip.x && ui.mx < strip.x + strip.w
-			&& ui.my >= strip.y - strip.h * dock_snap_h
-			&& ui.my < strip.y + strip.h * (1 + dock_snap_h)))
+	let snap_x = node.vertical_tabs ? strip.w * dock_snap_fr : 0
+	let snap_y = node.vertical_tabs ? 0 : strip.h * dock_snap_fr
+	if (!(ui.mx >= strip.x - snap_x && ui.mx < strip.x + strip.w + snap_x
+			&& ui.my >= strip.y - snap_y && ui.my < strip.y + strip.h + snap_y))
 		return false
 	set_strip_drop(id, cs, node)
 	return true
@@ -13010,20 +13032,22 @@ function hit_tab_strip(root, id, cs) {
 		true, cs.src_tablist.tabs[cs.tab_i])
 }
 
-// make the strip of tablist node the drop target, at the dragged tab's x.
 function set_strip_drop(id, cs, node) {
-	let tab_x = ui.mx - cs.grab_x // dragged tab's left edge
-	// insert before the first tab with its middle right of the tab's left x.
-	// the row of tabs is measured after scrolling, unlike the strip.
-	let x = ui.state_of(id+'.tablist'+node.key+'.tabs', 'x') // next tab's left
+	let vertical_tabs = node.vertical_tabs
+	let tab_pos = vertical_tabs ? ui.my - cs.grab_y : ui.mx - cs.grab_x
+	let size_key = vertical_tabs ? 'h' : 'w'
+	// Insert before the first tab whose midpoint is past the dragged tab's
+	// leading edge. The tabs are measured after scrolling.
+	let pos = ui.state_of(id+'.tablist'+node.key+'.tabs',
+		vertical_tabs ? 'y' : 'x')
 	let insert_i = 0 // position among the tabs other than the dragged one
 	for (let tab_i = 0; tab_i < node.tabs.length; tab_i++) {
 		if (node == cs.src_tablist && tab_i == cs.tab_i)
 			continue
-		let w = ui.state_of(id+'.tabbox.'+node.tabs[tab_i].id, 'w')
-		if (tab_x < x + w / 2)
+		let size = ui.state_of(id+'.tabbox.'+node.tabs[tab_i].id, size_key)
+		if (tab_pos < pos + size / 2)
 			break
-		x += w
+		pos += size
 		insert_i++
 	}
 	cs.drop_tablist = node
@@ -13230,6 +13254,24 @@ function dock_tab_panes(
 		end_split()
 	} else {
 		let tablist_id = id+'.tablist'+node.key
+		let menu_id = tablist_id+'.strip.menu'
+		let want_menu = ui.rightclick && !cs
+			&& !!ui.hovers(tablist_id+'.strip')
+		let menu_s = ui.state_of(menu_id)
+		let orientation_changed = menu_s?.picked_id == 'vertical_tabs'
+		if (orientation_changed) {
+			node.vertical_tabs = menu_s.picked_checked
+			save_dock_layout(id, s)
+		}
+		if (want_menu || menu_s?.open)
+			ui.menu(menu_id, [{
+				id: 'vertical_tabs',
+				label: 'Vertical tabs',
+				checked: !!node.vertical_tabs,
+			}], want_menu)
+
+		let strip_hv = node.vertical_tabs ? 'v' : 'h'
+		let pane_hv = node.vertical_tabs ? 'h' : 'v'
 		let tabs = node.tabs
 		let selected_tab // selected tab record
 
@@ -13243,12 +13285,12 @@ function dock_tab_panes(
 		let tab_strip_rec_i0 = tab_strip_rec_i
 		tab_strip_rec_i = ui.create_rec_box()
 		ui.open_rec_box(tab_strip_rec_i)
-			ui.h()
+			ui.hv(strip_hv)
 		ui.close_rec_box()
-		ui.v(1, 0, 's', 's')
+		ui.hv(pane_hv, 1, 0, 's', 's')
 			if (!s.is_strip_bottom)
-				tab_strip(id, s, node, selected_tab, cs,
-					added_tab_id, opt)
+				tab_strip(id, s, node, tablist_id, selected_tab, cs,
+					added_tab_id, opt, orientation_changed)
 			ui.stack('', 1, 's', 's')
 			ui.measure(tablist_id+'.pane')
 			for (let tab of tabs) {
@@ -13286,11 +13328,11 @@ function dock_tab_panes(
 			}
 			ui.end_stack()
 			if (s.is_strip_bottom)
-				tab_strip(id, s, node, selected_tab, cs,
-					added_tab_id, opt)
-		ui.end_v()
+				tab_strip(id, s, node, tablist_id, selected_tab, cs,
+					added_tab_id, opt, orientation_changed)
+		ui.end_hv()
 		ui.open_rec_box(tab_strip_rec_i)
-			ui.end_h()
+			ui.end_hv()
 		ui.close_rec_box()
 		tab_strip_rec_i = tab_strip_rec_i0
 	}
@@ -13304,10 +13346,12 @@ function draw_dock_drag(id, s, cs) {
 	let y = ui.my - cs.grab_y // dragged tab's top edge
 
 	let area = cs.drop_area
+	let vertical_tabs = cs.src_tablist.vertical_tabs
 	if (area == 'strip') {
 		let strip = ui.state_of(id+'.tablist'+cs.drop_tablist.key+'.strip')
-		x = max(strip.x, x)
-		y = strip.y
+		vertical_tabs = cs.drop_tablist.vertical_tabs
+		x = vertical_tabs ? strip.x : max(strip.x, x)
+		y = vertical_tabs ? max(strip.y, y) : strip.y
 	} else if (area) {
 		let tab_pane = ui.state_of(id+'.tablist'+cs.drop_tablist.key
 			+'.pane')
@@ -13331,7 +13375,7 @@ function draw_dock_drag(id, s, cs) {
 	ui.popup('', 'drag', 'screen', 'it', '[', null, null, x, y)
 	ui.nohit()
 		tabbox(id, s, tab, tab.id == cs.src_tablist.selected_tab_id,
-			true, false, s.is_strip_bottom, area)
+			true, false, vertical_tabs, area)
 	ui.end_popup()
 }
 
@@ -13371,23 +13415,24 @@ ui.dock = function(id, layout, on_build_tab, opt) {
 	}
 
 	let drag_tab_id = capture_match(id+'.tabbox.') // id of the dragged tab
-	let drag_axis = s.can_change_layout ? null
-		: s.can_move_tabs ? 'x' : 'none'
-	let cs = drag_tab_id != null // capture state of the dragged tab
-		? ui.drag(id+'.tabbox.'+drag_tab_id, drag_axis)
-		: null
-	if (cs?.drag) {
-		let tablist = find_dock_tablist(s.root, drag_tab_id)
-		if (tablist.selected_tab_id != drag_tab_id) {
-			tablist.selected_tab_id = drag_tab_id
-			save_dock_layout(id, s)
+	let box_id = drag_tab_id != null ? id+'.tabbox.'+drag_tab_id : null
+	let cs = box_id != null ? captured(box_id) : null
+	if (cs) {
+		let tablist = cs.src_tablist ?? find_dock_tablist(s.root, drag_tab_id)
+		let drag_axis = s.can_change_layout ? null
+			: !s.can_move_tabs ? 'none' : tablist.vertical_tabs ? 'y' : 'x'
+		ui.drag(box_id, drag_axis)
+		if (cs.drag) {
+			if (tablist.selected_tab_id != drag_tab_id) {
+				tablist.selected_tab_id = drag_tab_id
+				save_dock_layout(id, s)
+			}
+			ui.focus_first(id+'.tab.'+drag_tab_id)
+			cs.src_tablist = tablist
+			cs.tab_i = tablist.tabs.findIndex(tab => tab.id == drag_tab_id)
+			cs.grab_x = ui.mx0 - ui.state_of(box_id, 'x')
+			cs.grab_y = ui.my0 - ui.state_of(box_id, 'y')
 		}
-		ui.focus_first(id+'.tab.'+drag_tab_id)
-		let box_id = id+'.tabbox.'+drag_tab_id
-		cs.src_tablist = tablist
-		cs.tab_i = tablist.tabs.findIndex(tab => tab.id == drag_tab_id)
-		cs.grab_x = ui.mx0 - ui.state_of(box_id, 'x')
-		cs.grab_y = ui.my0 - ui.state_of(box_id, 'y')
 	}
 	if (cs?.moved)
 		hit_dock(id, s, cs)
