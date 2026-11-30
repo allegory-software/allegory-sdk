@@ -175,10 +175,10 @@ const plant_names = Object.keys(plant_paths)
 //// UTILS -------------------------------------------------------------------
 
 let floor_names = [
-	'GROUND FLOOR',
-	'1\u02e2\u1d57 FLOOR',
-	'2\u207f\u1d48 FLOOR',
-	'3\u02b3\u1d48 FLOOR',
+	S('ground_floor', 'GROUND FLOOR'),
+	S('first_floor' , '1\u02e2\u1d57 FLOOR'),
+	S('second_floor', '2\u207f\u1d48 FLOOR'),
+	S('third_floor' , '3\u02b3\u1d48 FLOOR'),
 ]
 
 // the key that selects the floor at index i, the roof at the index after the
@@ -2609,8 +2609,8 @@ function create_floor_editor(id) {
 							floor_key(floors.length))
 						for (let i = floors.length-1; i >= 0; i--) {
 							let floor = floors[i]
-							let name = floor_names[floor.i] ?? S(floor.i+'_floor',
-								'{0}\u1d57\u02b0 FLOOR', floor.i)
+							let name = floor_names[floor.i]
+								?? (floor.i + S('floor_suffix', '\u1d57\u02b0 FLOOR'))
 							floor_label(id+'.floor'+floor.i, name,
 								floor == plan && !is_roof_level, floor_key(floor.i))
 						}

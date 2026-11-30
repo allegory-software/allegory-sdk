@@ -578,9 +578,9 @@ preserves indexes using only other columns.
 
 Deleting. If any selected row is marked for deletion, Delete undeletes
 the marked rows in the selection. Otherwise, Delete deletes the selected
-rows. Escape also undeletes the marked rows in the selection. The grid
-deletes rows without asking for confirmation. can_remove_row() decides
-for the user only; code that drives the nav is not checked.
+rows. The grid deletes rows without asking for confirmation.
+can_remove_row() decides for the user only; code that drives the nav
+is not checked.
 
 A record can be removed only if every record under it can be. When the user
 may not remove a record, the nav keeps that record's ancestors too.
@@ -618,8 +618,9 @@ the user cannot edit.
 The nav ends the edit before any operation that changes rows, fields or
 values: sort, filter, collapse, flat view, grouping, insert, remove,
 undelete, move, revert, set null and load. focus_cell() ends it when
-the focus moves to another cell. Ending the edit commits it. Only Escape
-reverts the edited cell.
+the focus moves to another cell. Ending the edit commits it. Escape ends
+the edit when exit_edit_on_escape is enabled. Outside inline editing,
+Ctrl+Z reverts the selected cells.
 
 Focus changes do not end edits. Stage 5 and the nav's own operations
 write focus and selection through set_focus(), which also reports focus

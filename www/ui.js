@@ -731,15 +731,6 @@ ui.color_def('*', 'info'   , 'normal', 200,  1.00, 0.30) // info bubbles
 ui.color_def('*', 'warn'   , 'normal',  39,  1.00, 0.50) // warning bubbles
 ui.color_def('*', 'error'  , 'normal',   0,  0.54, 0.43) // error bubbles
 
-// input value states
-ui.color_def('light', 'item', 'new'           , 240, 1.00, 0.97)
-ui.color_def('light', 'item', 'modified'      , 120, 1.00, 0.93)
-ui.color_def('light', 'item', 'new modified'  , 180, 0.55, 0.87)
-
-ui.color_def('dark' , 'item', 'new'           , 240, 0.35, 0.27)
-ui.color_def('dark' , 'item', 'modified'      , 120, 0.59, 0.24)
-ui.color_def('dark' , 'item', 'new modified'  , 157, 0.18, 0.20)
-
 // grid cell & row states. these need to be opaque!
 ui.color_def('light', 'item', 'item-focused'                       ,   0, 0.00, 0.93)
 ui.color_def('light', 'item', 'item-selected'                      ,   0, 0.00, 0.91)
@@ -802,6 +793,15 @@ ui.color_def('*', 'toggle-text', 'readonly item-selected'                     , 
 ui.color_def('*', 'toggle-text', 'readonly item-selected focused'             , 'text', 'active')
 //ui.color_def('*', 'toggle-text' , 'readonly item-selected' , 'text', 'normal')
 //ui.color_def('*', 'toggle-text' , 'readonly focused'       , 'text', 'normal')
+
+// grid cell state dots
+ui.color_def('light', 'item', 'new'           , 240, 1.00, 0.67)
+ui.color_def('light', 'item', 'modified'      , 130, 1.00, 0.38)
+ui.color_def('light', 'item', 'new modified'  , 180, 1.00, 0.38)
+
+ui.color_def('dark' , 'item', 'new'           , 240, 0.75, 0.67)
+ui.color_def('dark' , 'item', 'modified'      , 130, 0.69, 0.54)
+ui.color_def('dark' , 'item', 'new modified'  , 180, 0.65, 0.49)
 
 //// CANVAS SETUP ------------------------------------------------------------
 
@@ -1332,8 +1332,9 @@ function apply_tooltip() {
 	ui.clipboard_data -> {type -> text} from the current paste event
 
 	ui.capture_keys    ()     remove current keydown() and keyup() events
-	ui.capture_keydown (key)  stop the browser from acting on a keydown
-	ui.capture_keyup   (key)  stop the browser from acting on a keyup
+	ui.capture_keydown (key, target=)  stop the browser from acting on a keydown
+	ui.capture_keyup   (key, target=)  stop the browser from acting on a keyup
+		target = 'canvas' limits capture to events targeting the canvas
 
 */
 
@@ -1344,15 +1345,15 @@ ui.key_events = [] // [key_event1, ...]
 
 // keys that the app handles itself so the browser must not act on them.
 // capture is app-wide, so widget modules register at load time.
-let captured_keydowns = obj() // {full_key->true}
-let captured_keyups   = obj() // {full_key->true}
+let captured_keydowns = obj() // {full_key->true|'canvas'}
+let captured_keyups   = obj() // {full_key->true|'canvas'}
 
-ui.capture_keydown = function(key) {
-	captured_keydowns[key] = true
+ui.capture_keydown = function(key, target) {
+	captured_keydowns[key] = target ?? true
 }
 
-ui.capture_keyup = function(key) {
-	captured_keyups[key] = true
+ui.capture_keyup = function(key, target) {
+	captured_keyups[key] = target ?? true
 }
 
 // the modifiers come from the keys that p's user is holding, so the event must
@@ -1390,26 +1391,32 @@ function apply_key_event(p, ev) {
 	animate()
 }
 
-function process_key(dom_ev, ev_name, key) {
+function process_key(ev_name, key) {
 	let p = ui.local_pointer
 	let ev = make_key_event(p, ev_name, key)
 	apply_key_event(p, ev)
-	let full_key = ev[1]
-	let key_low  = ev[2] // lowercased key
-	let char     = ev[3]
-	let captured = ev_name == 'down' ? captured_keydowns : captured_keyups
-	if (dom_ev && (key_low == 'tab' ||
-		(captured[full_key] && (dom_ev.target != drawn_focused_input || !char)))
-	) {
-		// this allows us to supress some (but not all) browser key events.
+	return ev
+}
+
+function process_dom_key(dom_ev, ev_name, captured_keys) {
+	let [, full_key, key, char] = process_key(ev_name, dom_ev.key)
+	if (key == 'tab') {
 		dom_ev.preventDefault()
+		return
 	}
+	let captured = captured_keys[full_key]
+	if (captured == 'canvas')
+		captured = dom_ev.target == canvas
+	let typing = char != null && dom_ev.target == drawn_focused_input
+
+	if (captured && !typing)
+		dom_ev.preventDefault()
 }
 document.addEventListener('keydown', function(ev) {
-	process_key(ev, 'down', ev.key)
+	process_dom_key(ev, 'down', captured_keydowns)
 })
 document.addEventListener('keyup', function(ev) {
-	process_key(ev, 'up', ev.key)
+	process_dom_key(ev, 'up', captured_keyups)
 })
 
 document.addEventListener('copy', function(ev) {
@@ -1428,7 +1435,7 @@ document.addEventListener('paste', function(ev) {
 			data[type] = ev.clipboardData.getData(type)
 	ui.clipboard_data = data
 	ui.clipboard_text = data['text/plain'] ?? ''
-	process_key(null, 'down', 'paste')
+	process_key('down', 'paste')
 	// because nobody is there to depress this key.
 	ui.local_pointer.key_state.delete('paste')
 	animate()
@@ -2626,7 +2633,7 @@ window.addEventListener('blur', function(ev) {
 	// keys released while the window is unfocused send no keyup event:
 	// release the held keys now so that widgets get their keyup.
 	for (let key of ui.local_pointer.key_state)
-		process_key(null, 'up', key)
+		process_key('up', key)
 	// NOTE: won't always fire an animation frame when tabbing out!
 	animate()
 })
@@ -4865,6 +4872,12 @@ hittest[CMD_SCROLLBOX] = function(a, i, recs) {
 	ui.popup_max_w () -> w          read the maximum popup width
 
 */
+
+/* TODO: a popup's target must be a box of the popup's own recording, so a
+box in a frame's recording, which is built later during layout, cannot be the
+target of a popup built outside the frame. Because of that, ui_grid.js builds
+a second box over the focused cell for the context menu opened by key. Remove
+that box once a box in a frame's recording can be such a target. */
 
 const POPUP_START             = 0
 const POPUP_END               = 1
@@ -7315,11 +7328,12 @@ frames to scroll long content at constant speed.
 
 */
 
-const FRAME_ON_MEASURE = BOX_ARGS+0
-const FRAME_ON_BUILD   = BOX_ARGS+1
-const FRAME_CT_I       = BOX_ARGS+2
-const FRAME_REC_I      = BOX_ARGS+3
-const FRAME_ARGS_I     = BOX_ARGS+4
+const FRAME_ON_MEASURE  = BOX_ARGS+0
+const FRAME_ON_BUILD    = BOX_ARGS+1
+const FRAME_CT_I        = BOX_ARGS+2
+const FRAME_REC_I       = BOX_ARGS+3
+const FRAME_STATE_SCOPE = BOX_ARGS+4
+const FRAME_ARGS_I      = BOX_ARGS+5
 
 ui.FRAME_ARGS_I = FRAME_ARGS_I
 
@@ -7339,6 +7353,7 @@ frame.create = function(
 		on_measure, on_build,
 		rel_ct_i,
 		null, // rec_i, unset (0 is the main record)
+		cur_state_scope,
 		...args
 	)
 
@@ -7376,7 +7391,10 @@ frame.translate = function(a, i, dx, dy) {
 	is_building = true
 		a[i+FRAME_REC_I] = rec_i
 		ui.stack()
+			let scope0 = cur_state_scope
+			cur_state_scope = a[i+FRAME_STATE_SCOPE]
 			on_build(a, i, x, y, w, h, cx, cy, cw, ch)
+			cur_state_scope = scope0
 			reset_spacings()
 			ui.end_stack()
 		frame_end_check()
@@ -7386,9 +7404,10 @@ frame.translate = function(a, i, dx, dy) {
 
 	layout_rec(a1, x, y, w, h)
 
-	// callbacks are not serializable so we have to clean them up from the rec.
+	// clear build-only references before serializing the recording.
 	a[i+FRAME_ON_MEASURE] = null
 	a[i+FRAME_ON_BUILD] = null
+	a[i+FRAME_STATE_SCOPE] = null
 
 }
 
@@ -8573,13 +8592,16 @@ next to its container when side is given, and focuses itself. to get the
 focus back after the menu closes, call ui.focus() when the menu is not open
 and ui.focus_inside(id) is true.
 
+pass want_open = 'keyboard' to open at keyboard_target, a box command
+index supplied on each build while the menu is open.
+
 	ui.set_menu_open    (id, open)  open or close a menu
-	ui.menu             (id, items, want_open=, side=, align=) -> picked_id
+	ui.menu             (id, items, want_open=, side=, align=, keyboard_target=)
 	ui.menu_button      (id, icon=, text=, items, fr=0, align='l', valign='c', style='button', readonly=) -> picked_id
 	ui.bare_menu_button (id, icon=, text=, items, fr=0, align='l', valign='c', readonly=) -> picked_id
 	ui.menu_bar         (id, fr=1, gap=0, align='s', valign='s')
 
-	let picked_id = ui.menu(id, items, want_open=, side=, align=)
+	let picked_id = ui.menu(id, items, want_open, side, align, keyboard_target)
 		items: [{id:, label:, [items:], [checked:], [disabled:]} | null, ...]
 		-> id of the item picked in this pass, or null
 
@@ -8692,11 +8714,12 @@ function menu_update(id, s) {
 		s.open = false
 }
 
-function set_menu_open(id, s, open) {
+function set_menu_open(id, s, open, open_by_key) {
 	if (!!s.open == !!open)
 		return
 	s.open = open
 	if (open) {
+		s.open_by_key = !!open_by_key
 		s.hl_is.length = 0
 		s.x = ui.mx // pointer position when opened
 		s.y = ui.my
@@ -8710,13 +8733,13 @@ ui.set_menu_open = function(id, open) {
 	set_menu_open(id, s, open)
 }
 
-ui.menu = function(id, items, want_open, side, align) {
+ui.menu = function(id, items, want_open, side, align, keyboard_target) {
 
 		let s = ui.state(id, menu_update)
 		s.items = items
 		s.hl_is ??= [] // highlighted items indices, per submenu level
 		if (want_open)
-			set_menu_open(id, s, true)
+			set_menu_open(id, s, true, want_open == 'keyboard')
 		if (!s.open)
 			return s.picked_id
 		let hl_is = s.hl_is
@@ -8728,7 +8751,10 @@ ui.menu = function(id, items, want_open, side, align) {
 				flags += ' hover_parent'
 			// one popup id per level: the popup keeps its side on its state.
 			let popup_id = id+'.popup.'+level
-			if (!level && !side)
+			if (!level && s.open_by_key)
+				ui.popup(popup_id, 'open', keyboard_target,
+					side ?? 'b', align ?? '[', flags)
+			else if (!level && !side)
 				ui.popup(popup_id, 'open', 'screen', 'it', '[', flags, null,
 					s.x, s.y)
 			else

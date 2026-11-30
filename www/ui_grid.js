@@ -14,7 +14,7 @@ const {
 	round, min, max, floor, ceil, abs, clamp,
 	array_move, assign, obj, empty_obj, empty_array,
 	noop, words,
-	S,
+	S, PI,
 } = glue
 
 const {
@@ -26,11 +26,38 @@ ui.GRID_FAST_PATH = true
 ui.capture_keydown('f1') // browser: help -> grid: key help
 ui.capture_keydown('ctrl r') // browser: reload page -> grid: reload rowset
 ui.capture_keydown('ctrl s') // browser: save page -> grid: save
+ui.capture_keydown('contextmenu', 'canvas')
+
+//// CELL DOTS ---------------------------------------------------------------
+
+const dot_r = 3
+const dot_inset = 3
+
+function draw_cell_dot(x, y, w, dot_state, theme) {
+	cx.fillStyle = ui.color_css('item', dot_state, theme)
+	cx.beginPath()
+	cx.arc(x + w - dot_inset - dot_r, y + dot_inset + dot_r, dot_r, 0, 2 * PI)
+	cx.fill()
+}
+
+ui.widget('grid_cell_dot', {
+	create: function(cmd, dot_state) {
+		let i = ui.cmd_begin(cmd)
+		ui.cmd_add_arg(ui.ct_i() - i)
+		ui.cmd_add_arg(dot_state)
+		ui.cmd_end(i)
+		return i
+	},
+	draw: function(a, i) {
+		let box_i = i + a[i+0]
+		draw_cell_dot(a[box_i+0], a[box_i+1], a[box_i+2], a[i+1])
+	},
+})
 
 //// FAST GRID CELLS ---------------------------------------------------------
 
 // draw all the visible cells of one field in a single command.
-// each cell gets (bg, bg_state, fg, text).
+// each cell gets (bg, bg_state, fg, text, dot_state).
 ui.widget('fast_grid_cells', {
 	create: function(cmd, x0, y0, w, cell_h, cell_dx, cell_dy,
 		pad, align, baseline, n
@@ -70,7 +97,8 @@ ui.widget('fast_grid_cells', {
 		for (let ri = 0; ri < n; ri++) {
 			let bg   = a[k+0]
 			let bgs  = a[k+1]
-			k += 4
+			let dot_state = a[k+4]
+			k += 5
 			let x = x0 + ri * cell_dx
 			let y = y0 + ri * cell_dy
 			let fg_theme
@@ -86,6 +114,8 @@ ui.widget('fast_grid_cells', {
 			cx.moveTo(x, y + cell_h - .5)
 			cx.lineTo(x + w, y + cell_h - .5)
 			cx.stroke()
+			if (dot_state)
+				draw_cell_dot(x, y, w, dot_state, fg_theme)
 		}
 
 		// text, cut at the padded box like ui.text() cuts it in a slow cell.
@@ -108,7 +138,7 @@ ui.widget('fast_grid_cells', {
 			let bgs  = a[k+1]
 			let fg   = a[k+2]
 			let text = a[k+3]
-			k += 4
+			k += 5
 			if (text) {
 				let x = x0 + ri * cell_dx
 				let y = y0 + ri * cell_dy
@@ -159,7 +189,8 @@ function make_help_lines(horiz) {
 		'Shift+F2: Edit row in a form',
 		'Ctrl+Enter: Quick-edit mode on/off',
 		'Ctrl+\u2190\u2191\u2192\u2193: Quick-edit mode move',
-		'Esc: Cancel the edit',
+		'Esc: End the edit',
+		'Ctrl+Z: Revert selected cells',
 		'Ctrl+Delete: Empty the cells',
 		horiz
 			? 'Space: Toggle checkbox / expand tree node'
@@ -317,7 +348,7 @@ function init(id, e) {
 
 	// context menu state
 	let menu_id = id+'.menu' // menu widget id
-	let want_menu // right-click on a cell or the header this pass
+	let want_menu // open the menu this pass: true at the pointer, 'keyboard'
 	let menu_items = null // menu commands, including null separators
 	let menu_field = null // column of the right-clicked header
 	let is_menu_gcol = false // the menu is for a group bar column
@@ -378,14 +409,20 @@ function init(id, e) {
 		let can_remove = false // a selected row may be removed
 		let has_removed = false // a selected row marked for deletion
 		let can_clear = false // a selected cell can be changed
+		let can_revert = false // a selected cell has an edit
 		e.each_selected_row(ri => {
 			can_remove ||= e.can_remove_row(ri)
 			has_removed ||= e.is_removed(ri)
-			if (!can_clear && !e.is_picker)
-				for (let field of e.visible_fields)
-					if (e.is_cell_selected(ri, field.fi)
-						&& e.can_change_val(ri, field.fi))
-						can_clear = true
+			if (!e.is_picker && (!can_clear || !can_revert)) {
+				for (let field of e.visible_fields) {
+					if (!e.is_cell_selected(ri, field.fi))
+						continue
+					can_clear ||= e.can_change_val(ri, field.fi)
+					can_revert ||= e.is_cell_modified(ri, field.fi)
+					if (can_clear && can_revert)
+						break
+				}
+			}
 		})
 
 		let items = [] // menu commands, including null separators
@@ -467,6 +504,8 @@ function init(id, e) {
 			items.push(
 				{id: 'select_all', label: 'Select all', icon: 'select-all',
 					disabled: !e.visible_n},
+				{id: 'revert_selected', label: 'Revert selected cells',
+					icon: 'arrow-back-up', disabled: !can_revert},
 				{id: 'set_null', label: 'Set selected cells to null',
 					icon: 'eraser', disabled: !can_clear},
 				null)
@@ -495,8 +534,6 @@ function init(id, e) {
 					null,
 					{id: 'save', label: 'Save changes', icon: 'device-floppy',
 						disabled: !e.rowset_name || !e.modified_n},
-					{id: 'revert_all', label: 'Revert all changes',
-						icon: 'arrow-back-up', disabled: !e.modified_n},
 					null)
 
 			let action_items = [] // the rowset's custom action menu items
@@ -564,6 +601,9 @@ function init(id, e) {
 			case 'select_all':
 				e.select_all_cells()
 				break
+			case 'revert_selected':
+				e.revert_selected_cells()
+				break
 			case 'set_null':
 				e.set_null_selected_cells({input: e})
 				break
@@ -578,11 +618,6 @@ function init(id, e) {
 				break
 			case 'save':
 				e.save()
-				break
-			case 'revert_all':
-				if (confirm(S('revert_changes_confirmation',
-						'Are you sure you want to revert all changes?')))
-					e.revert_changes()
 				break
 			case 'stretch_cols':
 				e.stretch_cols = ui.state_of(menu_id, 'picked_checked')
@@ -622,6 +657,7 @@ function init(id, e) {
 	}
 
 	function update_menu_target() {
+		let open_by_key = ui.focused(id) && ui.keydown('contextmenu')
 		let rightclick_cell = ui.rightclicked(id+'.cells') && hit_zone == 'cell'
 		if (rightclick_cell) {
 			let ri = e.visible_ris[hit_vri]
@@ -635,10 +671,14 @@ function init(id, e) {
 			&& e.visible_fields[hit_vfi] != null
 		if (hit_zone == 'gcol' && ui.rightclicked(id+'.gcol.'+hit_gcol))
 			want_menu = true
+		if (open_by_key) {
+			want_menu = 'keyboard'
+			e.scroll_to_cell(e.focused_vri(), e.focused_vfi())
+		}
 		if (want_menu) {
-			menu_field = rightclick_cell ? null : hit_zone == 'gcol'
+			menu_field = open_by_key || rightclick_cell ? null : hit_zone == 'gcol'
 				? e.all_fields_map[hit_gcol] : e.visible_fields[hit_vfi]
-			is_menu_gcol = hit_zone == 'gcol'
+			is_menu_gcol = !open_by_key && hit_zone == 'gcol'
 			update_menu_items()
 		}
 	}
@@ -692,7 +732,7 @@ function init(id, e) {
 			? (field.lookup_rowset_name || field.type) + '.editor' : null
 		editor_text_id = null
 		want_dropdown_open = !!field?.has_editor && e.edit_open_popup
-		if (field?.has_editor && (focused || had_focus)) {
+		if (field?.has_editor && (ui.focused(id) || had_focus)) {
 			// Request focus when we build the editor later in this pass.
 			want_editor_focus = true
 		} else if (had_focus) {
@@ -1733,12 +1773,6 @@ function init(id, e) {
 		} else if (selected) {
 			bg = 'item'
 			bgs = grid_focused ? 'item-selected focused' : 'item-selected'
-		} else if (is_new) {
-			bg = 'item'
-			bgs = modified ? 'new modified' : 'new'
-		} else if (modified) {
-			bg = 'item'
-			bgs = 'modified'
 		} else if (row_focused) {
 			bg = 'row'
 			bgs = grid_focused ? 'item-focused focused' : 'item-focused'
@@ -1765,6 +1799,9 @@ function init(id, e) {
 		CS.input_val = input_val
 		CS.bg = bg
 		CS.bgs = bgs
+		CS.dot_state = is_new
+			? (modified ? 'new modified' : 'new')
+			: modified ? 'modified' : null
 		CS.fg = fg
 		CS.editing = editing
 		CS.is_null = is_null
@@ -1780,6 +1817,7 @@ function init(id, e) {
 		let cs = cell_state(ri, field, vri, build_stage)
 		let input_val = cs.input_val
 		let bg = cs.bg, bgs = cs.bgs, fg = cs.fg, editing = cs.editing
+		let dot_state = cs.dot_state
 		let row_focused = cs.row_focused
 		let field_focused = cs.field_focused
 
@@ -1891,6 +1929,8 @@ function init(id, e) {
 			}
 
 			ui.p(0)
+			if (dot_state)
+				ui.grid_cell_dot(dot_state)
 			if (full_width)
 				ui.end_stack()
 			if (!build_stage && focused && row_focused && field_focused) {
@@ -2043,6 +2083,7 @@ function init(id, e) {
 					ui.cmd_add_arg(cs.bgs)
 					ui.cmd_add_arg(fg)
 					ui.cmd_add_arg(text)
+					ui.cmd_add_arg(cs.dot_state)
 				}
 				ui.cmd_end(cmd_i)
 			}
@@ -2220,17 +2261,17 @@ function init(id, e) {
 
 		update_filter_bar()
 
-		/// help and context menu
-
-		if (ui.click)
-			help_open = false
-		update_menu()
-
 		if (e.editing
 				&& !ui.focused(editor_id)
 				&& !ui.focus_inside(id+'.cells')
 			)
 			e.exit_edit()
+
+		/// help and context menu
+
+		if (ui.click)
+			help_open = false
+		update_menu()
 
 		/// mouse input --------------------------------------------------------
 
@@ -2517,24 +2558,14 @@ function init(id, e) {
 			}
 		}
 
-		// Esc: exit edit mode.
+		// Esc: clear quick search or end the edit.
 		if (keydown('escape')) {
 			if (e.quicksearch_text) {
 				e.quicksearch('')
 				return false
 			}
-			if (e.editing) {
-				if (e.exit_edit_on_escape) {
-					e.exit_edit({input: e, cancel: true})
-					return false
-				}
-			} else if (e.undelete_selected_rows({input: e})) {
-				return false
-			} else if (!e.is_picker && ri != null && field) {
-				if (e.is_new(ri) && !e.is_row_edited(ri, true))
-					e.remove_rows([ri], 'delete', {input: e, refocus: true})
-				else
-					e.revert_selected_cells()
+			if (e.editing && e.exit_edit_on_escape) {
+				e.exit_edit()
 				return false
 			}
 		}
@@ -2559,13 +2590,6 @@ function init(id, e) {
 
 			if (e.is_picker) {
 				s.interaction_value = null
-				return false
-			}
-
-			// delete on an already-empty cell leaves edit mode. the key is
-			// spent on that, so it must not go on to delete rows as well.
-			if (e.editing && e.cell_input_val(ri, field.fi) == null) {
-				e.exit_edit({cancel: true})
 				return false
 			}
 
@@ -2594,6 +2618,11 @@ function init(id, e) {
 
 		if (!e.editing && ctrl && keydown('a')) {
 			e.select_all_cells()
+			return false
+		}
+
+		if (!e.editing && !e.is_picker && keydown('ctrl z')) {
+			e.revert_selected_cells()
 			return false
 		}
 
@@ -2707,7 +2736,6 @@ function init(id, e) {
 
 		// Check again because app code may start or end an edit after update().
 		sync_editor()
-		ui.menu(menu_id, menu_items, want_menu)
 
 		/// layout
 
@@ -2818,6 +2846,10 @@ function init(id, e) {
 
 			let overflow = e.auto_expand ? 'contain' : 'auto'
 			let resizer_id = id+'.resizer'
+			let menu_target_i // box that the menu opened by key anchors to
+			let want_menu_target = want_menu == 'keyboard'
+				|| ui.state_of(menu_id, 'open')
+					&& ui.state_of(menu_id, 'open_by_key')
 			ui.stack('', 1, 's', 's')
 				ui.sb_max_wh(
 					ui.state_of(resizer_id, 'w') ?? opt.max_w,
@@ -2826,12 +2858,42 @@ function init(id, e) {
 					's', 's')
 					ui.min_wh(cells_w, cells_h)
 					ui.frame(noop, on_cellview_frame, 0, 'l', 't')
+					// WORKAROUND: a popup's target must be a box of the popup's
+					// own recording, and the cells are built later, during
+					// layout, in the frame's recording. So while the menu is
+					// open by key, a second box is built here over the focused
+					// cell or row for the menu to anchor to. See the TODO in
+					// the POPUP section of ui.js.
+					let foc_vri = e.focused_vri()
+					let foc_vfi = e.focused_vfi()
+					if (want_menu_target && foc_vri != null) {
+						if (foc_vfi != null) {
+							let [x, y, w, h] = cell_rect(foc_vri, foc_vfi)
+							ui.m(x, y, 0, 0)
+							ui.min_wh(w, h)
+						} else if (horiz) {
+							ui.m(0, foc_vri * cell_h, 0, 0)
+							ui.min_wh(cells_w, cell_h)
+						} else {
+							ui.m(foc_vri * row_w, 0, 0, 0)
+							ui.min_wh(row_w, cells_h)
+						}
+						menu_target_i = ui.stack('', 0, 'l', 't')
+						ui.end_stack()
+					}
 				ui.end_scrollbox()
+				// no focused row: the cells' top-left corner.
+				if (want_menu_target && menu_target_i == null) {
+					menu_target_i = ui.stack('', 0, 'l', 't')
+					ui.end_stack()
+				}
 				if (opt.resizable)
 					ui.resizer(resizer_id, null, opt.max_w, opt.max_h)
 			ui.end_stack()
 
 			ui.end_focus_group()
+
+			ui.menu(menu_id, menu_items, want_menu, null, null, menu_target_i)
 
 		ui.end_hv()
 		ui.end_v()

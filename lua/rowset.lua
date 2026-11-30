@@ -791,7 +791,7 @@ function virtual_rowset(init, ...)
 		if isfunc(rs.allow) then
 			allow(rs:allow())
 		elseif isstr(rs.allow) then
-			allow(usr('roles')[rs.allow])
+			allow(user('roles')[rs.allow])
 		end
 		local post = post(nil, null) or empty
 		for k, v in pairs(post) do

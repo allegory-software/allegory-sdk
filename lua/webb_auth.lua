@@ -217,11 +217,14 @@ local function set_req_user(ru, iuid)
 	if multilang() then
 		--user lang has priority over action lang. the request can switch
 		--users: fall back to the action's lang, not to the previous user's.
-		req.lang0 = req.lang0 or lang()
-		req.country0 = req.country0 or country()
-		setlang(u and u.lang or req.lang0)
-		setcountry(u and u.country or req.country0)
+		if not req.lang_before_auth then
+			req.lang_before_auth = lang()
+			req.country_before_auth = country()
+		end
+		setlang(u and u.lang or req.lang_before_auth)
+		setcountry(u and u.country or req.country_before_auth)
 	end
+
 	if not u then return end
 	wlog('', 'auth', 'auth-ok', 'uid=%d%s%s', u.id,
 		ru and ru ~= u and ' ruid=' or '',
@@ -423,7 +426,7 @@ function auth.code(a)
 			local trycount = (u.auth_code_trycount or 0) + 1
 			if trycount >= maxtry then
 				delete_auth_code(uid)
-				allow(false, S('too_many_tries',
+				allow(false, S('auth_code_tries_exhausted',
 					'Too many attempts. Please request a new code.'))
 			else
 				update_user(uid, {

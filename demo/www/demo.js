@@ -243,116 +243,120 @@ function app_dock_empty_tab(tab) {
 		}, {silent: true})
 	}
 
-	scrollbox(tab_id+'.scrollbox', 1, 'auto', 'auto', 's', 's')
-		p(sp4(), sp8())
+	let min_width = ui.em(36)
+	p(sp4(), sp8())
+	v(1, sp2())
 
-		v(0, sp2(), 'c', 't')
+		ui.min_w(min_width)
+		h(0, sp2(), 'c')
 
-			ui.min_w(ui.em(36))
-			h(0, sp2(), 'c')
+			icon('', 'search', 0, 'c', 'c')
+			let search = input(tab_id+'.search')
 
-				icon('', 'search', 0, 'c', 'c')
-				let search = input(tab_id+'.search')
+			if (s.load_error) text('', s.load_error, 0)
 
-				if (s.load_error) text('', s.load_error, 0)
+		end_h()
 
-			end_h()
+		let query = search ? fold_text(search) : null
 
-			let query = search ? fold_text(search) : null
+		scrollbox(tab_id+'.scrollbox', 1, 'auto', 'auto', 's', 's')
+			ui.min_w(min_width)
+			v(0, sp2(), 'c', 't')
 
-			// containers: "New Container" first, then closed containers,
-			// each in its first child's category.
-			let categories = new Map()
-			if (label_matches('New Container', query)) {
-				let item = {container: true, id: null, label: 'New Container',
-					icon: 'layout'}
-				attr(categories, 'Containers', array).push(item)
-			}
-			for (let closed of dock_closed_containers('app_dock')) {
-				if (!label_matches(closed.label, query))
-					continue
-				let found = find_container_category(closed.layout, s.rowset_info)
-				let item = {container: true, id: closed.id, label: closed.label,
-					icon: found?.icon ?? 'layout'}
-				attr(categories, found?.category ?? 'Containers', array).push(item)
-			}
+				// containers: "New Container" first, then closed containers,
+				// each in its first child's category.
+				let categories = new Map()
+				if (label_matches('New Container', query)) {
+					let item = {container: true, id: null, label: 'New Container',
+						icon: 'layout'}
+					attr(categories, 'Containers', array).push(item)
+				}
+				for (let closed of dock_closed_containers('app_dock')) {
+					if (!label_matches(closed.label, query))
+						continue
+					let found = find_container_category(closed.layout, s.rowset_info)
+					let item = {container: true, id: closed.id, label: closed.label,
+						icon: found?.icon ?? 'layout'}
+					attr(categories, found?.category ?? 'Containers', array).push(item)
+				}
 
-			for (let name in views) {
-				let view = views[name]
-				if (!label_matches(view.label, query))
-					continue
-				attr(categories, view.category, array).push(name)
-			}
-			for (let category of s.items)
-				for (let item of category.items)
-					if (label_matches(item.label, query))
-						attr(categories, category.label, array).push(item)
+				for (let name in views) {
+					let view = views[name]
+					if (!label_matches(view.label, query))
+						continue
+					attr(categories, view.category, array).push(name)
+				}
+				for (let category of s.items)
+					for (let item of category.items)
+						if (label_matches(item.label, query))
+							attr(categories, category.label, array).push(item)
 
-			// "Containers" first, then the other categories alphabetically.
-			let category_names = [] // [category, ...]
-			for (let category of categories.keys())
-				if (category != 'Containers')
-					category_names.push(category)
-			category_names.sort()
-			if (categories.has('Containers'))
-				category_names.unshift('Containers')
+				// "Containers" first, then the other categories alphabetically.
+				let category_names = [] // [category, ...]
+				for (let category of categories.keys())
+					if (category != 'Containers')
+						category_names.push(category)
+				category_names.sort()
+				if (categories.has('Containers'))
+					category_names.unshift('Containers')
 
-			let k = 1
-			for (let category of category_names) {
-				let choices = categories.get(category)
-				bold()
-				mt(sp2())
-				large()
-				color('link')
-				text('', category, 0)
-				v(0, sp2())
-					let cols = 5
-					for (let i = 0; i < choices.length; i++) {
-						if (i % 5 == 0)
-							h(0, sp1(), 'l', 't')
-						let choice = choices[i]
-						let is_container = !isstr(choice) && choice.container
-						let is_rowset = !isstr(choice) && !is_container
-						let name = is_container ? choice.id ?? 'new'
-							: is_rowset ? choice.id : choice
-						let view = is_container || is_rowset ? choice : views[name]
-						let icon = view.icon
-						let button_id = tab_id+'.'
-							+ (is_container ? 'container.' : is_rowset ? 'rowset.' : '')
-							+ name+'_button'
-						min_w(em(3))
-						v(0, sp(), 'c', 't')
-							if (button(button_id, icon, null, 0, 'c')) {
-								if (is_container) {
-									if (choice.id == null)
-										set_dock_tab('app_dock', tab.id,
-											{title: 'Container', icon: 'layout',
-												layout: {tabs: []}})
-									else
-										restore_dock_container('app_dock', tab.id,
-											choice.id)
-								} else if (is_rowset) {
-									set_dock_tab('app_dock', tab.id, {
-										kind: 'rowset', title: view.label, icon: icon,
-										args: {rowset_name: name},
-									})
-								} else {
-									set_dock_tab('app_dock', tab.id, {
-										kind: name, title: view.label, icon: icon,
-									})
+				let k = 1
+				for (let category of category_names) {
+					let choices = categories.get(category)
+					bold()
+					mt(sp2())
+					large()
+					color('link')
+					text('', category, 0)
+					v(0, sp2())
+						let cols = 5
+						for (let i = 0; i < choices.length; i++) {
+							if (i % 5 == 0)
+								h(0, sp1(), 'l', 't')
+							let choice = choices[i]
+							let is_container = !isstr(choice) && choice.container
+							let is_rowset = !isstr(choice) && !is_container
+							let name = is_container ? choice.id ?? 'new'
+								: is_rowset ? choice.id : choice
+							let view = is_container || is_rowset ? choice : views[name]
+							let icon = view.icon
+							let button_id = tab_id+'.'
+								+ (is_container ? 'container.' : is_rowset ? 'rowset.' : '')
+								+ name+'_button'
+							min_w(em(3))
+							v(0, sp(), 'c', 't')
+								if (button(button_id, icon, null, 0, 'c')) {
+									if (is_container) {
+										if (choice.id == null)
+											set_dock_tab('app_dock', tab.id,
+												{title: 'Container', icon: 'layout',
+													layout: {tabs: []}})
+										else
+											restore_dock_container('app_dock', tab.id,
+												choice.id)
+									} else if (is_rowset) {
+										set_dock_tab('app_dock', tab.id, {
+											kind: 'rowset', title: view.label, icon: icon,
+											args: {rowset_name: name},
+										})
+									} else {
+										set_dock_tab('app_dock', tab.id, {
+											kind: name, title: view.label, icon: icon,
+										})
+									}
 								}
-							}
-							//small()
-							text_wrapped('view.'+k++, view.label.trim(), 0, 'c', 't')//, em(3))
-						end_v()
-						if (i % cols == cols-1 || i == choices.length - 1)
-							end_h()
-					}
-				end_v()
-			}
+								//small()
+								text_wrapped('view.'+k++, view.label.trim(), 0, 'c', 't')//, em(3))
+							end_v()
+							if (i % cols == cols-1 || i == choices.length - 1)
+								end_h()
+						}
+					end_v()
+				}
 
-		end_v()
-	end_scrollbox()
+			end_v()
+		end_scrollbox()
+	end_v()
 }
 
 function app_dock_app_tab(tab) {
