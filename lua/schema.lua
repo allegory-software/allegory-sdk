@@ -607,6 +607,18 @@ function schema.env.label(name)
 	end
 end
 
+function schema.env.name_col(self, tbl, fld)
+	assert(tbl.is_table and fld, 'name_col is a table field flag')
+	tbl.name_col = fld.col
+end
+
+function schema.env.lookup_extra_cols(cols)
+	return function(self, tbl, fld)
+		assert(tbl.is_table and not fld, 'lookup_extra_cols is a table flag')
+		tbl.lookup_extra_cols = cols
+	end
+end
+
 function schema.env.info(text)
 	return function(self, tbl, fld)
 		assert(not fld, 'info is a table flag: a field takes en_info')

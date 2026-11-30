@@ -71,7 +71,7 @@ db_schema:import(function()
 	types.unit = {str, w = 2, icon = 'ruler', maxlen = 16}
 
 	tables.unit = { icon'ruler', label'Units',
-		unit, unit, pk,
+		unit, unit, pk, name_col,
 		note, note,
 	}
 
@@ -99,7 +99,7 @@ db_schema:import(function()
 	end
 
 	tables.wi = { icon'list-tree', label'Work Items',
-		wi     , idpk,
+		wi     , idpk, label'Work Item',
 		name   , long_name, not_null,
 		code   , name, icon'code',
 		project, id, fk, --custom wi per project

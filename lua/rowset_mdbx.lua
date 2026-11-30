@@ -619,6 +619,17 @@ dynamic_rowset('^lookup_(.+)$', function(tbl)
 			add(cols, name_col)
 		end
 	end
+	if schema.lookup_extra_cols then
+		local selected = index(cols)
+		for col in words(schema.lookup_extra_cols) do
+			if not selected[col] then
+				assertf(schema.fields[col],
+					'unknown lookup_extra_cols column: %s.%s', tbl, col)
+				add(cols, col)
+				selected[col] = true
+			end
+		end
+	end
 	local sel = cat(cols, ', ')
 	return scan_rowset{
 		is_lookup = true,
