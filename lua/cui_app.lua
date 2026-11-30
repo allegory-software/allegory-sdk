@@ -182,6 +182,12 @@ action['unimpersonate.json'] = function()
 end
 
 --tie webb to cui
+action['strings.js'] = function()
+	local texts = S_texts(lang(), 'js')
+	if isempty(texts) then return end
+	out('assign(S_texts, '); out(json(texts)); out')'
+end
+
 function action.en()
 	local vars = {}
 	login() --sets lang from user profile.
@@ -215,6 +221,7 @@ function action.en()
 	<link rel="icon" href="{{favicon_href}}">
 {{{preloads}}}
 	<script src="/glue.js" global></script>
+	<script src="/strings.js?lang={{lang}}"></script>
 	<script src="/ui.js" global></script>
 	<script src="/ui_icon_defs.js"></script>
 	<script src="/ui_login.js"></script>

@@ -32,7 +32,7 @@ TODO
 ]==]
 
 require'webb'
-require'lang'
+require'intl'
 
 --multi-language actions & links ---------------------------------------------
 

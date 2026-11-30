@@ -12,6 +12,7 @@ Rowset attributes to set (* = server-only):
 		pk               : 'col1 ...'    primary key (required)
 	OPTIONAL
 		label            : 'Foo Bar'     label of a master in a detail's toggle
+		label_id         : 'foo_bar'     translation key, defaults to rowset name
 		info             : '...'         description of the rowset
 		category         : 'Foo'         display group of the rowset in menus
 		icon             : 'foo'         icon of the rowset in menus
@@ -56,6 +57,7 @@ Field attributes to set:
 		type             : 'number'|...  client-side type
 	DISPLAY
 		label            : 'Foo Bar'     input-box label / grid column label
+		label_id         : 'foo_bar'     translation key, defaults to field name
 		info             : '...'         input-box info / grid column info
 		section          : 'Section'     form input section
 		tab              : 'Tab'         form input tab
@@ -157,12 +159,70 @@ require'webb_action'
 require'glue'
 local xlsx_workbook = require'xlsxwriter.workbook'
 
+local text_attrs = {'label', 'info'}
+local enum_text_attrs = {label = 'enum_labels', info = 'enum_info'}
+
+local function upper_word(c) return ' '..c:upper() end
+
+local function display_name(name)
+	return (name:gsub('%w', string.upper, 1):gsub('_(%w)', upper_word))
+end
+
+local function text_id(attr, name, label_id)
+	if attr == 'info' then return name..'.info' end
+	return label_id or name
+end
+
+local function enum_text_id(attr, name, v)
+	return text_id(attr, name..'.'..v)
+end
+
+local function source_text(def, name, attr)
+	local text = def[attr]
+	if name and attr == 'label' and text == nil then
+		text = display_name(name)
+	end
+	return name and text_id(attr, name, def.label_id), text
+end
+
+local function register_field_texts(f, name)
+	for _, attr in ipairs(text_attrs) do
+		local id, text = source_text(f, name, attr)
+		S_ids_add_id('lua', 'rowset', id, text)
+		for v, text in pairs(f[enum_text_attrs[attr]] or empty) do
+			local id = enum_text_id(attr, name, v)
+			S_ids_add_id('lua', 'rowset', id, text)
+		end
+	end
+end
+
+local function register_rowset_text(rs)
+	for _, attr in ipairs(text_attrs) do
+		local id, text = source_text(rs, rs.name, attr)
+		S_ids_add_id('lua', 'rowset', id, text)
+	end
+	for _, f in ipairs(rs.fields) do
+		register_field_texts(f, f.name)
+	end
+	for name, def in pairs(rs.params or empty) do
+		register_field_texts(def, name)
+	end
+end
+
 local rowset_mt = {}
 function rowset_mt:__newindex(name, rs)
 	if istab(rs) then rs.name = name end
 	rawset(self, name, rs)
 end
 rowset = setmetatable({}, rowset_mt)
+
+function register_rowset_texts()
+	for _, rs in pairs(rowset) do
+		if istab(rs) and rs.client_fields then
+			register_rowset_text(rs)
+		end
+	end
+end
 
 function dynamic_rowset(match_name, create_rowset)
 	if isstr(match_name) then
@@ -196,9 +256,9 @@ local client_field_attrs = {
 	filter = 1,
 	icon = 1,
 	text_color = 1,
-	name=1, type=1, label=1, info=1, client_default=1, align=1,
+	name=1, type=1, client_default=1, align=1,
 	has_server_default=1, auto_increment=1,
-	enum_values=1, enum_labels=1, enum_info=1, not_null=1, min=1, maxlen=1,
+	enum_values=1, not_null=1, min=1, maxlen=1,
 	scale=1, decimals=1,
 	slider_min = 1, slider_max = 1,
 	slider_markers = 1, slider_scale_base = 1, slider_scales = 1,
@@ -215,10 +275,10 @@ local client_field_attrs = {
 --plus the param attrs.
 local client_param_attrs = { -- {attr -> 1}
 	for_cols = 1, accept_many = 1, client_filter = 1, auto_bind = 1,
-	type = 1, label = 1, info = 1, align = 1,
+	type = 1, align = 1,
 	not_null = 1, min = 1, max = 1, maxlen = 1,
 	scale = 1, decimals = 1, precision = 1,
-	enum_values = 1, enum_labels = 1, enum_info = 1,
+	enum_values = 1,
 	slider_min = 1, slider_max = 1,
 	slider_markers = 1, slider_scale_base = 1, slider_scales = 1,
 	hour_step = 1, minute_step = 1, second_step = 1,
@@ -230,38 +290,28 @@ local client_param_attrs = { -- {attr -> 1}
 
 local row_errtypes = 'row field'
 
---most specific text: in this rowset, in this table, anywhere, then en_text.
---rowset ids are keyed by name, table ids by col, per xlang.lua.
-local function S_text(attr, en_text, name, col, tbl_name, rowset_name)
-	return rowset_name and S(_('%s:%s.%s.rowset', attr, name, rowset_name))
-		or tbl_name and S(_('%s:%s.%s.table', attr, col, tbl_name))
-		or S(_('%s:%s', attr, name)) or en_text
-end
-
-local function resolve_enum_texts(t, en_attr, attr, text_attr)
-	if not t[en_attr] then return end
-	t[attr] = function(rowset_name)
-		local name, col = t.name or t.col, t.col or t.name
-		local texts = {}
-		for i, v in ipairs(t.enum_values) do
-			texts[v] = S_text(text_attr, t[en_attr][v],
-				name..'.'..v, col..'.'..v, t.table, rowset_name)
-		end
-		return texts
-	end
-end
-
-local function make_translatable_fields_attrs(t)
-	for i,attr in ipairs{'label', 'info'} do
-		local en_attr = 'en_'..attr
-		t[attr] = function(rowset_name)
-			return S_text(attr, call(t[en_attr]), t.name, t.col or t.name,
-				t.table, rowset_name)
+local function update_client_text(f, client_field, name, translate)
+	for _, attr in ipairs(text_attrs) do
+		local id, text = source_text(f, name, attr)
+		client_field[attr] = translate and S(id) or text
+		local enum_attr = enum_text_attrs[attr]
+		local defaults = f[enum_attr]
+		if defaults and f.enum_values then
+			local texts = {}
+			for _, v in ipairs(f.enum_values) do
+				texts[v] = translate and S(enum_text_id(attr, name, v))
+					or defaults[v]
+			end
+			client_field[enum_attr] = texts
+		else
+			client_field[enum_attr] = defaults
 		end
 	end
-	--enum ids carry the value after the col.
-	resolve_enum_texts(t, 'en_enum_labels', 'enum_labels', 'enum_label')
-	resolve_enum_texts(t, 'en_enum_info', 'enum_info', 'enum_info')
+end
+
+local function S_rowset_text(rs, attr)
+	local id, text = source_text(rs, rs.name, attr)
+	return id and S(id) or text
 end
 
 local col_attrs = {'id_col', 'parent_col', 'tree_col', 'has_children_col',
@@ -382,7 +432,6 @@ function virtual_rowset(init, ...)
 			if ro_cols[f.name] then
 				f.readonly = true
 			end
-			make_translatable_fields_attrs(f)
 			update(f, rs.field_attrs and rs.field_attrs[f.name])
 			if pk_cols[f.name] then
 				f.not_null = true
@@ -455,13 +504,9 @@ function virtual_rowset(init, ...)
 	end
 
 	local function update_client_fields()
-		for i,f in ipairs(rs.client_fields) do
-			for k,v in pairs(f) do
-				local v = rs.fields[i][k]
-				if isfunc(v) then --value getter/generator
-					f[k] = v(rs.name)
-				end
-			end
+		local translate = rs.name ~= nil
+		for i, f in ipairs(rs.fields) do
+			update_client_text(f, rs.client_fields[i], f.name, translate)
 		end
 	end
 
@@ -512,16 +557,15 @@ function virtual_rowset(init, ...)
 		end
 		update_client_fields()
 		rs.client_params = {} -- {name -> client field def}
+		local translate = rs.name ~= nil
 		for name, def in pairs(rs.params or empty) do
 			local client_param = {} -- {client attr -> value}
 			for k, v in pairs(def) do
 				if client_param_attrs[k] then
-					if isfunc(v) then --value getter/generator
-						v = v(rs.name)
-					end
 					client_param[k] = v
 				end
 			end
+			update_client_text(def, client_param, name, translate)
 			rs.client_params[name] = client_param
 		end
 		local client_actions = rs.actions and {}
@@ -539,8 +583,8 @@ function virtual_rowset(init, ...)
 			can_move_rows = rs.can_move_rows,
 			can_load_changed_rows = rs.load_changed_rows ~= nil,
 			actions = client_actions,
-			label = rs.label,
-			info = rs.info,
+			label = S_rowset_text(rs, 'label'),
+			info = S_rowset_text(rs, 'info'),
 			fields = rs.client_fields,
 			params = rs.client_params,
 			pk = rs.pk,
@@ -890,7 +934,7 @@ local function list_rowsets()
 			end
 			add(list, {
 				name = name,
-				label = t.label,
+				label = S_rowset_text(t, 'label'),
 				category = t.category or 'Other',
 				icon = t.icon,
 				masters = masters,

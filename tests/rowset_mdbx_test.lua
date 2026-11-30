@@ -417,7 +417,7 @@ function test.table_flags_internal_info()
 			listed[row[1]] = row[2]
 		end
 		assert(listed.table_person == 'Person')
-		assert(listed.rowsets == null) --no label: the client derives it.
+		assert(listed.rowsets == 'Rowsets')
 		assert(not listed.table_grp and not listed.table_grp_person)
 		local names = {'table_grp', 'table_person', 'table_grp_person',
 			'lookup_grp', 'lookup_person'}

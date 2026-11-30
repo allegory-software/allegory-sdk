@@ -72,7 +72,7 @@ to create build scripts for new libraries without using a build system.
   * [daemon](lua/daemon.lua)           - Scaffold/boilerplate for writing server apps
   * [cmdline](lua/cmdline.lua)         - Command-line arg processing
   * [pbuffer](lua/pbuffer.lua)         - Dynamic binary buffer for decoding and encoding
-  * [lang](lua/lang.lua)               - Multi-language, country and currency support
+  * [intl](lua/intl.lua)               - Multi-language, country and currency support
   * [reflect](lua/reflect.lua)         - [FFI reflection](https://corsix.github.io/ffi-reflect/) library
 * __Platform APIs__
   * [fs](lua/fs.lua)                   - Files, directories, symlinks, pipes, memory mapping

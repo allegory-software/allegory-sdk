@@ -661,6 +661,7 @@ dynamic_rowset('^table_(.+)$', function(tbl)
 		assertf(is_link_table(schema), 'members: `%s` is not a link table', tbl)
 		local rs = members_rowset(tbl)
 		rs.label = table_label(tbl, schema)
+		rs.info = schema.info
 		rs.category = schema.category
 		rs.icon = schema.icon
 		rs.internal = schema.internal
@@ -757,7 +758,7 @@ local function members_rowset_init(rs, link_table)
 		end
 
 		add_field({name = '$member', type = 'bool', not_null = true,
-			en_label = 'Member', icon = 'check'}, link_table, schema.pk[1])
+			label = 'Member', icon = 'check'}, link_table, schema.pk[1])
 
 		lookups = {}
 		rs.params = {}

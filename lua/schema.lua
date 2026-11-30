@@ -76,8 +76,8 @@ FIELD FLAGS
 	aka'old1 old2'                  former names (also a table flag)
 	section'Name', tab'Name'        set field.section / field.tab
 	icon'name'                     set field.icon (also a table flag)
-	label'Name'                    table flag: set tbl.label (display text)
-	info'Text'                     table flag: set tbl.info (display text)
+	label'Name'                    set field.label (also a table flag)
+	info'Text'                     set field.info (also a table flag)
 
 SCHEMA WORDS AND METHODS
 
@@ -593,18 +593,19 @@ function schema.env.tab(name)
 	return {tab = name}
 end
 
-function schema.env.icon(name)
+local function attr_flag(attr, val)
 	return function(self, tbl, fld)
 		local entity = fld or tbl
-		entity.icon = name
+		entity[attr] = val
 	end
 end
 
-function schema.env.label(name)
-	return function(self, tbl, fld)
-		assert(not fld, 'label is a table flag: a field takes en_label')
-		tbl.label = name
-	end
+function schema.env.icon(name)
+	return attr_flag('icon', name)
+end
+
+function schema.env.label(text)
+	return attr_flag('label', text)
 end
 
 function schema.env.name_col(self, tbl, fld)
@@ -620,10 +621,7 @@ function schema.env.lookup_extra_cols(cols)
 end
 
 function schema.env.info(text)
-	return function(self, tbl, fld)
-		assert(not fld, 'info is a table flag: a field takes en_info')
-		tbl.info = text
-	end
+	return attr_flag('info', text)
 end
 
 local function trigger_pos(tgs, when, op)

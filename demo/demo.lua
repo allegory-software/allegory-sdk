@@ -25,6 +25,7 @@ wwwdir'../www'
 
 require'rowset_mdbx'
 require'views_db'
+require'views_intl'
 require'views_os'
 require'webb_call'
 require'views_pm'

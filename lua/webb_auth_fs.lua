@@ -22,10 +22,6 @@ require'fs'
 
 local fs = {}
 
-local function checknotexists(NAME, val)
-	allow(not val, S(NAME..'_already_exists', NAME..' already exists: %s', val))
-end
-
 --paths ----------------------------------------------------------------------
 
 local function check_filename(s)
@@ -137,7 +133,8 @@ end
 
 function fs.rename_host(old_host, new_host)
 	assert(locked_w)
-	checknotexists('host', try_tenant_by_host(new_host) and new_host)
+	allow(not try_tenant_by_host(new_host),
+		S('host_already_exists', 'host already exists: %s', new_host))
 	rename(hostlinkpath(old_host), hostlinkpath(new_host)) --commit
 end
 
@@ -224,7 +221,9 @@ function fs.uid_by(KEY, tid, key)
 end
 
 local function check_uid_by(KEY, tid, key)
-	allow(not fs.uid_by(KEY, tid, key), S(KEY..'_taken', KEY..' already registered'))
+	allow(not fs.uid_by(KEY, tid, key), KEY == 'email'
+		and S('email_taken', 'email already registered')
+		or S('phone_taken', 'phone already registered'))
 end
 
 local function add_uid_by(KEY, tid, key, uid)

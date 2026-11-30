@@ -73,7 +73,7 @@ function auth_schema()
 
 	if _G.multilang() then
 
-		import'lang'
+		import'intl'
 
 		add_cols('user after note', {
 			lang        , lang    , weak_fk, tab'Profile',
@@ -91,11 +91,6 @@ require'mdbx_scan'
 db_schema:import(auth_schema)
 
 local store = {}
-
-local function checknotexists(NAME, val)
-	allow(not val,
-		S(NAME..'_already_exists', NAME..' already exists: %s', val))
-end
 
 local function normalize_host(host)
 	return host:trim():lower()
@@ -164,7 +159,8 @@ function store.del_tenant(tid)
 end
 
 function store.rename_host(old_host, new_host)
-	checknotexists('host', try_tenant_by_host(new_host) and new_host)
+	allow(not try_tenant_by_host(new_host),
+		S('host_already_exists', 'host already exists: %s', new_host))
 	local tid = tenant_by_host(old_host)
 	store.del_host(old_host)
 	store.add_host(new_host, tid)
@@ -288,8 +284,9 @@ function store.uid_by(KEY, tid, key)
 end
 
 local function check_uid_by(KEY, tid, key)
-	allow(not store.uid_by(KEY, tid, key),
-		S(KEY..'_taken', KEY..' already registered'))
+	allow(not store.uid_by(KEY, tid, key), KEY == 'email'
+		and S('email_taken', 'email already registered')
+		or S('phone_taken', 'phone already registered'))
 end
 
 local function add_user_tenant(uid, tid, u)

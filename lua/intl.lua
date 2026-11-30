@@ -577,6 +577,7 @@ local function mkapi(name, names, rows, cols, default_val)
 	for i,row in ipairs(rows) do
 		t[row[1]] = row
 	end
+	local col_index = index(cols)
 	local default_name = 'default_'..name
 	local function default()
 		return config(default_name, default_val)
@@ -587,7 +588,7 @@ local function mkapi(name, names, rows, cols, default_val)
 		local v = te and te[private_name] or default()
 		if not k then return v end
 		local t = assert(t[v])
-		local v = t[assert(cols[v])]
+		local v = t[assert(col_index[k])]
 		assert(v ~= nil)
 		return v
 	end
@@ -664,9 +665,50 @@ function S_ids_add_id(ext, file, id, en_s)
 	end
 end
 
+local s_call_patt = "%f[%w_]Sf?%s*%(%s*(['\"])([%w_]+)%1%s*,"
+	.."%s*(['\"])(.-)%3%s*[,%)]"
+
 function S_ids_add_lua(file, s)
-	for id, en_s in s:gmatch"[^%w_]Sf?%(%s*'([%w_]+)'%s*,%s*'(.-)'%s*[,%)]" do
+	for _, id, _, en_s in s:gmatch(s_call_patt) do
+		en_s = en_s:gsub('\\(.)', function(c)
+			if c == 'n' then return '\n' end
+		end)
 		S_ids_add_id('lua', file, id, en_s)
+	end
+end
+
+
+function S_ids_add_js(file, s)
+	for _, id, _, en_s in s:gmatch(s_call_patt) do
+		en_s = en_s:gsub('\\(.)(%x*)', function(c, hex)
+			if c == 'n' then return '\n'..hex end
+			if c == 'u' and #hex >= 4 then
+				local text = try_json_decode('"\\u'..hex:sub(1, 4)..'"')
+				if text then return text..hex:sub(5) end
+			end
+		end)
+		S_ids_add_id('js', file, id, en_s)
+	end
+end
+
+function S_ids_add_html(file, s)
+
+	local function add_id(id, en_s)
+		S_ids_add_id('html', file, id, en_s)
+	end
+
+	--<t s=ID>EN_S</t>
+	for id, en_s in s:gmatch'<t%s+s=([%w_%-]+).->(.-)</t>' do
+		add_id(id, en_s)
+	end
+
+	--replace attr:s:ID="EN_S" and attr:s:ID=EN_S
+	for id, en_s in s:gmatch'%s[%w_%-]+%:s%:([%w_%-]+)=(%b"")' do
+		en_s = en_s:sub(2, -2)
+		add_id(id, en_s)
+	end
+	for id, en_s in s:gmatch'%s[%w_%-]+%:s%:([%w_%-]+)=([^%s>]*)' do
+		add_id(id, en_s)
 	end
 end
 
@@ -678,8 +720,9 @@ local function S_texts_file(lang, ext)
 end
 
 local function S_texts_file_load(file)
-	if not exists(file) then return end
-	return eval_file(file)
+	local s = load(file)
+	if not s then return end
+	return eval(s)
 end
 
 S_texts = memoize(function(lang, ext)
@@ -712,6 +755,7 @@ function S_for(ext, id, fmt, ...)
 		S_texts(lang(), ext)[id]
 		or S_texts(default_lang(), ext)[id]
 		or fmt
+	if select('#', ...) == 0 then return fmt end
 	return fmt and _(fmt, ...)
 end
 
@@ -773,21 +817,21 @@ end
 do
 local t = {}
 function format_duration(s, fmt) -- approx[+s] | long | nil
-	if fmt == 'approx' then
+	if fmt == 'approx' or fmt == 'approx+s' then
 		if s > 2 * 365 * 24 * 3600 then
-			return format(S('n_years', '%d years'), floor(s / (365 * 24 * 3600)))
+			return S('n_years', '%d years', floor(s / (365 * 24 * 3600)))
 		elseif s > 2 * 30.5 * 24 * 3600 then
-			return format(S('n_months', '%d months'), floor(s / (30.5 * 24 * 3600)))
+			return S('n_months', '%d months', floor(s / (30.5 * 24 * 3600)))
 		elseif s > 1.5 * 24 * 3600 then
-			return format(S('n_days', '%d days'), floor(s / (24 * 3600)))
+			return S('n_days', '%d days', floor(s / (24 * 3600)))
 		elseif s > 2 * 3600 then
-			return format(S('n_hours', '%d hours'), floor(s / 3600))
+			return S('n_hours', '%d hours', floor(s / 3600))
 		elseif s > 2 * 60 then
-			return format(S('n_minutes', '%d minutes'), floor(s / 60))
+			return S('n_minutes', '%d minutes', floor(s / 60))
 		elseif s > 60 then
 			return S('one_minute', '1 minute')
 		elseif fmt == 'approx+s' then
-			return format(S('n_seconds', '%d seconds'), s)
+			return S('n_seconds', '%d seconds', s)
 		else
 			return S('seconds', 'seconds')
 		end
@@ -800,11 +844,22 @@ function format_duration(s, fmt) -- approx[+s] | long | nil
 		local s = s - m * 60
 		if fmt == 'long' then
 			for i=#t,1,-1 do t[i]=nil end
-			local i=1
-			if d ~= 0            then t[i] = d; t[i+1] = d > 1 and S'days'    or S'day'   ; i=i+2 end
-			if h ~= 0            then t[i] = h; t[i+1] = h > 1 and S'hours'   or S'hour'  ; i=i+2 end
-			if m ~= 0            then t[i] = m; t[i+1] = m > 1 and S'minutes' or S'minute'; i=i+2 end
-			if s ~= 0 or #t == 0 then t[i] = s; t[i+1] = s > 1 and S'seconds' or S'second'; i=i+2 end
+			if d ~= 0 then
+				add(t, d)
+				add(t, d > 1 and S('days', 'days') or S('day', 'day'))
+			end
+			if h ~= 0 then
+				add(t, h)
+				add(t, h > 1 and S('hours', 'hours') or S('hour', 'hour'))
+			end
+			if m ~= 0 then
+				add(t, m)
+				add(t, m > 1 and S('minutes', 'minutes') or S('minute', 'minute'))
+			end
+			if s ~= 0 or #t == 0 then
+				add(t, s)
+				add(t, s > 1 and S('seconds', 'seconds') or S('second', 'second'))
+			end
 			return concat(t, ' ')
 		else
 			if d ~= 0 then return format('%dd%02dh%02dm%02ds', d, h, m, s) end
@@ -823,12 +878,13 @@ function format_timeago(utc, time, from_time)
 		utc, time, from_time = false, utc, time
 	end
 	local s = (from_time or lua_time(utc)) - time
-	return format(s > 0 and S('time_ago', '%s ago') or S('time_in', 'in %s'),
-		format_duration(abs(s), 'approx'))
+	local duration = format_duration(abs(s), 'approx')
+	return s > 0 and S('time_ago', '%s ago', duration)
+		or S('time_in', 'in %s', duration)
 end
 
 function week_start(country_code) --Sun=0, Mon=1, Sat=-1, Fri=-2
 	return country(country_code, 'week_start_offset')
 end
 
-return lang_schema --so you can call schema:import'lang'
+return lang_schema --so you can call schema:import'intl'

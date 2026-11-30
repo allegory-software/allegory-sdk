@@ -1,5 +1,5 @@
 require'webb_auth'
-require'lang'
+require'intl'
 
 rm_rf'/tmp/webb_auth_test'
 config{vardir = '/tmp/webb_auth_test'}

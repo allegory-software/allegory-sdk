@@ -2123,11 +2123,11 @@ function post(url, upload, success, fail, opt) {
 	}, opt))
 }
 
-// multi-language stubs replaced in webb_spa.js ------------------------------
+// multi-language support ---------------------------------------------------
 
-// stub for getting message strings that can be translated multiple languages.
+let S_texts = obj()
 function S(name, en_s, ...args) {
-	return subst(en_s, ...args)
+	return subst(S_texts[name] ?? en_s, ...args)
 }
 
 // stub for getting current language.
@@ -2200,7 +2200,7 @@ url_parse, url_format,
 custom_event, listen,
 announce, broadcast,
 ajax, get, post,
-S, lang, country, href,
+S, S_texts, lang, country, href,
 }
 
 window.glue = glue

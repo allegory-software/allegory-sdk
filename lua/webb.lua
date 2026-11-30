@@ -918,33 +918,6 @@ end
 
 --lang integration -----------------------------------------------------------
 
-function S_ids_add_js(file, s)
-	for id, en_s in s:gmatch"[^%w_]Sf?%(%s*'([%w_]+)'%s*,%s*'(.-)'%s*[,%)]" do
-		S_ids_add_id('js', file, id, en_s)
-	end
-end
-
-function S_ids_add_html(file, s)
-
-	local function add_id(id, en_s)
-		S_ids_add_id('html', file, id, en_s)
-	end
-
-	--<t s=ID>EN_S</t>
-	for id, en_s in s:gmatch'<t%s+s=([%w_%-]+).->(.-)</t>' do
-		add_id(id, en_s)
-	end
-
-	--replace attr:s:ID="EN_S" and attr:s:ID=EN_S
-	for id, en_s in s:gmatch'%s[%w_%-]+%:s%:([%w_%-]+)=(%b"")' do
-		en_s = en_s:sub(2, -2)
-		add_id(id, en_s)
-	end
-	for id, en_s in s:gmatch'%s[%w_%-]+%:s%:([%w_%-]+)=([^%s>]*)' do
-		add_id(id, en_s)
-	end
-end
-
 function html_filter_lang(s, lang)
 
 	local lang0 = lang

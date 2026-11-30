@@ -5,7 +5,7 @@
 --if not ... then require'schema_test'; return end
 
 require'glue'
-require'lang' --format_timeago(), format_timeofday(), format_duration()
+require'intl' --format_timeago(), format_timeofday(), format_duration()
 require'schema'
 
 --NOTE: locals clash with words in the schema definition below so we name
@@ -95,7 +95,7 @@ do
 		local collation = 'list\0'..cat(vals, '\0')
 		return {
 			type = 'enum', enum_values = vals,
-			en_enum_labels = labels, en_enum_info = info,
+			enum_labels = labels, enum_info = info,
 			mdbx_type = 'utf8', maxlen = maxlen, nozero = true,
 			mdbx_collation = collation,
 			sort_collation = collation,
@@ -257,17 +257,17 @@ return function()
 	types.ctime = {
 		time, not_null, readonly = true,
 		server_default'now()',
-		en_label = 'Created At',
+		label = 'Created At',
 	}
 	types.mtime = {
 		time, not_null, icon'clock', readonly = true,
 		server_default'now()', on_update'now()',
-		en_label = 'Last Modified At',
+		label = 'Last Modified At',
 	}
 	types.atime = {
 		time, not_null, icon'history', readonly = true,
 		server_default'now()',
-		en_label = 'Last Accessed At',
+		label = 'Last Accessed At',
 	}
 
 	types.lang     = {str, w = 2, icon = 'language', maxlen = 2, fixed}

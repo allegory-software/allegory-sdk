@@ -51,7 +51,7 @@ CONFIG
 ]==]
 
 require'webb_action'
-require'lang'
+require'intl'
 
 local sdkdir = dirname(exedir())
 wwwdir(sdkdir..'/www')
