@@ -24,11 +24,12 @@ Nav config:
 
 Master binding:
 
-	nav.master_rowset_names -> {param name -> rowset name} | null
-	ui.master_id(id, param, rowset_name, auto_bind) -> master_id | undefined
-	ui.has_master_toggle(rowset_name) -> t|f
+	nav.master_domains -> {param name -> domain} | null
+	ui.master_id(id, param, rowset_name, auto_bind, [domain])
+		-> master_id | undefined
+	ui.has_master_toggle(rowset_name, [domain], [id]) -> t|f
 	ui.has_master_toggles(nav) -> t|f
-	ui.master_toggle(id, param, rowset_name, auto_bind, label)
+	ui.master_toggle(id, param, rowset_name, auto_bind, label, [domain])
 	nav.set_param_frozen(param, frozen)  keep param val incl. on page reloads
 	nav.param_vals(name) -> [val, ...] | undefined    current param values
 
@@ -735,34 +736,66 @@ let listen_rowset_events = memoize(function() {
 // navs that can be masters: live non-picker navs, in creation order.
 let rowset_navs = {} // {rowset_name -> [nav, ...]}
 
-// the preferred not-hidden nav with rowset_name, else the nearest one.
-function find_master_nav(rowset_name, preferred_id) {
-	let navs = rowset_navs[rowset_name] ?? empty_array
+// true if nav is the nav with id or follows it through its masters.
+function follows_nav(nav, id) {
+	if (nav.id == id)
+		return true
+	for (let param in nav.param_sources) {
+		let master_nav = ui.state_of(nav.param_sources[param], 'nav')
+		if (master_nav && follows_nav(master_nav, id))
+			return true
+	}
+	return false
+}
+
+// the masters of id: the sources of domain if given, else the navs with
+// rowset_name. masters must be visible and must not form a cycle.
+let master_choices = [] // [{id, label, nav, cols, is_pk}, ...], reused
+function fill_master_choices(rowset_name, domain, id) {
+	master_choices.length = 0
+	if (domain) {
+		for (let nav_rowset_name in rowset_navs)
+			for (let nav of rowset_navs[nav_rowset_name]) {
+				let sources = nav.master_sources[domain]
+				if (!sources) continue
+				if (ui.is_state_hidden(nav.id) || follows_nav(nav, id)) continue
+				for (let source of sources)
+					master_choices.push(source)
+			}
+	} else {
+		for (let nav of rowset_navs[rowset_name] ?? empty_array)
+			if (!ui.is_state_hidden(nav.id) && !follows_nav(nav, id))
+				master_choices.push(nav.rowset_master)
+	}
+	return master_choices
+}
+
+// the preferred master, else the nearest pk master.
+function find_master(rowset_name, domain, preferred_id, id) {
+	let choices = fill_master_choices(rowset_name, domain, id)
 	if (preferred_id)
-		for (let i = navs.length-1; i >= 0; i--) { // nav index
-			let nav = navs[i]
-			if (nav.id != preferred_id) continue
-			if (!ui.is_state_hidden(nav.id))
-				return nav
-		}
-	let nearest_nav // nearest visible master, the last one on a tie
-	let nearest_depth // shared parent depth of nearest_nav
-	for (let i = navs.length-1; i >= 0; i--) { // nav index
-		let nav = navs[i]
-		if (ui.is_state_hidden(nav.id))
+		for (let choice of choices)
+			if (choice.id == preferred_id)
+				return choice
+	let nearest_choice // nearest pk master, the last one on a tie
+	let nearest_depth // shared parent depth of nearest_choice
+	for (let i = choices.length-1; i >= 0; i--) { // choice index
+		let choice = choices[i]
+		if (!choice.is_pk)
 			continue
-		if (!nearest_nav) {
-			nearest_nav = nav
+		if (!nearest_choice) {
+			nearest_choice = choice
 		} else {
-			nearest_depth ??= ui.get_dock_shared_parent_depth(nearest_nav.id)
-			let depth = ui.get_dock_shared_parent_depth(nav.id)
+			nearest_depth ??=
+				ui.get_dock_shared_parent_depth(nearest_choice.nav.id)
+			let depth = ui.get_dock_shared_parent_depth(choice.nav.id)
 			if (depth > nearest_depth) {
-				nearest_nav = nav
+				nearest_choice = choice
 				nearest_depth = depth
 			}
 		}
 	}
-	return nearest_nav
+	return nearest_choice
 }
 
 function master_toggle_pick(toggle_id) {
@@ -773,62 +806,64 @@ function master_toggle_pick(toggle_id) {
 	return field.is_values ? (v ? field.enum_values[0] : null) : v
 }
 
-ui.master_id = function(id, param, rowset_name, auto_bind) {
-	let picked_id = master_toggle_pick(id+'.master.'+param) // nav id | null
+// -> {id, label, nav, cols, is_pk} | undefined
+function master_choice(id, param, rowset_name, auto_bind, domain) {
+	let picked_id = master_toggle_pick(id+'.master.'+param) // master id | null
 	if (picked_id === undefined)
 		picked_id = ui.saved_state[id+'.masters']?.[param]
 	else
 		ui.save_state(id+'.masters', param, picked_id)
 	if (picked_id === null || (picked_id === undefined && auto_bind === false))
 		return
-	return find_master_nav(rowset_name, picked_id)?.id
+	return find_master(rowset_name, domain, picked_id, id)
 }
 
-ui.has_master_toggle = function(rowset_name) {
-	let n = 0 // visible master count
-	for (let nav of rowset_navs[rowset_name] ?? empty_array)
-		if (!ui.is_state_hidden(nav.id))
-			n++
-	return n >= 1
+ui.master_id = function(id, param, rowset_name, auto_bind, domain) {
+	return master_choice(id, param, rowset_name, auto_bind, domain)?.id
+}
+
+ui.has_master_toggle = function(rowset_name, domain, id) {
+	return fill_master_choices(rowset_name, domain, id).length >= 1
 }
 
 ui.has_master_toggles = function(nav) {
 	let frozen_vals = ui.saved_state[nav.id+'.frozen_params'] ?? empty_obj
-	for (let param in nav.master_rowset_names) {
+	for (let param in nav.master_domains) {
 		if (param in frozen_vals) continue
-		if (ui.has_master_toggle(nav.master_rowset_names[param]))
+		if (ui.has_master_toggle(null, nav.master_domains[param], nav.id))
 			return true
 	}
 	return false
 }
 
-ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label) {
-	if (!ui.has_master_toggle(rowset_name))
+ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
+	domain
+) {
+	// fills master_choices: call it before filling them below.
+	let master_id = ui.master_id(nav_id, param, rowset_name, auto_bind, domain)
+	let choices = fill_master_choices(rowset_name, domain, nav_id)
+	if (!choices.length)
 		return
 	let id = nav_id+'.master.'+param
-	let master_id = ui.master_id(nav_id, param, rowset_name, auto_bind)
-	let navs = rowset_navs[rowset_name] ?? empty_array
 	let field = ui.input_field(id) // enum field of the last build, or nothing
 	let has_changed = !field || field.label != label
-	let n = 0 // visible master count
-	for (let nav of navs) {
-		if (ui.is_state_hidden(nav.id))
-			continue
-		if (field?.enum_values[n] != nav.id || field.enum_labels[nav.id] != nav.label)
+	let n = choices.length // master count
+	for (let i = 0; i < n; i++) { // choice index
+		let choice = choices[i]
+		if (field?.enum_values[i] != choice.id
+			|| field.enum_labels[choice.id] != choice.label
+		)
 			has_changed = true
-		n++
 	}
 	let is_single = n == 1
 	if (has_changed || field.enum_values.length != n
 		|| !!field.is_values != is_single
 	) {
-		let values = [] // [master nav id, ...]
-		let labels = obj() // {master nav id -> label}
-		for (let nav of navs) {
-			if (ui.is_state_hidden(nav.id))
-				continue
-			values.push(nav.id)
-			labels[nav.id] = nav.label
+		let values = [] // [master id, ...]
+		let labels = obj() // {master id -> label}
+		for (let choice of choices) {
+			values.push(choice.id)
+			labels[choice.id] = choice.label
 		}
 		field = ui.create_field({
 			type: is_single ? 'enum_list' : 'enum', label: label,
@@ -954,7 +989,7 @@ ui.nav = function(id, opt) {
 	// params
 	e.params = null // {param->def} after rowset is loaded
 	e.param_bar_fields = null // [field, ...]: fields of the param bar's inputs
-	e.master_rowset_names = null // {param name -> rowset name}
+	e.master_domains = null // {param name -> domain}
 	e.param_bar_vals ??= empty_obj // {param->val}; param bar values
 	let param_vals = null // {param->[val, ...]}
 	let param_source_vals = obj() // {input_id->val | nav_id->sel_change_no}
@@ -965,6 +1000,7 @@ ui.nav = function(id, opt) {
 	e.param_sources = obj()
 	for (let param in e.param_bindings)
 		e.param_sources[param] = e.param_bindings[param]
+	e.param_masters = obj() // {param->{id, label, nav, cols, is_pk}}
 	let can_be_master = !!e.rowset_name && !e.is_picker // in rowset_navs
 	e.label ??= e.rowset_name && display_name(e.rowset_name)
 
@@ -2571,7 +2607,8 @@ ui.nav = function(id, opt) {
 			let for_cols = e.params?.[param].for_cols // 'COL ...'
 			let col_n = for_cols ? words(for_cols).length : 1
 			let master_nav = s.nav
-			let lookup_cols = e.params?.[param].lookup_cols // 'COL ...', or pk
+			let lookup_cols = e.param_masters[param]?.cols
+				?? e.params?.[param].lookup_cols // 'COL ...', or pk
 			let is_ready = master_nav?.ready
 			let key_fields = is_ready && lookup_cols
 				? words(lookup_cols).map(col => master_nav.all_fields_map[col])
@@ -2702,16 +2739,18 @@ ui.nav = function(id, opt) {
 	// called per-frame, hence sel_change_no to make checking cheaper.
 	function reload_if_params_changed() {
 		let has_changed = false
-		for (let param in e.master_rowset_names) {
-			let master_id0 = e.param_sources[param] // last binding, or undefined
-			let rowset_name = e.master_rowset_names[param]
-			let master_id1 = ui.master_id(e.id, param, rowset_name,
-				e.params[param].auto_bind)
-			if (master_id1 != master_id0) {
-				if (master_id1)
-					e.param_sources[param] = master_id1
-				else
+		for (let param in e.master_domains) {
+			let master0 = e.param_masters[param] // last binding, or undefined
+			let master1 = master_choice(e.id, param, null,
+				e.params[param].auto_bind, e.master_domains[param])
+			if (master1?.id != master0?.id) {
+				if (master1) {
+					e.param_masters[param] = master1
+					e.param_sources[param] = master1.nav.id
+				} else {
+					delete e.param_masters[param]
 					delete e.param_sources[param]
+				}
 				has_changed = true
 			}
 		}
@@ -5639,7 +5678,7 @@ ui.nav = function(id, opt) {
 		e.params = rs.params ?? null
 		// create an input on the param bar for each unbound non-col param.
 		e.param_bar_fields = [] // [field, ...]
-		e.master_rowset_names = obj() // {param name -> rowset name}
+		e.master_domains = obj() // {param name -> domain}
 		// the server sends params in no fixed order: sort them by name.
 		for (let name of keys(e.params ?? empty_obj).sort()) {
 			let is_bound = e.param_bindings?.[name] != null
@@ -5648,15 +5687,16 @@ ui.nav = function(id, opt) {
 				let field = ui.create_field(field_def, e.id)
 				e.param_bar_fields.push(field)
 			}
-			let lookup_rowset_name = e.params[name].lookup_rowset_name
-			// a nav cannot have a master with the same rowset (for now).
-			if (!is_bound && lookup_rowset_name && lookup_rowset_name != e.rowset_name)
-				e.master_rowset_names[name] = lookup_rowset_name
+			let domain = e.params[name].domain
+			if (!is_bound && domain)
+				e.master_domains[name] = domain
 		}
 		// a param that is not auto-bound now: unbind its master.
 		for (let name in e.param_sources)
-			if (e.param_bindings?.[name] == null && !e.master_rowset_names[name])
+			if (e.param_bindings?.[name] == null && !e.master_domains[name]) {
 				delete e.param_sources[name]
+				delete e.param_masters[name]
+			}
 		// client rowset: filter by the lists for the new defs.
 		if (!is_server_rowset)
 			param_vals = read_param_vals()
@@ -5683,6 +5723,29 @@ ui.nav = function(id, opt) {
 		e.no_remove_field = no_remove_field
 		e.no_save_field = no_save_field
 		parent_param = rs_parent_param
+
+		// the nav as a master of the widgets that follow its rowset.
+		e.rowset_master = {id: e.id, label: e.label, nav: e, is_pk: true}
+		// the nav's col groups as masters of params of their domain.
+		e.master_sources = obj() // {domain->[{id, label, nav, cols, is_pk},...]}
+		for (let cols in rs.domains) {
+			let is_pk = cols == pk
+			attr(e.master_sources, rs.domains[cols], Array).push({
+				id: is_pk ? e.id : e.id+' '+cols, label: e.label, nav: e,
+				cols: cols, is_pk: is_pk,
+			})
+		}
+		for (let domain in e.master_sources) {
+			let sources = e.master_sources[domain]
+			if (sources.length == 1)
+				continue
+			for (let source of sources) { // col labels only when ambiguous.
+				let col_labels = []
+				for (let col of words(source.cols))
+					col_labels.push(all_fields_map[col].label)
+				source.label = e.label+': '+col_labels.join(', ')
+			}
+		}
 
 		group_field = ui.create_field({
 			name: '$group', label: 'Group', w: 12,

@@ -136,15 +136,14 @@ Very rare. Example: shift handoffs.
 
 	--cost estimates and cost tracking
 
-	tables.zone = { icon'layout-board-split', label'Zones', aka'loc',
-		zone , idpk, aka'loc',
+	tables.zone = { icon'layout-board-split', label'Zones',
+		zone , idpk,
 		lot  , id, not_null, child_fk,
 		name , name, not_null,
 	}
 
 	tables.zone_measure = { icon'ruler', label'Zone Measures',
-		aka'loc_measure',
-		zone    , id, not_null, child_fk, aka'loc',
+		zone    , id, not_null, child_fk,
 		measure , id, not_null, fk,
 		qty     , qty, not_null,
 		pk(zone, measure),
@@ -158,16 +157,15 @@ Very rare. Example: shift handoffs.
 	}
 
 	tables.est_zone = { icon'layout-board-split', label'Estimate Zones',
-		aka'est_loc',
 		est  , id, not_null, child_fk,
-		zone , id, not_null, fk, aka'loc',
+		zone , id, not_null, fk,
 		item , id, not_null, fk, --root item
 		pk(est, zone),
 	}
 
 	tables.est_item = { icon'list-numbers', label'Estimate Items',
 		est       , id, not_null, child_fk,
-		zone      , id, not_null, fk, aka'loc',
+		zone      , id, not_null, fk,
 		item      , id, not_null, fk,
 		est_qty   , qty,
 		unit_cost , money, --snapshot of item.unit_cost
@@ -175,17 +173,15 @@ Very rare. Example: shift handoffs.
 	}
 
 	tables.zone_item = { icon'progress-check', label'Zone Items',
-		aka'loc_item',
-		zone     , id, not_null, child_fk, aka'loc',
+		zone     , id, not_null, child_fk,
 		item     , id, not_null, fk,
 		done_qty , qty,
 		pk(zone, item),
 	}
 
 	tables.zone_item_log = { icon'clock', label'Punch Clock',
-		aka'loc_item_log',
-		zone_item_log , idpk, aka'loc_item_log',
-		zone     , id, not_null, child_fk, aka'loc',
+		zone_item_log , idpk,
+		zone     , id, not_null, child_fk,
 		item     , id, not_null, fk,
 		start_at , time, icon'player-play',
 		end_at   , time, icon'player-stop',
@@ -221,12 +217,15 @@ local function document_rowset(opt)
 		icon = schema.icon,
 		internal = detail,
 		pk = tbl,
+		--a detail shows the document of an editor: not a master of other navs.
+		domains = detail and {} or nil,
 		ro_cols = 'user',
 		allow_unfiltered = not detail,
 		params = detail and {
 			[tbl] = {
 				for_cols = tbl, accept_many = false, auto_bind = true,
 				lookup_rowset_name = opt.list_rowset, lookup_cols = tbl,
+				domain = tbl,
 			},
 		} or opt.list_params,
 		allow = function()
@@ -285,7 +284,7 @@ rowset.plans = document_rowset{
 		lot = {
 			for_cols = 'lot', accept_many = true, auto_bind = true,
 			lookup_rowset_name = 'table_lot', lookup_cols = 'lot',
-			client_filter = true,
+			domain = 'lot', client_filter = true,
 		},
 	},
 }

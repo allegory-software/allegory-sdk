@@ -1660,12 +1660,12 @@ function init(id, e) {
 
 	function build_master_toggles() {
 		let frozen_vals = ui.saved_state[e.id+'.frozen_params'] ?? empty_obj
-		for (let param in e.master_rowset_names) {
+		for (let param in e.master_domains) {
 			if (param in frozen_vals)
 				continue
 			let def = e.params[param]
-			ui.master_toggle(id, param, e.master_rowset_names[param],
-				def.auto_bind, def.label ?? param)
+			ui.master_toggle(id, param, null, def.auto_bind, def.label ?? param,
+				e.master_domains[param])
 		}
 	}
 

@@ -7,7 +7,6 @@ const plan_editor_def = {
 	rowset_name: 'plan_data',
 	key_col: 'plan',
 	value_col: 'data',
-	master_rowset_name: 'plans',
 	label: 'Plan',
 	empty_text: 'Select a plan',
 	build: function(input_id, value, field, readonly) {
@@ -72,7 +71,6 @@ const model_editor_def = {
 	rowset_name: 'model_data',
 	key_col: 'model',
 	value_col: 'data',
-	master_rowset_name: 'models',
 	label: 'Model',
 	empty_text: 'Select a model',
 	build: function(input_id, value, field, readonly, key, nav, ri) {

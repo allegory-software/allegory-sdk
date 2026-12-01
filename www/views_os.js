@@ -91,7 +91,6 @@ const file_editor_def = {
 	rowset_name: 'os_file',
 	key_col: 'path',
 	value_col: 'contents',
-	master_rowset_name: 'os_files',
 	label: 'File',
 	empty_text: 'Select a file',
 	build: function(input_id, value, field, readonly, path) {

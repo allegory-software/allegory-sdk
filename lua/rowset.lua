@@ -23,11 +23,13 @@ Rowset attributes to set (* = server-only):
 	*	hide_cols        : 'col1 ...'    columns hidden by default
 		pos_col          : 'col'         pos column for manual ordering of rows
 		name_col         : 'col'         row name column, defaults to 'name' column
+		domains          : {'col1 ...'->domain} what col groups' values identify
 		params          : {name->def}   params, each def a field def plus:
 		  .for_cols      : 'col1 ...'    the param filters these cols
 		  .accept_many   : false         the param can only take one value
 		  .client_filter : false         filter on the client on this param
 		  .auto_bind     : true          bind to an open master nav automatically
+		  .domain        : 'foo'         bind to masters with keys of this domain
 		uks              : ['col1 ...',] unique keys (to validate on the client)
 	*	allow_unfiltered : false         don't load rowset totally unfiltered
 	TREE
@@ -284,7 +286,7 @@ local client_param_attrs = { -- {attr -> 1}
 	hour_step = 1, minute_step = 1, second_step = 1,
 	timeago = 1, duration_format = 1,
 	magnitude = 1, magnitude_decimals = 1, gray_min = 1,
-	lookup_rowset_name = 1, lookup_cols = 1,
+	lookup_rowset_name = 1, lookup_cols = 1, domain = 1,
 	control = 1, null_text = 1, empty_text = 1,
 }
 
@@ -589,6 +591,7 @@ function virtual_rowset(init, ...)
 			fields = rs.client_fields,
 			params = rs.client_params,
 			pk = rs.pk,
+			domains = rs.domains,
 			pos_col = rs.pos_col or nil,
 			cols = rs.cols,
 			sections = rs.sections,

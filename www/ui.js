@@ -12008,10 +12008,11 @@ ui.nav_editor = function(id, opt, def) {
 		nav.all_fields_map[def.key_col].fi) : null
 
 	let has_master_toggle = ui.has_master_toggles(nav)
+	let domain = nav.master_domains[def.key_col]
 	let in_dock = ui.in_dock_tab()
 	if (in_dock && has_master_toggle) {
 		ui.begin_master_toggle_bar(true)
-			ui.master_toggle(id, def.key_col, def.master_rowset_name, true, def.label)
+			ui.master_toggle(id, def.key_col, null, true, def.label, domain)
 		ui.end_master_toggle_bar(true)
 	}
 
@@ -12024,7 +12025,7 @@ ui.nav_editor = function(id, opt, def) {
 	ui.v(1, ui.sp())
 		if (!in_dock && has_master_toggle) {
 			ui.begin_master_toggle_bar(false)
-				ui.master_toggle(id, def.key_col, def.master_rowset_name, true, def.label)
+				ui.master_toggle(id, def.key_col, null, true, def.label, domain)
 			ui.end_master_toggle_bar(false)
 		}
 		if (nav.load_error)

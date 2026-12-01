@@ -3,7 +3,7 @@ require'rowset_mdbx'
 --the param of the rowsets that show one table.
 local table_param = {
 	label = 'Table', accept_many = false,
-	lookup_rowset_name = 'db_tables',
+	lookup_rowset_name = 'db_tables', domain = 'db_tables',
 }
 
 local function format_key_cols(cols)
@@ -65,6 +65,7 @@ rowset.db_tables = virtual_rowset(function(rs)
 		},
 	}
 	rs.pk = 'name'
+	rs.domains = {name = 'db_tables'}
 	rs.label = 'Tables'
 	function rs:load_rows(res)
 		res.rows = {} -- {row_i -> {value in rs.fields order}}

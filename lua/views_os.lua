@@ -149,6 +149,7 @@ rowset.os_files = virtual_rowset(function(rs)
 		{name = 'has_children', type = 'bool', internal = true},
 	}
 	rs.pk = 'path'
+	rs.domains = {path = 'os_files'}
 	rs.id_col = 'path'
 	rs.parent_col = 'parent_path'
 	rs.has_children_col = 'has_children'
@@ -221,7 +222,7 @@ rowset.os_file = virtual_rowset(function(rs)
 		path = {
 			for_cols = 'path',
 			lookup_rowset_name = 'os_files', lookup_cols = 'path',
-			accept_many = false,
+			domain = 'os_files', accept_many = false,
 		},
 	}
 	function rs:load_rows(res, params)

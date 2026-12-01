@@ -325,6 +325,24 @@ local function scan_rowset_init(rs, opt, ...)
 				key_names[i] = name_of_col[col]
 				key_cols[i] = col
 			end
+			--the client binds params of a domain to the col groups of that domain:
+			--the pk, and the fks whose cols are all in the output.
+			if not rs.domains then
+				rs.domains = {} -- {'COL ...' -> domain}
+				for _, fk in pairs(schema.fks or empty) do
+					local names = {} -- {fk col index -> field name}
+					local has_all_cols = true
+					for i, col in ipairs(fk.cols) do
+						names[i] = name_of_col[col]
+						has_all_cols = has_all_cols and names[i] ~= nil
+					end
+					if has_all_cols then
+						rs.domains[cat(names, ' ')] = fk.ref_table
+					end
+				end
+				--a pk that is also an fk keeps its own domain.
+				rs.domains[cat(key_names, ' ')] = write_table
+			end
 			local seq_field = schema.autoinc_field
 			seq_name = seq_field and name_of_col[seq_field.col]
 			is_seq_pk = seq_name ~= nil and #key_names == 1
@@ -679,6 +697,7 @@ dynamic_rowset('^table_(.+)$', function(tbl)
 			for_cols = cat(fk.cols, ' '),
 			lookup_cols = cat(fk.ref_cols, ' '),
 			lookup_rowset_name = 'table_'..fk.ref_table,
+			domain = fk.ref_table,
 			client_filter = true,
 			auto_bind = is_fk_on_pk or fk.ondelete == 'cascade',
 		}
@@ -779,6 +798,7 @@ local function members_rowset_init(rs, link_table)
 				for_cols = col,
 				lookup_cols = lookup.col,
 				lookup_rowset_name = 'table_'..lookup.table,
+				domain = lookup.table,
 			}
 			local f = update({}, schema.fields[col])
 			f.name = col
