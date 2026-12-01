@@ -2542,12 +2542,16 @@ function init(id, e) {
 
 		// Enter: toggle edit mode, and navigate on exit
 		if (grid_enter || keydown('enter')) {
+			// with a single match, Enter does what it does without quicksearch.
 			if (e.quicksearch_text) {
-				has_input = true
-				e.quicksearch(e.quicksearch_text, quicksearch_fi(),
+				let ri1 = e.quicksearch(e.quicksearch_text, quicksearch_fi(),
 					shift ? -1 : 1)
-				return false
-			} else if (e.is_picker) {
+				if (ri1 != ri) {
+					has_input = true
+					return false
+				}
+			}
+			if (e.is_picker) {
 				has_input = true
 				s.picked = true
 				return false
