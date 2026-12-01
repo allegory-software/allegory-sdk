@@ -13467,11 +13467,6 @@ ui.dock = function(id, layout, on_build_tab, opt) {
 			: !s.can_move_tabs ? 'none' : tablist.vertical_tabs ? 'y' : 'x'
 		ui.drag(box_id, drag_axis)
 		if (cs.drag) {
-			if (tablist.selected_tab_id != drag_tab_id) {
-				tablist.selected_tab_id = drag_tab_id
-				save_dock_layout(id, s)
-			}
-			ui.focus_first(id+'.tab.'+drag_tab_id)
 			cs.src_tablist = tablist
 			cs.tab_i = tablist.tabs.findIndex(tab => tab.id == drag_tab_id)
 			cs.grab_x = ui.mx0 - ui.state_of(box_id, 'x')
@@ -13488,6 +13483,15 @@ ui.dock = function(id, layout, on_build_tab, opt) {
 				cs.drop_tablist, cs.drop_area, cs.drop_insert_i)
 			save_dock_layout(id, s)
 		}
+
+		// click: select tab. Selecting on drop instead of on pointerdown
+		// keeps the selected container visible for dropping into it.
+		if (!cs.moved && cs.src_tablist.selected_tab_id != drag_tab_id) {
+			cs.src_tablist.selected_tab_id = drag_tab_id
+			save_dock_layout(id, s)
+		}
+		if (!cs.moved || cs.drop_area)
+			ui.focus_first(id+'.tab.'+drag_tab_id)
 
 		// ctrl+click: freeze/unfreeze tab
 		if (!cs.moved && s.can_add_remove_tabs && ui.keypressed('ctrl')) {
