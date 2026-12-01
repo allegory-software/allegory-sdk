@@ -174,6 +174,7 @@ WIDGET API
   DROPDOWN      ui.dropdown  ui.dropdown_picker
     OPEN        ui.set_dropdown_open  ui.dropdown_open
     EDGES       ui.dropdown_opened  ui.dropdown_closed  ui.dropdown_picked
+                ui.dropdown_canceled
     UPDATE      ui.dropdown_update
 
 INTEGRATION
@@ -10277,6 +10278,7 @@ STATE
 	ui.dropdown_opened   (id) -> ?        check whether the picker just opened
 	ui.dropdown_closed   (id) -> ?        check whether the picker just closed
 	ui.dropdown_picked   (id) -> ?        check whether the user picked a value
+	ui.dropdown_canceled (id) -> ?        check whether the picker was canceled
 	ui.dropdown_update   (id, s, disabled=)   update dropdown state
 	ui.focus_inside      (id+'.picker')
 
@@ -10314,6 +10316,10 @@ ui.dropdown_closed = function(id) {
 
 ui.dropdown_picked = function(id) {
 	return !!ui.state_of(id, 'picked')
+}
+
+ui.dropdown_canceled = function(id) {
+	return !!ui.state_of(id, 'canceled')
 }
 
 // sets ui.state(id).opened, .closed, .picked and .canceled in the pass in
@@ -10384,7 +10390,7 @@ ui.dropdown = function(id, update, want_open, fr, align, valign, no_box,
 
 	if (!no_box)
 		ui.default_min_h(ui.em(ui.input_h_em))
-	ui.v(fr ?? 1, 0, align ?? 's', valign ?? 'c')
+	ui.v(fr ?? 1, 0, align ?? 's', valign ?? (no_box ? 's' : 'c'))
 
 		ui.focus_group(open, null, id)
 		ui.stack(id)
@@ -10398,11 +10404,13 @@ ui.dropdown = function(id, update, want_open, fr, align, valign, no_box,
 	return open
 }
 
-ui.dropdown_picker = function(id, side, align, yoffset, min_w, min_h) {
+ui.dropdown_picker = function(id, side, align, gap, min_w, min_h) {
 	ui.end_stack()
 	if (ui.dropdown_open(id)) {
+		// both sides: the side facing the editor changes when the popup flips.
+		ui.mv(gap ?? 0)
 		ui.popup(id+'.popup', 'open', null, side ?? 'it', align ?? 's',
-			'constrain change_side solid', null, null, yoffset)
+			'constrain change_side solid')
 		ui.shadow('picker')
 		ui.bb('input') // background only: end_dropdown() draws the border
 		ui.focus_group(false, null, id+'.picker')
@@ -10545,7 +10553,7 @@ ui.list_dropdown = function(
 			chevron_w, max_w ?? ui.em(ui.input_max_w_em), text_align,
 			opt?.build_value ?? field?.build_value)
 
-	ui.dropdown_picker(id, 'b', text_align == 'r' ? ']s' : 's')
+	ui.dropdown_picker(id, 'b', text_align == 'r' ? ']s' : 's', ui.sp05())
 
 		if (open) {
 			let is_popup_above = ui.state_of(id+'.popup', 'side')
@@ -10936,7 +10944,7 @@ function date_input_update(id, s) {
 			ui.set_dropdown_open(id, !ui.dropdown_open(id))
 			ui.capture_keys()
 		} else if (ui.keydown('escape') && ui.dropdown_open(id)) {
-			ui.set_dropdown_open(id, false)
+			set_dropdown_open(id, s, false, false, true)
 			ui.capture_keys()
 		}
 	}

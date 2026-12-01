@@ -5998,7 +5998,7 @@ ui.lookup_input = function(id, value, field, fr, align, valign, no_box,
 		ui.color('text', state)
 		ui.draw_value_row(text, null, s.pad_r, ui.em(1), null, 'l')
 
-	ui.dropdown_picker(id, 'b')
+	ui.dropdown_picker(id, 'b', null, ui.sp05())
 
 		if (open) {
 			ui.grid(picker_id, {nav: ln, value: ln_ri,

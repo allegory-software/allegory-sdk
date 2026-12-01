@@ -912,7 +912,7 @@ function init(id, e) {
 		else
 			for (let field of e.pk_fields)
 				title += ' '+e.cell_text(e.focused_ri, field.fi)
-		ui.toolbox(row_form_id, title, '[', 't', 0, 0, target_i, row_form.drag_ids)
+		ui.toolbox(row_form_id, title, 'c', 'c', 0, 0, target_i, row_form.drag_ids)
 			if (ui.focus_inside(row_form_id))
 				row_form.focused_id = ui.focused_id
 			else if (row_form.focused_id && ui.click
@@ -1823,8 +1823,10 @@ function init(id, e) {
 
 		let hovering = hit_zone == 'cell' && hit_vri == vri && hit_vfi == vfi
 		let align = e.field_align(field)
+		// the editor's picker can have focus while the grid doesn't.
 		let full_width = !build_stage
-			&& ((focused && row_focused && field_focused) || hovering)
+			&& ((row_focused && field_focused
+				&& (focused || is_editor_focused())) || hovering)
 			&& (align == 'left' || !field_has_indent(field))
 
 		let indent_x = 0
@@ -2558,8 +2560,10 @@ function init(id, e) {
 			}
 		}
 
-		// Esc: clear quick search or end the edit.
+		// Esc: close help, clear quick search or end the edit.
 		if (keydown('escape')) {
+			if (help_open)
+				return false // help_open is cleared below
 			if (e.quicksearch_text) {
 				e.quicksearch('')
 				return false
@@ -2691,6 +2695,8 @@ function init(id, e) {
 				if (advance)
 					advance_edit(false, 1)
 			} else if (ui.dropdown_closed(editor_id) && !editor_text_id) {
+				e.exit_edit()
+			} else if (ui.dropdown_canceled(editor_id) && e.exit_edit_on_escape) {
 				e.exit_edit()
 			}
 		}

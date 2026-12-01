@@ -610,6 +610,7 @@ dynamic_rowset('^lookup_(.+)$', function(tbl)
 		return db():table_schema(tbl)
 	end, tbl))
 	local name_col = schema.name_col or schema.fields.name and 'name'
+		or #schema.pk == 1 and schema.pk[1]
 	local cols = extend({}, schema.pk)
 	if name_col then
 		local f = schema.fields[name_col]
@@ -783,7 +784,7 @@ local function members_rowset_init(rs, link_table)
 			f.name = col
 			f.table = link_table
 			f.readonly = true
-			f.hidden = lrs.name_col ~= nil
+			f.hidden = lrs.name_col ~= nil and lrs.name_col ~= lookup.col
 			add_field(f, col, lookup.col)
 		end
 
