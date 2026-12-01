@@ -22,7 +22,8 @@ Rowset attributes to set (* = server-only):
 		tabs             : 't1 ...'      form tab order
 	*	hide_cols        : 'col1 ...'    columns hidden by default
 		pos_col          : 'col'         pos column for manual ordering of rows
-		params           : {name->def}   params, each def a field def plus:
+		name_col         : 'col'         row name column, defaults to 'name' column
+		params          : {name->def}   params, each def a field def plus:
 		  .for_cols      : 'col1 ...'    the param filters these cols
 		  .accept_many   : false         the param can only take one value
 		  .client_filter : false         filter on the client on this param
@@ -111,7 +112,6 @@ Field attributes to set:
 	LOOKUP
 		lookup_rowset_name:              lookup rowset name
 		lookup_cols      :               lookup rowset cols
-		display_col      :               lookup display col
 
 Methods to implement:
 
@@ -262,7 +262,7 @@ local client_field_attrs = {
 	scale=1, decimals=1,
 	slider_min = 1, slider_max = 1,
 	slider_markers = 1, slider_scale_base = 1, slider_scales = 1,
-	lookup_rowset_name=1, lookup_cols=1, display_col=1,
+	lookup_rowset_name=1, lookup_cols=1,
 	w=1, min_w=1, max_w=1,
 	hour_step=1, minute_step=1, second_step=1, precision=1,
 	timeago=1, duration_format=1,
@@ -284,7 +284,7 @@ local client_param_attrs = { -- {attr -> 1}
 	hour_step = 1, minute_step = 1, second_step = 1,
 	timeago = 1, duration_format = 1,
 	magnitude = 1, magnitude_decimals = 1, gray_min = 1,
-	lookup_rowset_name = 1, lookup_cols = 1, display_col = 1,
+	lookup_rowset_name = 1, lookup_cols = 1,
 	control = 1, null_text = 1, empty_text = 1,
 }
 
@@ -593,6 +593,7 @@ function virtual_rowset(init, ...)
 			sections = rs.sections,
 			tabs = rs.tabs,
 			id_col = rs.id_col,
+			name_col = rs.name_col,
 			parent_col = rs.parent_col,
 			tree_col = rs.tree_col,
 			has_children_col = rs.has_children_col,

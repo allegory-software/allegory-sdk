@@ -678,14 +678,13 @@ ui.shared_navs = shared_navs // for debugging
 
 } // end shared nav scope
 
-function lookup_display_field(field, ln) {
+function lookup_name_field(field, ln) {
 	if (!ln) return
-	let display_field = (field.display_col != null
-		&& ln.all_fields_map[field.display_col]) || ln.display_field
-	if (!display_field && ln.ready)
+	let name_field = ln.name_field
+	if (!name_field && ln.ready)
 		warn_once(ln.id, 'lookup field', field.name,
-			'has no display_col and the lookup rowset has no name col')
-	return display_field
+			'has no name col in the lookup rowset')
+	return name_field
 }
 
 function lookup_nav(rowset_name) {
@@ -711,7 +710,7 @@ function lookup_val_field(field, ln) {
 function can_pick_lookup_val(field, ln) {
 	return ln.ready
 		&& lookup_val_field(field, ln)
-		&& lookup_display_field(field, ln)
+		&& lookup_name_field(field, ln)
 }
 
 //// ROWSET NOTIFICATIONS ----------------------------------------------------
@@ -900,7 +899,7 @@ ui.nav = function(id, opt) {
 	e.no_remove_field = null // rowset's no_remove_col
 	e.no_save_field = null // rowset's no_save_col
 	e.tree_field = null
-	e.display_field = null
+	e.name_field = null
 	e.mask_word_n = null // how many 32-bit words per row for bitmasks
 	let rowset_fields = null // fields loaded from the rowset
 	let rowset_cols = null // visible cols when the cols option is not set
@@ -2132,7 +2131,7 @@ ui.nav = function(id, opt) {
 				sorted_lookups_change_no =
 					max(sorted_lookups_change_no, ln.rows_change_no)
 			}
-			let df = lookup_display_field(field, ln)
+			let df = lookup_name_field(field, ln)
 			if (df) {
 				let vals = new Array(slot_n)
 				for (let i = 0; i < n; i++) {
@@ -3864,7 +3863,7 @@ ui.nav = function(id, opt) {
 	e.field_align = function(field) {
 		if (field == e.tree_field)
 			return 'left'
-		return lookup_display_field(field, field.lookup_nav)?.align ?? field.align
+		return lookup_name_field(field, field.lookup_nav)?.align ?? field.align
 	}
 
 	{
@@ -3921,7 +3920,7 @@ ui.nav = function(id, opt) {
 
 		let ln_ri = e.lookup_val(ri, field, v)
 		if (ln_ri != null) {
-			let df = lookup_display_field(field, field.lookup_nav)
+			let df = lookup_name_field(field, field.lookup_nav)
 			if (df) {
 				let ln = field.lookup_nav
 				// we don't have recursive lookups, but reusing build_val is simpler.
@@ -5555,8 +5554,8 @@ ui.nav = function(id, opt) {
 		let id_field = rs.id_col === false
 			? null : col_field(rs.id_col, all_fields_map)
 		let parent_field  = col_field(rs.parent_col , all_fields_map)
-		let display_field = rs.display_col != null
-			? col_field(rs.display_col, all_fields_map) : all_fields_map.name
+		let name_field = rs.name_col != null
+			? col_field(rs.name_col, all_fields_map) : all_fields_map.name
 		let has_children_field = col_field(rs.has_children_col, all_fields_map)
 		let no_focus_field  = col_field(rs.no_focus_col , all_fields_map)
 		let readonly_field  = col_field(rs.readonly_col , all_fields_map)
@@ -5567,7 +5566,7 @@ ui.nav = function(id, opt) {
 			   rs.pos_col     != null && !pos_field
 			|| rs.id_col != null && rs.id_col !== false && !id_field
 			|| rs.parent_col  != null && !parent_field
-			|| rs.display_col != null && !display_field
+			|| rs.name_col != null && !name_field
 			|| rs.has_children_col != null && !has_children_field
 			|| rs.no_focus_col  != null && !no_focus_field
 			|| rs.readonly_col  != null && !readonly_field
@@ -5676,7 +5675,7 @@ ui.nav = function(id, opt) {
 		e.pos_field = pos_field
 		e.id_field = id_field
 		e.parent_field = parent_field
-		e.display_field = display_field
+		e.name_field = name_field
 		e.has_children_field = has_children_field
 		e.no_focus_field = no_focus_field
 		e.readonly_field = readonly_field
@@ -5977,8 +5976,8 @@ ui.lookup_input = function(id, value, field, fr, align, valign, no_box,
 		s.revert_value = s.input_value
 
 	let val_field = lookup_val_field(field, ln)
-	let display_field = lookup_display_field(field, ln)
-	let ln_ri = ln.ready && value != null && val_field && display_field
+	let name_field = lookup_name_field(field, ln)
+	let ln_ri = ln.ready && value != null && val_field && name_field
 		? ln.lookup(val_field.name, [value]) : null
 	let text
 	if (!ln.ready) {
@@ -5986,8 +5985,8 @@ ui.lookup_input = function(id, value, field, fr, align, valign, no_box,
 	} else if (value == null) {
 		text = null
 	} else if (ln_ri != null) {
-		let display_v = ln.cell_input_val(ln_ri, display_field.fi)
-		text = display_v == null ? null : display_field.to_text(display_v)
+		let name_v = ln.cell_input_val(ln_ri, name_field.fi)
+		text = name_v == null ? null : name_field.to_text(name_v)
 	} else {
 		text = field.to_text(value)
 	}

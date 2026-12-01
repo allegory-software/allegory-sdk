@@ -907,8 +907,8 @@ function init(id, e) {
 		let tabs = row_form.tabs
 		let prev, next, save, cancel
 		let title = e.label
-		if (e.display_field)
-			title += ' '+e.cell_text(e.focused_ri, e.display_field.fi)
+		if (e.name_field)
+			title += ' '+e.cell_text(e.focused_ri, e.name_field.fi)
 		else
 			for (let field of e.pk_fields)
 				title += ' '+e.cell_text(e.focused_ri, field.fi)
@@ -1696,7 +1696,7 @@ function init(id, e) {
 	function quicksearch_fi() {
 		return e.focused_fi
 			?? (e.quicksearch_col != null
-				? e.all_fields_map[e.quicksearch_col] : e.display_field)?.fi
+				? e.all_fields_map[e.quicksearch_col] : e.name_field)?.fi
 			?? null
 	}
 
