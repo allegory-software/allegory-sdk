@@ -1575,15 +1575,15 @@ function code_edit_view(id, opt, s) {
 				last_find_text = find_text
 				find_scan()
 			}
-			if (ui.state_of(id+'.find_prev', 'state') == 'click')
+			if (ui.button_clicked(id+'.find_prev'))
 				goto_match(-1)
-			if (ui.state_of(id+'.find_next', 'state') == 'click')
+			if (ui.button_clicked(id+'.find_next'))
 				goto_match(1)
-			if (ui.state_of(id+'.replace', 'state') == 'click')
+			if (ui.button_clicked(id+'.replace'))
 				replace_match()
-			if (ui.state_of(id+'.replace_all', 'state') == 'click')
+			if (ui.button_clicked(id+'.replace_all'))
 				replace_all()
-			if (ui.state_of(id+'.find_close', 'state') == 'click') {
+			if (ui.button_clicked(id+'.find_close')) {
 				close_find()
 				ui.focus(id)
 				ui.rebuild('close_find')

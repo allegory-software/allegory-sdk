@@ -433,10 +433,10 @@ function create_floor_editor(id) {
 			select_floor(floors[floors.length-1], true)
 			ui.focus(id)
 		}
-		if (ui.state_of(id+'.add_floor_button', 'state') == 'click') {
+		if (ui.button_clicked(id+'.add_floor_button')) {
 			select_floor(s.house.add_floor(s.floor), false)
 		} else if (floors.length > 1
-			&& ui.state_of(id+'.remove_floor_button', 'state') == 'click'
+			&& ui.button_clicked(id+'.remove_floor_button')
 		) {
 			// the floor above takes the removed floor's place: select it.
 			let floor1 = floors[s.floor.i+1]
@@ -522,7 +522,7 @@ function create_floor_editor(id) {
 			shown_snap_lines.length = 0
 		}
 
-		let is_rotated = ui.state_of(id+'.rotate_button', 'state') == 'click'
+		let is_rotated = ui.button_clicked(id+'.rotate_button')
 		if (is_rotated) {
 			let bb = s.house.bb
 			let is_empty = bb[0] > bb[2]
@@ -530,7 +530,7 @@ function create_floor_editor(id) {
 				is_empty ? view_cy : (bb[1] + bb[3]) / 2)
 			save_floor_view()
 		}
-		if (ui.state_of(id+'.zoom_button', 'state') == 'click')
+		if (ui.button_clicked(id+'.zoom_button'))
 			reset_view_zoom()
 
 		let hs = ui.hit(id)

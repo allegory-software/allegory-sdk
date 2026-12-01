@@ -3275,10 +3275,10 @@ function model3_editor(e) {
 		ui.end_stack()
 		let menu_id = id+'.menu'
 		ui.menu(menu_id, menu_items)
-		let picked_item = ui.state_of(menu_id, 'picked_item')
+		let picked_item = ui.menu_picked(menu_id)
 		if (picked_item)
 			picked_item.on_pick(picked_item)
-		if (!ui.state_of(menu_id, 'open') && ui.focus_inside(menu_id))
+		if (!ui.menu_open(menu_id) && ui.focus_inside(menu_id))
 			ui.focus(id)
 		if (toolboxes_on)
 			build_toolboxes(id, box_i)

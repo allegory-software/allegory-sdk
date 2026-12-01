@@ -552,7 +552,7 @@ function init(id, e) {
 	}
 
 	function update_menu_pick() {
-		let picked_item = ui.state_of(menu_id, 'picked_item')
+		let picked_item = ui.menu_picked(menu_id)
 		if (!picked_item)
 			return
 
@@ -644,13 +644,13 @@ function init(id, e) {
 						ui.state_of(menu_id, 'picked_checked'),
 						e.focused_vfi(), {input: e})
 		}
-		if (ui.state_of(menu_id, 'open'))
+		if (ui.menu_open(menu_id))
 			update_menu_items()
 	}
 
 	function update_menu() {
 		update_menu_pick()
-		if (!ui.state_of(menu_id, 'open')
+		if (!ui.menu_open(menu_id)
 			&& ui.focus_inside(menu_id)
 		)
 			ui.focus(id)
@@ -2252,7 +2252,7 @@ function init(id, e) {
 			e.exit_edit()
 			row_form = null
 			want_menu = false
-			if (ui.state_of(menu_id, 'open'))
+			if (ui.menu_open(menu_id))
 				ui.set_menu_open(menu_id, false)
 			return
 		}
@@ -2848,7 +2848,7 @@ function init(id, e) {
 			let resizer_id = id+'.resizer'
 			let menu_target_i // box that the menu opened by key anchors to
 			let want_menu_target = want_menu == 'keyboard'
-				|| ui.state_of(menu_id, 'open')
+				|| ui.menu_open(menu_id)
 					&& ui.state_of(menu_id, 'open_by_key')
 			ui.stack('', 1, 's', 's')
 				ui.sb_max_wh(

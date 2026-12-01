@@ -62,8 +62,9 @@ CONTENT
 
 ACTIONS
   BUTTON        ui.button  ui.primary_button  ui.bare_button  ui.btn  ui.pri_btn
+                ui.button_clicked
   POPUP BUTTON  ui.popup_button
-  MENU          ui.menu  ui.set_menu_open
+  MENU          ui.menu  ui.set_menu_open  ui.menu_open  ui.menu_picked
   MENU BUTTON   ui.menu_button  ui.bare_menu_button
   MENU BAR      ui.menu_bar
   ACTION LIST   ui.action_list  ui.actions
@@ -7985,11 +7986,9 @@ function dispatch_actions() {
 				continue
 			let picked // whether this control requested its action
 			if (binding.is_menu) {
-				picked = binding.menu_id
-					&& ui.state_of(binding.menu_id, 'picked_item') == binding
+				picked = binding.menu_id && ui.menu_picked(binding.menu_id) == binding
 			} else {
-				picked = ui.state_of(binding.id, 'state') == 'click'
-					&& !binding.disabled
+				picked = ui.button_clicked(binding.id) && !binding.disabled
 			}
 			if (picked) {
 				requested_action = binding.action
@@ -8029,9 +8028,15 @@ function build_action_hint(id, action) {
 
 /*
 
+BUILD
+
 	ui.button  ui.btn (id, icon=, text=, fr=0, align='l', valign='c', style='button', readonly=) -> ?
 	ui.primary_button (id, icon=, text=, fr=0, align='l', valign='c', readonly=) -> ?
 	ui.bare_button    (id, icon=, text=, fr=0, align='l', valign='c', readonly=) -> ?
+
+STATE
+
+	ui.button_clicked (id) -> ?    check whether the button was clicked in this pass
 
 BUTTON PARTS
 
@@ -8129,6 +8134,10 @@ ui.button_icon = function(icon, state) {
 ui.end_button_stack = function(state) {
 	ui.end_stack()
 	return state == 'click'
+}
+
+ui.button_clicked = function(id) {
+	return ui.state_of(id, 'state') == 'click'
 }
 
 ui.button = function(
@@ -8256,7 +8265,7 @@ function popup_button_update(id, s) {
 	let enter = ui.focused(button_id)
 		&& (ui.keydown('enter') || ui.keydown(' '))
 	let toggle = clicked(button_id) || enter
-	let cancel = ui.state_of(id+'.cancel', 'state') == 'click'
+	let cancel = ui.button_clicked(id+'.cancel')
 	if (enter)
 		ui.capture_keys()
 	if (popup_update(s, toggle, cancel, cancel, id, id)) {
@@ -8595,15 +8604,23 @@ and ui.focus_inside(id) is true.
 pass want_open = 'keyboard' to open at keyboard_target, a box command
 index supplied on each build while the menu is open.
 
-	ui.set_menu_open    (id, open)  open or close a menu
+BUILD
+
+	let picked_id = ui.menu(id, items, want_open, side, align, keyboard_target)
+		items: [{id:, label:, [items:], [checked:], [disabled:]} | null, ...]
+		-> id of the item picked in this pass, or null
+
 	ui.menu             (id, items, want_open=, side=, align=, keyboard_target=)
 	ui.menu_button      (id, icon=, text=, items, fr=0, align='l', valign='c', style='button', readonly=) -> picked_id
 	ui.bare_menu_button (id, icon=, text=, items, fr=0, align='l', valign='c', readonly=) -> picked_id
 	ui.menu_bar         (id, fr=1, gap=0, align='s', valign='s')
 
-	let picked_id = ui.menu(id, items, want_open, side, align, keyboard_target)
-		items: [{id:, label:, [items:], [checked:], [disabled:]} | null, ...]
-		-> id of the item picked in this pass, or null
+
+STATE
+
+	ui.set_menu_open    (id, open)  open or close a menu
+	ui.menu_open        (id) -> ?   check whether the menu is open
+	ui.menu_picked      (id) -> item|null   item picked in this pass
 
 */
 
@@ -8733,7 +8750,15 @@ ui.set_menu_open = function(id, open) {
 	set_menu_open(id, s, open)
 }
 
-ui.menu = function(id, items, want_open, side, align, keyboard_target) {
+ui.menu_open = function(id) {
+	return ui.state_of(id, 'open')
+}
+
+ui.menu_picked = function(id) {
+	return ui.state_of(id, 'picked_item')
+}
+
+ui.menu =function(id, items, want_open, side, align, keyboard_target) {
 
 		let s = ui.state(id, menu_update)
 		s.items = items
@@ -8848,7 +8873,7 @@ ui.menu_button = function(
 	id, icon, text, items, fr, align, valign, style, readonly
 ) {
 	let menu_id = id+'.menu' // menu widget id
-	let open = ui.state_of(menu_id, 'open') // whether the menu is open
+	let open = ui.menu_open(menu_id) // whether the menu is open
 	let enter = !readonly && ui.focused(id)
 		&& (ui.keydown('enter') || ui.keydown(' '))
 	let toggle = !readonly && clicked(id) || enter
@@ -8871,7 +8896,7 @@ ui.menu_button = function(
 	ui.stack(menu_id, fr ?? 0, align ?? 'l', valign ?? 'c')
 		ui.button(id, icon, text, 1, 's', null, style, readonly)
 		let picked_id = ui.menu(menu_id, items, false, 'b', '[')
-		if (!ui.state_of(menu_id, 'open') && ui.focus_inside(menu_id))
+		if (!ui.menu_open(menu_id) && ui.focus_inside(menu_id))
 			ui.focus(id)
 	ui.end_stack()
 	ui.end_focus_group()
@@ -9314,7 +9339,7 @@ function apply_input_update(id, s) {
 	s.interaction_value = undefined
 	if (s.readonly)
 		return
-	if (ui.state_of(id+'.apply', 'state') != 'click')
+	if (!ui.button_clicked(id+'.apply'))
 		return
 	let value = ui.value(s.input_id)
 	if (value === undefined)
@@ -10237,7 +10262,15 @@ ui.radio_list = function(
 	Opening focuses the picker. Closing focuses nothing: the caller that
 	wants the focus back calls ui.focus() when the picker is closed and
 
-	ui.focus_inside    (id+'.picker')
+BUILD
+
+	let open = ui.dropdown (id, update=, want_open=, fr=1, align='s', valign='c', no_box=, state=)
+		... the value ...
+	ui.dropdown_picker (id, side=, align=, yoffset=, min_w=, min_h=)
+		if (open)
+			... the picker, under id+'.picker' ...
+
+STATE
 
 	ui.set_dropdown_open (id, open)       open or close a dropdown
 	ui.dropdown_open     (id) -> ?        check whether the picker is open
@@ -10245,13 +10278,7 @@ ui.radio_list = function(
 	ui.dropdown_closed   (id) -> ?        check whether the picker just closed
 	ui.dropdown_picked   (id) -> ?        check whether the user picked a value
 	ui.dropdown_update   (id, s, disabled=)   update dropdown state
-	ui.dropdown          (id, update=, want_open=, fr=1, align='s', valign='c', no_box=, state=) -> ?
-
-	let open = ui.dropdown (id, update=, want_open=, fr=1, align='s', valign='c', no_box=, state=)
-		... the value ...
-	ui.dropdown_picker (id, side=, align=, yoffset=, min_w=, min_h=)
-		if (open)
-			... the picker, under id+'.picker' ...
+	ui.focus_inside      (id+'.picker')
 
 */
 
@@ -10314,8 +10341,8 @@ ui.dropdown_update = function(id, s, disabled) {
 	let click = clicked(id)
 	// id is the dropbox or the grid cell
 	let picked = ui.dropdown_picked(picker_id)
-		|| ui.state_of(pick_button_id, 'state') == 'click'
-	let cancel = ui.state_of(cancel_button_id, 'state') == 'click'
+		|| ui.button_clicked(pick_button_id)
+	let cancel = ui.button_clicked(cancel_button_id)
 
 	let enter = ui.focused(id) && ui.keydown('enter')
 	let f2 = open && ui.keydown('f2') && ui.focus_inside(picker_id)
@@ -10373,7 +10400,7 @@ ui.dropdown = function(id, update, want_open, fr, align, valign, no_box,
 
 ui.dropdown_picker = function(id, side, align, yoffset, min_w, min_h) {
 	ui.end_stack()
-	if (ui.state_of(id, 'open')) {
+	if (ui.dropdown_open(id)) {
 		ui.popup(id+'.popup', 'open', null, side ?? 'it', align ?? 's',
 			'constrain change_side solid', null, null, yoffset)
 		ui.shadow('picker')
@@ -10385,7 +10412,7 @@ ui.dropdown_picker = function(id, side, align, yoffset, min_w, min_h) {
 }
 
 ui.end_dropdown = function(id) {
-	if (ui.state_of(id, 'open')) {
+	if (ui.dropdown_open(id)) {
 		ui.end_stack()
 		ui.end_focus_group()
 		// last, so that the picker's item backgrounds don't paint over it.
@@ -12714,7 +12741,8 @@ function tab_strip(
 		// pointer on the close button: hit() answers for it, not for the tab.
 		let is_selected = tab == selected_tab
 		let is_hover = hit(id+'.tabclose.'+tab.id) || captured_or_hit(box_id)
-		let has_close_button = s.can_add_remove_tabs && is_hover && !is_moving
+		let has_close_button = tab.close_button && s.can_add_remove_tabs
+			&& is_hover && !is_moving
 		if (tab.id == added_tab_id || reveal_selected && is_selected)
 			ui.scroll_to_view_next_box()
 		tabbox(id, s, tab, is_selected, is_hover, has_close_button,
@@ -12889,8 +12917,8 @@ function serialize_dock_tab(tab) {
 		args: tab.args,
 		title: tab.title,
 		icon: tab.icon,
-		layout: tab.layout
-			? serialize_dock_layout(tab.layout) : undefined,
+		close_button: tab.close_button,
+		layout: tab.layout ? serialize_dock_layout(tab.layout) : undefined,
 		frozen: tab.frozen,
 		hot: tab.hot,
 		live: tab.live,
@@ -13166,10 +13194,13 @@ function select_focused_dock_tab(node, id, s) {
 }
 
 function update_tablist_tabs(node, id, s) {
+	let close_tab_id = ui.menu_picked(node.menu_id)?.tab_id
 	for (let tab_i = 0; tab_i < node.tabs.length; tab_i++) { // tab index
 		let tab = node.tabs[tab_i]
-		if (!s.can_add_remove_tabs
-				|| ui.state_of(id+'.tabclose.'+tab.id, 'state') != 'click')
+		let close = tab.close_button
+			? ui.button_clicked(id+'.tabclose.'+tab.id)
+			: tab.id == close_tab_id
+		if (!close)
 			continue
 		move_dock_tab(id, s, node, tab_i)
 		save_dock_layout(id, s)
@@ -13177,7 +13208,7 @@ function update_tablist_tabs(node, id, s) {
 		break
 	}
 	if (s.can_add_remove_tabs
-			&& ui.state_of(id+'.tablist'+node.key+'.plus', 'state') == 'click') {
+			&& ui.button_clicked(id+'.tablist'+node.key+'.plus')) {
 		let tab_id = new_dock_tab_id(s)
 		node.tabs.push({id: tab_id})
 		node.selected_tab_id = tab_id
@@ -13222,6 +13253,7 @@ Tab properties that the dock reads and writes:
 	icon   : optional icon shown before the title.
 	layout : tab is a container of a nested layout, not an application tab.
 	can_edit_title : allow renaming a tab title; default false.
+	close_button : show a close button on hover; default false (menu item).
 	frozen : all inside navs freeze param vals bound to sources outside the tab.
 	hot    : at least one inside nav param is bound to a source outside the tab.
 	modified : at least one inside widget holds unsaved edits; not saved.
@@ -13254,21 +13286,34 @@ function dock_tab_panes(
 		end_split()
 	} else {
 		let tablist_id = id+'.tablist'+node.key
-		let menu_id = tablist_id+'.strip.menu'
-		let want_menu = ui.rightclick && !cs
-			&& !!ui.hovers(tablist_id+'.strip')
+		let menu_id = node.menu_id ??= tablist_id+'.strip.menu' // menu widget id
+		let want_menu = ui.rightclick && !cs && !!ui.hovers(tablist_id+'.strip')
 		let menu_s = ui.state_of(menu_id)
 		let orientation_changed = menu_s?.picked_id == 'vertical_tabs'
 		if (orientation_changed) {
 			node.vertical_tabs = menu_s.picked_checked
 			save_dock_layout(id, s)
 		}
-		if (want_menu || menu_s?.open)
-			ui.menu(menu_id, [{
+		if (want_menu)
+			node.menu_tab = node.tabs.find(tab => ui.hovers(id+'.tabbox.'+tab.id))
+		if (want_menu || menu_s?.open) {
+			let items = [{
 				id: 'vertical_tabs',
 				label: 'Vertical tabs',
+				icon: 'layout-sidebar',
 				checked: !!node.vertical_tabs,
-			}], want_menu)
+			}]
+			if (s.can_add_remove_tabs && node.menu_tab
+					&& !node.menu_tab.close_button) {
+				items.push({
+					id: 'close',
+					label: 'Close',
+					icon: 'x',
+					tab_id: node.menu_tab.id,
+				})
+			}
+			ui.menu(menu_id, items, want_menu)
+		}
 
 		let strip_hv = node.vertical_tabs ? 'v' : 'h'
 		let pane_hv = node.vertical_tabs ? 'h' : 'v'
@@ -13390,7 +13435,6 @@ ui.dock = function(id, layout, on_build_tab, opt) {
 	assert(s.is_strip_bottom || tabs_side == null
 		|| tabs_side == 'top' || tabs_side == 't',
 		'dock ', id, ': invalid tabs_side ', tabs_side)
-	// "+" and x shown.
 	s.can_add_remove_tabs = opt.can_add_remove_tabs ?? true
 	// drops in own tablist.
 	s.can_move_tabs = opt.can_move_tabs ?? s.can_add_remove_tabs
@@ -13506,6 +13550,7 @@ ui.restore_dock_container = function(id, tab_id, closed_tab_id) {
 	let closed_tab = s.closed_containers.splice(closed_i, 1)[0]
 	tab.title = closed_tab.title
 	tab.icon = closed_tab.icon
+	tab.close_button = closed_tab.close_button
 	tab.layout = closed_tab.layout
 	save_dock_layout(id, s)
 	ui.rebuild('dock_tab_changed')
@@ -13775,7 +13820,7 @@ ui.end_toolboxes = function() {
 */
 
 function modal_update(id, s) {
-	let cancel = ui.state_of(id+'.cancel', 'state') == 'click'
+	let cancel = ui.button_clicked(id+'.cancel')
 	popup_update(s, false, cancel, cancel)
 }
 

@@ -1081,7 +1081,7 @@ let auto_expand = ui.saved_value('grid_config_auto_expand')
 let filter_bar_visible = ui.saved_value('grid_config_filter_bar')
 
 if (!is_server && (!ui.rowsets.grid_config_rowset
-	|| ui.state_of('grid_config_recreate', 'state') == 'click')) {
+	|| ui.button_clicked('grid_config_recreate'))) {
 	ui.rowsets.grid_config_rowset = make_grid_demo_rowset(
 		row_count,
 		tree_depth,
@@ -1118,7 +1118,7 @@ if (grid_nav) {
 	grid_nav.auto_expand = auto_expand
 	grid_nav.filter_bar_visible = filter_bar_visible
 	// reload before the grid builds, like the recreate button above.
-	if (ui.state_of('grid_config_reload', 'state') == 'click')
+	if (ui.button_clicked('grid_config_reload'))
 		grid_nav.reload()
 }
 
