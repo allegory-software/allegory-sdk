@@ -675,6 +675,7 @@ ui.color_def('light', 'bg0'   , 'normal'  ,   0, 0.00, 0.98)
 ui.color_def('light', 'bg'    , 'normal'  ,   0, 0.00, 1.00)
 ui.color_def('light', 'bg'    , 'hover'   ,   0, 0.00, 0.95)
 ui.color_def('light', 'bg'    , 'active'  ,   0, 0.00, 0.93)
+ui.color_def('light', 'bg'    , 'readonly',   0, 0.00, 0.96)
 ui.color_def('light', 'bg1'   , 'normal'  ,   0, 0.00, 0.95)
 ui.color_def('light', 'bg1'   , 'hover'   ,   0, 0.00, 0.93)
 ui.color_def('light', 'bg1'   , 'active'  ,   0, 0.00, 0.90)
@@ -685,6 +686,7 @@ ui.color_def('light', 'bg3'   , 'hover'   ,   0, 0.00, 0.75)
 ui.color_def('light', 'bg3'   , 'active'  ,   0, 0.00, 0.80)
 ui.color_def('light', 'bg3'   , 'readonly',   0, 0.00, 0.85)
 ui.color_def('light', 'alt'   , 'normal'  ,   0, 0.00, 0.98) // grid cell alternate
+ui.color_def('light', 'alt'   , 'readonly',   0, 0.00, 0.94)
 ui.color_def('light', 'smoke' , 'normal'  ,   0, 0.00, 1.00, 0.80)
 ui.color_def('light', 'input' , 'normal'  ,   0, 0.00, 0.98)
 ui.color_def('light', 'input' , 'focused' ,   0, 0.00, 1.00)
@@ -696,6 +698,7 @@ ui.color_def('dark' , 'bg0'   , 'normal'  , 216, 0.28, 0.08)
 ui.color_def('dark' , 'bg'    , 'normal'  , 216, 0.28, 0.10)
 ui.color_def('dark' , 'bg'    , 'hover'   , 216, 0.28, 0.12)
 ui.color_def('dark' , 'bg'    , 'active'  , 216, 0.28, 0.14)
+ui.color_def('dark' , 'bg'    , 'readonly', 216, 0.12, 0.12)
 ui.color_def('dark' , 'bg1'   , 'normal'  , 216, 0.28, 0.15)
 ui.color_def('dark' , 'bg1'   , 'hover'   , 216, 0.28, 0.19)
 ui.color_def('dark' , 'bg1'   , 'active'  , 216, 0.28, 0.22)
@@ -706,6 +709,7 @@ ui.color_def('dark' , 'bg3'   , 'hover'   , 216, 0.28, 0.31)
 ui.color_def('dark' , 'bg3'   , 'active'  , 216, 0.28, 0.33)
 ui.color_def('dark' , 'bg3'   , 'readonly', 216, 0.15, 0.25)
 ui.color_def('dark' , 'alt'   , 'normal'  , 260, 0.28, 0.13)
+ui.color_def('dark' , 'alt'   , 'readonly', 260, 0.12, 0.14)
 ui.color_def('dark' , 'smoke' , 'normal'  ,   0, 0.00, 0.00, 0.70)
 ui.color_def('dark' , 'input' , 'normal'  , 216, 0.28, 0.17)
 ui.color_def('dark' , 'input' , 'focused' , 216, 0.28, 0.08)
@@ -713,8 +717,9 @@ ui.color_def('dark' , 'input' , 'hover'   , 216, 0.28, 0.21)
 ui.color_def('dark' , 'input' , 'active'  , 216, 0.28, 0.25)
 ui.color_def('dark' , 'input' , 'readonly', 216, 0.28, 0.21)
 
-// disable alt color. comment this to get it back.
+// disable alt color. comment these to get it back.
 ui.color_def('*' , 'alt', 'normal' , 'bg')
+ui.color_def('*' , 'alt', 'readonly', 'bg', 'readonly')
 
 ui.color_def('light', 'scrollbar', 'normal' ,   0, 0.00, 0.70, 0.1)
 ui.color_def('light', 'scrollbar', 'hover'  ,   0, 0.00, 0.70, 0.2)
@@ -745,9 +750,14 @@ ui.color_def('light', 'item', 'item-error'                         ,   0, 0.54, 
 ui.color_def('light', 'item', 'item-error item-focused'            ,   0, 1.00, 0.60)
 
 ui.color_def('light', 'item', 'readonly'                           ,   0, 0.00, 0.93)
+// must come after the plain readonly rule above, which would override it.
+ui.color_def('light', 'item', 'item-selected focused readonly !item-focused',
+	139 / 239 * 360, 0.35, 217 / 240)
 
-ui.color_def('light', 'row' , 'item-focused'                       , 139 / 239 * 360,   0 / 240, 231 / 240)
+ui.color_def('*'    , 'row' , 'item-focused'                       , 'bg')
+ui.color_def('*'    , 'row' , 'item-focused readonly'              , 'bg', 'readonly')
 ui.color_def('light', 'row' , 'item-focused focused'               , 139 / 239 * 360, 150 / 240, 231 / 240)
+ui.color_def('light', 'row' , 'item-focused focused readonly'      , 139 / 239 * 360, 0.35, 231 / 240)
 ui.color_def('light', 'row' , 'item-error item-focused'            ,   0, 1.00, 0.60)
 
 ui.color_def('dark' , 'item', 'item-focused'                       , 195, 0.06, 0.12)
@@ -757,11 +767,13 @@ ui.color_def('dark' , 'item', 'item-focused focused'               ,   0, 0.00, 
 ui.color_def('dark' , 'item', 'item-focused item-selected focused' , 211, 0.62, 0.24)
 ui.color_def('dark' , 'item', 'item-selected focused !item-focused',
 	211, 0.62, 0.19)
+ui.color_def('dark' , 'item', 'item-selected focused readonly !item-focused',
+	211, 0.35, 0.19)
 ui.color_def('dark' , 'item', 'item-error'                         ,   0, 0.54, 0.43)
 ui.color_def('dark' , 'item', 'item-error item-focused'            ,   0, 1.00, 0.60)
 
-ui.color_def('dark' , 'row' , 'item-focused'                       ,   0, 0.00, 0.13)
 ui.color_def('dark' , 'row' , 'item-focused focused'               , 212, 0.61, 0.13)
+ui.color_def('dark' , 'row' , 'item-focused focused readonly'      , 212, 0.35, 0.13)
 ui.color_def('dark' , 'row' , 'item-error item-focused'            ,   0, 1.00, 0.60)
 
 // toggle, checkbox, radio, slider, enum_toggle

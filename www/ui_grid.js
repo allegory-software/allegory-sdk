@@ -1755,6 +1755,7 @@ function init(id, e) {
 		let is_empty = input_val === ''
 		let selected = e.is_cell_selected(ri, fi)
 		let editing = edit_ri == ri && edit_field == field
+		let readonly = !e.can_change_val(ri, fi)
 
 		let bg, bgs
 
@@ -1781,9 +1782,15 @@ function init(id, e) {
 		} else if (selected) {
 			bg = 'item'
 			bgs = grid_focused ? 'item-selected focused' : 'item-selected'
+			if (grid_focused && readonly)
+				bgs = 'item-selected focused readonly'
 		} else if (row_focused) {
 			bg = 'row'
 			bgs = grid_focused ? 'item-focused focused' : 'item-focused'
+			if (readonly)
+				bgs = grid_focused
+					? 'item-focused focused readonly'
+					: 'item-focused readonly'
 		}
 		if (!bg) {
 			if (e.is_group_row(ri))
@@ -1792,6 +1799,8 @@ function init(id, e) {
 				bg = 'alt'
 			else
 				bg = 'bg'
+			if (bg && readonly)
+				bgs = 'readonly'
 		}
 
 		let fg

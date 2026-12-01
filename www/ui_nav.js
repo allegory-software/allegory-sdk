@@ -1429,19 +1429,19 @@ ui.nav = function(id, opt) {
 	// call fn(ri) for each row with a selected cell, in display order.
 	// check only visible rows because hidden rows cannot be selected.
 	e.each_selected_row = function(fn) {
-		commit_rect()
-		if (!has_sel_bits)
+		let has_rect = sel_anchor_ri != null
+		if (!has_sel_bits && !has_rect)
 			return
+		let [row_i1, row_i2] = has_rect ? rect_rows() : [1/0, -1/0]
 		let word_n = e.mask_word_n
 		let sel_mask = e.sel_mask
 		for (let i = 0; i < e.visible_n; i++) {
 			let ri = e.visible_ris[i]
-			for (let w = 0; w < word_n; w++) {
-				if (sel_mask[ri * word_n + w]) {
-					fn(ri)
-					break
-				}
-			}
+			let is_selected = i >= row_i1 && i <= row_i2 && is_rect_row(ri)
+			for (let w = 0; has_sel_bits && !is_selected && w < word_n; w++)
+				is_selected = sel_mask[ri * word_n + w] != 0
+			if (is_selected)
+				fn(ri)
 		}
 	}
 
@@ -3491,7 +3491,7 @@ ui.nav = function(id, opt) {
 			let is_modified = false
 			for (let field of e.visible_fields) {
 				let fi = field.fi
-				if (!cell_bit(e.sel_mask, ri, fi))
+				if (!e.is_cell_selected(ri, fi))
 					continue
 				if (set_cell_val_only(ri, fi, null, ev))
 					is_modified = true
@@ -3511,7 +3511,7 @@ ui.nav = function(id, opt) {
 			let is_moved = false
 			for (let field of e.visible_fields) {
 				let fi = field.fi
-				if (!cell_bit(e.sel_mask, ri, fi))
+				if (!e.is_cell_selected(ri, fi))
 					continue
 				if (!cell_bit(e.modified_mask, ri, fi))
 					continue
