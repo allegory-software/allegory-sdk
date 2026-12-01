@@ -1071,19 +1071,15 @@ action['rowset.events'] = function()
 	local last_event_id = tonumber(headers'last-event-id')
 	if last_event_id then
 		add_changed_rowsets(req, changed_rowsets_since(db(), last_event_id))
+	else
+		--a new EventSource gets the current txn_id as its first event-id,
+		--so that it can send it back when it reconnects.
+		local db = db()
+		last_txn_id[req] = db:atomic('r', db.txn_id, db)
 	end
+	--the first message is sent without waiting: proxies answer 504 to a
+	--request whose response headers don't arrive in time.
 	while true do
-		if isempty(rowsets) then
-			local thread = currentthread()
-			waiting_events_threads[thread] = true
-			waiting_thread = thread
-			local action = suspend()
-			waiting_events_threads[thread] = nil
-			waiting_thread = nil
-			if action == 'closed' then
-				break
-			end
-		end
 		local t = {}
 		local id = last_txn_id[req]
 		t[#t+1] = 'id: '..id..'\n'
@@ -1096,5 +1092,16 @@ action['rowset.events'] = function()
 		assert(not out_buffering())
 		out(events)
 		out_flush()
+		if isempty(rowsets) then
+			local thread = currentthread()
+			waiting_events_threads[thread] = true
+			waiting_thread = thread
+			local action = suspend()
+			waiting_events_threads[thread] = nil
+			waiting_thread = nil
+			if action == 'closed' then
+				break
+			end
+		end
 	end
 end
