@@ -576,8 +576,8 @@ an already inserted new row, the nav invalidates cached indexes using the
 written column. It rebuilds each invalidated index on its next use. It
 preserves indexes using only other columns.
 
-Deleting. If any selected row is marked for deletion, Delete undeletes
-the marked rows in the selection. Otherwise, Delete deletes the selected
+Deleting. If any selected row is marked for deletion, Shift+Delete undeletes
+the marked rows in the selection. Otherwise, Shift+Delete deletes the selected
 rows. The grid deletes rows without asking for confirmation.
 can_remove_row() decides for the user only; code that drives the nav
 is not checked.

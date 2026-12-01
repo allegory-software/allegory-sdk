@@ -123,6 +123,7 @@ local function set_lookup_attrs(db, fields)
 				local name_field = ref_schema.fields[lrs.name_col]
 				f.icon = ref_schema.icon or name_field and name_field.icon
 					or f.icon
+				f.w = name_field and name_field.w or f.w
 			end
 		end
 	end

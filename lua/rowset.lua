@@ -185,13 +185,13 @@ local function source_text(def, name, attr)
 	return name and text_id(attr, name, def.label_id), text
 end
 
-local function register_field_texts(f, name)
+local function register_field_texts(rs_name, f, name)
 	for _, attr in ipairs(text_attrs) do
 		local id, text = source_text(f, name, attr)
-		S_ids_add_id('lua', 'rowset', id, text)
+		S_ids_add_id('lua', rs_name, id, text)
 		for v, text in pairs(f[enum_text_attrs[attr]] or empty) do
 			local id = enum_text_id(attr, name, v)
-			S_ids_add_id('lua', 'rowset', id, text)
+			S_ids_add_id('lua', rs_name, id, text)
 		end
 	end
 end
@@ -199,13 +199,13 @@ end
 local function register_rowset_text(rs)
 	for _, attr in ipairs(text_attrs) do
 		local id, text = source_text(rs, rs.name, attr)
-		S_ids_add_id('lua', 'rowset', id, text)
+		S_ids_add_id('lua', rs.name, id, text)
 	end
 	for _, f in ipairs(rs.fields) do
-		register_field_texts(f, f.name)
+		register_field_texts(rs.name, f, f.name)
 	end
 	for name, def in pairs(rs.params or empty) do
-		register_field_texts(def, name)
+		register_field_texts(rs.name, def, name)
 	end
 end
 

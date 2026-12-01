@@ -189,21 +189,21 @@ function make_help_lines(horiz) {
 		'Shift+F2: Edit row in a form',
 		'Ctrl+Enter: Quick-edit mode on/off',
 		'Ctrl+\u2190\u2191\u2192\u2193: Quick-edit mode move',
-		'Esc: End the edit',
+		'Esc: End the edit, or remove an unedited new row',
 		'Ctrl+Z: Revert selected cells',
-		'Ctrl+Delete: Empty the cells',
+		'Delete: Empty the cells',
 		horiz
 			? 'Space: Toggle checkbox / expand tree node'
 			: 'Space: Toggle checkbox',
 		'',
 		'Add & Remove Rows',
 		'',
-		'Insert: Insert row',
+		'Shift+Insert: Insert row',
 		horiz
 			? '\u2193 on last row: Add row'
 			: '\u2192 on last row: Add row',
 		'Ctrl+Insert: Insert a copy of the focused row',
-		'Delete: Delete/undelete selected rows',
+		'Shift+Delete: Delete/undelete selected rows',
 		'',
 		'Copy & Paste',
 		'',
@@ -525,7 +525,11 @@ function init(id, e) {
 
 			if (!e.is_picker)
 				items.push(
-					{id: 'insert_row', label: 'Insert row', icon: 'row-insert-top',
+					{id: 'insert_row_above', label: 'Insert row above',
+						icon: 'row-insert-top',
+						disabled: !(e.can_add_rows && e.rowset_can_add_rows)},
+					{id: 'insert_row_below', label: 'Insert row below',
+						icon: 'row-insert-bottom',
 						disabled: !(e.can_add_rows && e.rowset_can_add_rows)},
 					{id: 'delete_rows', label: 'Delete selected rows',
 						icon: 'trash', disabled: !can_remove},
@@ -607,8 +611,12 @@ function init(id, e) {
 			case 'set_null':
 				e.set_null_selected_cells({input: e})
 				break
-			case 'insert_row':
+			case 'insert_row_above':
 				e.insert_rows([null], ri, {input: e, focus_it: true})
+				break
+			case 'insert_row_below':
+				e.insert_rows([null], ri,
+					{input: e, focus_it: true, after: true})
 				break
 			case 'delete_rows':
 				delete_rows(selected_ris())
@@ -2564,7 +2572,8 @@ function init(id, e) {
 			}
 		}
 
-		// Esc: close help, clear quick search or end the edit.
+		// Esc: close help, clear quick search, end the edit or remove the
+		// focused row if it is new and has no edits.
 		if (keydown('escape')) {
 			if (help_open)
 				return false // help_open is cleared below
@@ -2576,10 +2585,14 @@ function init(id, e) {
 				e.exit_edit()
 				return false
 			}
+			if (!e.editing && !e.is_picker && ri != null
+				&& e.is_new(ri) && !e.is_row_edited(ri)
+				&& delete_rows([ri]))
+				return false
 		}
 
-		// insert key: insert row
-		if (keydown('insert')) {
+		// Shift+Insert: insert row. Ctrl+Insert: insert a copy of the row.
+		if (keydown('insert') && (shift || ctrl)) {
 			let vals = null // add an empty row
 
 			if (ctrl && ri != null) { // copy the row without its primary key
@@ -2601,17 +2614,18 @@ function init(id, e) {
 				return false
 			}
 
+			// Shift+Delete: delete/undelete selected rows. Delete: set selected
+			// cells to null.
 			if (!ctrl && !e.editing) {
-				if (e.undelete_selected_rows({input: e}))
+				if (shift) {
+					if (e.undelete_selected_rows({input: e}))
+						return false
+					if (delete_rows(selected_ris()))
+						return false
+				} else {
+					e.set_null_selected_cells({input: e})
 					return false
-				if (delete_rows(selected_ris()))
-					return false
-			}
-
-			// ctrl_delete: set selected cells to null.
-			if (ctrl) {
-				e.set_null_selected_cells({input: e})
-				return false
+				}
 			}
 
 		}
@@ -2931,6 +2945,20 @@ function init(id, e) {
 		return value
 
 	}
+
+	/// picker filter focus ---------------------------------------------------
+
+	// a picker's grid is created when its dropdown opens: focus the first
+	// column filter that has text, with its text selected.
+	if (e.is_picker && e.ready && e.filter_bar_visible && e.can_filter())
+		for (let field of e.visible_fields)
+			if (field.filter != null) {
+				let input_id = filter_box_id(field)
+				if (field.filter_field.control == 'input')
+					ui.select_text(input_id, 0, 1/0)
+				ui.focus(input_id, true)
+				break
+			}
 
 }
 

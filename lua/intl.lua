@@ -44,7 +44,7 @@ TRANSLATING
 	S_texts_save()                     save translated strings that were updated
 COLLECTING
 	S_ids                              S-id in-memory database
-	S_ids_add_id(ext, file, id, en_s)  add an S-id manually
+	S_ids_add_id(ext, source, id, en_s) add an S-id manually
 	S_ids_add_lua(file, s)             parse Lua code for S() calls
 
 TODO:
@@ -652,34 +652,43 @@ end
 
 --multi-language strings in source code --------------------------------------
 
-S_ids = {} --{['EXT:ID']->{files=,en_s}}
+S_ids = {} --{['EXT:ID']->{sources=,en_s}}
 
-function S_ids_add_id(ext, file, id, en_s)
+function S_ids_add_id(ext, source, id, en_s)
 	local ext_id = ext..':'..id
 	local t = S_ids[ext_id]
 	if not t then
-		t = {files = {[file] = true}, en_s = en_s}
+		t = {sources = {[source] = true}, en_s = en_s}
 		S_ids[ext_id] = t
 	else
-		t.files[file] = true
+		t.sources[source] = true
 	end
 end
 
-local s_call_patt = "%f[%w_]Sf?%s*%(%s*(['\"])([%w_]+)%1%s*,"
-	.."%s*(['\"])(.-)%3%s*[,%)]"
+--lineinfo(s) asserts on empty strings, so it is created on the first match.
+local function source_at(file, s, i, line_at)
+	line_at = line_at or lineinfo(s)
+	return file..':'..line_at(i), line_at
+end
+
+local s_call_patt = "%f[%w_]()Sf?%s*%(%s*(['\"])([%w_]+)%2%s*,"
+	.."%s*(['\"])(.-)%4%s*[,%)]"
 
 function S_ids_add_lua(file, s)
-	for _, id, _, en_s in s:gmatch(s_call_patt) do
+	local source, line_at
+	for i, _, id, _, en_s in s:gmatch(s_call_patt) do
 		en_s = en_s:gsub('\\(.)', function(c)
 			if c == 'n' then return '\n' end
 		end)
-		S_ids_add_id('lua', file, id, en_s)
+		source, line_at = source_at(file, s, i, line_at)
+		S_ids_add_id('lua', source, id, en_s)
 	end
 end
 
 
 function S_ids_add_js(file, s)
-	for _, id, _, en_s in s:gmatch(s_call_patt) do
+	local source, line_at
+	for i, _, id, _, en_s in s:gmatch(s_call_patt) do
 		en_s = en_s:gsub('\\(.)(%x*)', function(c, hex)
 			if c == 'n' then return '\n'..hex end
 			if c == 'u' and #hex >= 4 then
@@ -687,28 +696,31 @@ function S_ids_add_js(file, s)
 				if text then return text..hex:sub(5) end
 			end
 		end)
-		S_ids_add_id('js', file, id, en_s)
+		source, line_at = source_at(file, s, i, line_at)
+		S_ids_add_id('js', source, id, en_s)
 	end
 end
 
 function S_ids_add_html(file, s)
 
-	local function add_id(id, en_s)
-		S_ids_add_id('html', file, id, en_s)
+	local source, line_at
+	local function add_id(i, id, en_s)
+		source, line_at = source_at(file, s, i, line_at)
+		S_ids_add_id('html', source, id, en_s)
 	end
 
 	--<t s=ID>EN_S</t>
-	for id, en_s in s:gmatch'<t%s+s=([%w_%-]+).->(.-)</t>' do
-		add_id(id, en_s)
+	for i, id, en_s in s:gmatch'()<t%s+s=([%w_%-]+).->(.-)</t>' do
+		add_id(i, id, en_s)
 	end
 
 	--replace attr:s:ID="EN_S" and attr:s:ID=EN_S
-	for id, en_s in s:gmatch'%s[%w_%-]+%:s%:([%w_%-]+)=(%b"")' do
+	for i, id, en_s in s:gmatch'%s()[%w_%-]+%:s%:([%w_%-]+)=(%b"")' do
 		en_s = en_s:sub(2, -2)
-		add_id(id, en_s)
+		add_id(i, id, en_s)
 	end
-	for id, en_s in s:gmatch'%s[%w_%-]+%:s%:([%w_%-]+)=([^%s>]*)' do
-		add_id(id, en_s)
+	for i, id, en_s in s:gmatch'%s()[%w_%-]+%:s%:([%w_%-]+)=([^%s>]*)' do
+		add_id(i, id, en_s)
 	end
 end
 

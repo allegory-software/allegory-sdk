@@ -64,10 +64,10 @@ rowset.S = virtual_rowset(function(self, ...)
 		{name = 'id'        , readonly = true , },
 		{name = 'en_text'   , readonly = true , label = 'English source text'},
 		{name = 'text'      , readonly = false, },
-		{name = 'files'     , readonly = true , },
+		{name = 'sources'   , readonly = true , },
 	}
 	self.pk = 'ext id'
-	self.cols = 'id en_text text'
+	self.cols = 'id en_text text sources'
 
 	local function set_text_label(res)
 		res.fields[4].label = S('text_in_language', 'Text in %s', lang'en_name')
@@ -88,7 +88,7 @@ rowset.S = virtual_rowset(function(self, ...)
 		for ext_id, t in sortedpairs(S_ids) do
 			local ext, id = ext_id:match'^(.-):(.*)$'
 			local s = S_texts(lang, ext)[id]
-			add(rs.rows, {ext, id, t.en_s, s, cat(keys(t.files, true), ', ')})
+			add(rs.rows, {ext, id, t.en_s, s, cat(keys(t.sources, true), '\n')})
 		end
 	end
 
@@ -116,7 +116,7 @@ rowset.S = virtual_rowset(function(self, ...)
 		local t = S_ids[ext..':'..id]
 		if not t then return end
 		local s = S_texts(lang, ext)[id]
-		return {ext, id, t.en_s, s, cat(keys(t.files, true), ', ')}
+		return {ext, id, t.en_s, s, cat(keys(t.sources, true), '\n')}
 	end
 
 end)

@@ -104,7 +104,7 @@ try {
 	await page.locator('canvas').focus()
 	await step(() => page.evaluate(() => { ui.focus('grid'); ui.animate() }))
 	await key('s', 'Control')
-	await key('Insert')
+	await key('Insert', 'Shift')
 	await key('ArrowDown')
 	await key('F2')
 	assert.deepEqual(await page.evaluate(() =>

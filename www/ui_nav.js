@@ -5640,7 +5640,8 @@ ui.nav = function(id, opt) {
 		// create an input on the param bar for each unbound non-col param.
 		e.param_bar_fields = [] // [field, ...]
 		e.master_rowset_names = obj() // {param name -> rowset name}
-		for (let name in e.params) {
+		// the server sends params in no fixed order: sort them by name.
+		for (let name of keys(e.params ?? empty_obj).sort()) {
 			let is_bound = e.param_bindings?.[name] != null
 			if (!e.params[name].for_cols && !is_bound) {
 				let field_def = assign({name: name}, e.params[name])
