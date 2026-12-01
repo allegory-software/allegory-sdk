@@ -188,10 +188,10 @@ end
 local function register_field_texts(rs_name, f, name)
 	for _, attr in ipairs(text_attrs) do
 		local id, text = source_text(f, name, attr)
-		S_ids_add_id('lua', rs_name, id, text)
+		S_ids_add_id('rowset', rs_name, id, text)
 		for v, text in pairs(f[enum_text_attrs[attr]] or empty) do
 			local id = enum_text_id(attr, name, v)
-			S_ids_add_id('lua', rs_name, id, text)
+			S_ids_add_id('rowset', rs_name, id, text)
 		end
 	end
 end
@@ -199,7 +199,7 @@ end
 local function register_rowset_text(rs)
 	for _, attr in ipairs(text_attrs) do
 		local id, text = source_text(rs, rs.name, attr)
-		S_ids_add_id('lua', rs.name, id, text)
+		S_ids_add_id('rowset', rs.name, id, text)
 	end
 	for _, f in ipairs(rs.fields) do
 		register_field_texts(rs.name, f, f.name)
@@ -293,13 +293,14 @@ local row_errtypes = 'row field'
 local function update_client_text(f, client_field, name, translate)
 	for _, attr in ipairs(text_attrs) do
 		local id, text = source_text(f, name, attr)
-		client_field[attr] = translate and S(id) or text
+		client_field[attr] = translate and S_for('rowset', id) or text
 		local enum_attr = enum_text_attrs[attr]
 		local defaults = f[enum_attr]
 		if defaults and f.enum_values then
 			local texts = {}
 			for _, v in ipairs(f.enum_values) do
-				texts[v] = translate and S(enum_text_id(attr, name, v))
+				texts[v] = translate
+					and S_for('rowset', enum_text_id(attr, name, v))
 					or defaults[v]
 			end
 			client_field[enum_attr] = texts
@@ -311,7 +312,7 @@ end
 
 local function S_rowset_text(rs, attr)
 	local id, text = source_text(rs, rs.name, attr)
-	return id and S(id) or text
+	return id and S_for('rowset', id) or text
 end
 
 local col_attrs = {'id_col', 'parent_col', 'tree_col', 'has_children_col',
