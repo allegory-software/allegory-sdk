@@ -100,7 +100,7 @@ end
 
 action['call_create.json'] = function()
 	checkarg(method'POST')
-	allow(user() ~= nil and not user'anonymous', 'sign in required')
+	check401(user() ~= nil and not user'anonymous', 'sign in required')
 	local name = checkarg(str_arg(post'name'))
 	local call_db = db()
 	return call_db:atomic('w', function()

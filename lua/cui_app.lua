@@ -133,7 +133,7 @@ action['user.json'] = user_json
 
 action['ui_state.json'] = function()
 	local uid = user() -- current user id
-	allow(uid and not user'anonymous', 'sign in required')
+	check401(uid and not user'anonymous', 'sign in required')
 	if method'POST' then
 		if id_arg(post'uid') ~= uid then return false end
 		local ui_state = checkarg(post'ui_state') -- saved UI state as JSON

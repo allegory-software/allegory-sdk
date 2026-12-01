@@ -2,7 +2,7 @@
 listen('ajax_error', function(...args) {
 	_(...args)
 	let [message, type, status] = args
-	if (type == 'http' && status == 403) {
+	if (type == 'http' && status == 401) {
 		user.signed_in = false
 		animate()
 	}

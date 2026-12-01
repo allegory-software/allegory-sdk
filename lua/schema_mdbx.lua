@@ -232,7 +232,7 @@ return function()
 	--of measure, though some apps can normalize on a single scale.
 	--min and max are in scaled units!
 	types.money    = {f64, scale = 10^4, decimals = 2, min = -(10^15-1), max = 10^15-1, icon'currency-dollar'} --  99 999 999 999 . 9999
-	types.qty      = {f64, scale = 10^6, decimals = 6, min = -(10^15-1), max = 10^15-1, icon'chart-bar'      } --     999 999 999 . 999999
+	types.qty      = {f64, scale = 10^6, decimals = 3, min = -(10^15-1), max = 10^15-1, icon'chart-bar'      } --     999 999 999 . 999999
 	types.percent  = {f64, scale = 10^2, decimals = 2, min = -(10^ 8-1), max = 10^ 8-1, type = 'percent', w = 4, icon'percentage'} -- 999 999 . 99
 	types.count    = {u52, type = 'count', w = 4, client_default(0), server_default'0', icon'hash'}
 	types.filesize = {u52, type = 'filesize', w = 4, align = 'right', icon'file-delta'}

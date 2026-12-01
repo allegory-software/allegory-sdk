@@ -74,6 +74,7 @@ RESPONSE
 	checkarg(ret, err) -> ret               exit with "400 Bad request"
 	check500(ret, err) -> ret               exit with "500 Server error"
 	allow(ret, err) -> ret                  exit with "403 Forbidden"
+	check401(ret, err) -> ret               exit with "401 Unauthorized"
 	check_etag(s)                           exit with "304 Not modified"
 	check_etag_hash(hash)                   same, with the etag given as a hex hash
 	                                        both do nothing if etag is already set
@@ -346,6 +347,7 @@ end
 checkfound = checkfunc(404, 'Not found')
 checkarg   = checkfunc(400, 'Invalid argument')
 allow      = checkfunc(403, 'Not allowed')
+check401   = checkfunc(401, 'Sign in required')
 check500   = checkfunc(500, 'Internal error')
 
 local function etag_enabled()
