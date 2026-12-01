@@ -4530,6 +4530,11 @@ function settle_scrollbox(a, i) {
 	if (infinite_y) {
 		ch = h * 4
 		a[i+SB_CW+1] = ch
+	} else if (sb_bar_visible(a[i+SB_OVERFLOW+0], w, cw)) {
+		// the horizontal bar overlays the viewport: let the last row scroll
+		// above it.
+		ch += ui.scrollbar_thickness * dpr
+		a[i+SB_CW+1] = ch
 	}
 
 	let sx0 = sx
@@ -4719,6 +4724,15 @@ draw[CMD_SCROLLBOX] = function(a, i) {
 ui.scrollbar_thickness = 14
 ui.scrollbar_thickness_active = 14
 
+function sb_bar_visible(overflow, w, cw) {
+	return w / cw < 1 && (
+			   overflow == SB_OVERFLOW_SCROLL
+			|| overflow == SB_OVERFLOW_AUTO
+			|| overflow == SB_OVERFLOW_AUTO_HOVER
+			|| overflow == SB_OVERFLOW_INFINITE
+		)
+}
+
 let scrollbar_rect; {
 let r = [false, 0, 0, 0, 0, 0, 0, 0, 0]
 scrollbar_rect = function(a, i, axis, state) {
@@ -4743,18 +4757,8 @@ scrollbar_rect = function(a, i, axis, state) {
 	let thickness = ui.scrollbar_thickness * dpr
 	let thickness_active = state ? ui.scrollbar_thickness_active * dpr : thickness
 	let visible, tx, ty, tw, th, bx, by, bw, bh
-	let h_visible = pw < 1 && (
-			   overflow_x == SB_OVERFLOW_SCROLL
-			|| overflow_x == SB_OVERFLOW_AUTO
-			|| overflow_x == SB_OVERFLOW_AUTO_HOVER
-			|| overflow_x == SB_OVERFLOW_INFINITE
-		)
-	let v_visible = ph < 1 && (
-			   overflow_y == SB_OVERFLOW_SCROLL
-			|| overflow_y == SB_OVERFLOW_AUTO
-			|| overflow_y == SB_OVERFLOW_AUTO_HOVER
-			|| overflow_y == SB_OVERFLOW_INFINITE
-		)
+	let h_visible = sb_bar_visible(overflow_x, w, cw)
+	let v_visible = sb_bar_visible(overflow_y, h, ch)
 	let both_visible = h_visible && v_visible && 1 || 0
 	let bar_min_len = round(2 * font_size_normal)
 	if (axis == 0) {
