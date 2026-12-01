@@ -40,6 +40,7 @@ db_schema:import(function()
 		name    , name, not_null,
 		note    , note,
 		plan    , id, weak_fk, --agreed plan
+		est     , id, weak_fk, --agreed estimate
 	}
 
 	tables.plan = { icon'map', label'Plans', internal,
@@ -75,14 +76,6 @@ db_schema:import(function()
 		note, note,
 	}
 
-	tables.folder = { icon'folder', label'Folders',
-		folder , idpk,
-		name   , long_name, not_null,
-		parent , id, fk(folder),
-	}
-
-	tables.folder.parent_col = 'parent'
-
 	tables.measure = { icon'ruler', label'Measures',
 		measure , idpk,
 		name    , name, not_null, uk,
@@ -90,51 +83,31 @@ db_schema:import(function()
 		note    , note,
 	}
 
-	for i=1,3 do
-		tables['dim'..i..'_wi'] = { icon'tags', label('Dimension '..i..' Tags'),
-			id   , idpk,
-			name , name, not_null,
-			note , note,
-		}
-	end
-
-	tables.wi = { icon'list-tree', label'Work Items',
-		wi     , idpk, label'Work Item',
-		name   , long_name, not_null,
-		code   , name, icon'code',
-		project, id, fk, --custom wi per project
-		unit   , unit, fk,
-		measure, id, fk,
-		--org
-		folder , id, fk,
-		dim1   , id, fk(dim1_wi),
-		dim2   , id, fk(dim2_wi),
-		dim3   , id, fk(dim3_wi),
-		note   , note,
-	}
-
-	tables.resource = { icon'package', label'Resources',
-		resource  , idpk,
+	tables.item = { icon'package', label'Items',
+		item      , idpk,
 		name      , long_name, not_null,
 		code      , name, icon'code',
-		type      , enum'labor material service equipment other', icon'category',
+		type      , enum'labor material service equipment other assembly',
+			icon'category',
 		unit      , unit, fk,
 		unit_cost , money,
 		currency  , currency, fk,
+		project   , id, fk, --custom item per project
 		note      , note,
 	}
 
-	tables.wi_comp = { icon'components', label'Work Item Components',
-		wi       , id, not_null, child_fk,
-		resource , id, not_null, fk,
-		qty      , qty, not_null, --per unit of wi, in resource.unit
-		pk(wi, resource),
+	tables.item_part = { icon'components', label'Item Parts',
+		item    , id, not_null, child_fk,
+		part    , id, not_null, fk(item),
+		measure , id, fk, --null: qty is per unit of item
+		qty     , qty, not_null, --per unit of measure or of item, in part.unit
+		pk(item, part),
 	}
 
-	tables.wi_dependency = { icon'arrows-shuffle',
-		label'Work Item Dependencies',
-		wi           , id, child_fk,
-		needs_wi     , id, fk(wi),
+	tables.item_dep = { icon'arrows-shuffle',
+		label'Item Dependencies',
+		item         , id, child_fk,
+		needs_item   , id, fk(item),
 		type         , enum('FS SS FF SF', {
 			FS = 'Finish-to-Start',
 			SS = 'Start-to-Start',
@@ -158,33 +131,58 @@ Very rare. Example: shift handoffs.
 		}), not_null, client_default'FS', icon'category',
 		delay        , duration,
 		note         , note,
-		pk(wi, needs_wi),
+		pk(item, needs_item),
 	}
 
 	--cost estimates and cost tracking
 
-	tables.lot_measure = { icon'ruler', label'Lot Measures',
-		lot     , id, not_null, child_fk,
+	tables.loc = { icon'map-pin', label'Locations',
+		loc  , idpk,
+		lot  , id, not_null, child_fk,
+		name , name, not_null,
+	}
+
+	tables.loc_measure = { icon'ruler', label'Location Measures',
+		loc     , id, not_null, child_fk,
 		measure , id, not_null, fk,
 		qty     , qty, not_null,
-		pk(lot, measure),
+		pk(loc, measure),
 	}
 
-	tables.cost = { icon'currency-dollar', label'Costs',
-		lot       , id, not_null, child_fk,
-		wi        , id, not_null, fk,
-		qty       , qty, not_null,
-		estimated_unit_cost  , money,
-		contracted_unit_cost , money,
-		status    , enum'started finished', icon'progress-check',
-		note      , note,
-		pk(lot, wi),
+	tables.est = { icon'calculator', label'Estimates',
+		est  , idpk,
+		lot  , id, not_null, child_fk,
+		name , name,
+		note , note,
 	}
 
-	tables.punch = { icon'clock', label'Punches',
-		punch    , idpk,
-		lot      , id, not_null, child_fk,
-		wi       , id, not_null, fk,
+	tables.est_loc = { icon'map-pin', label'Estimate Locations',
+		est  , id, not_null, child_fk,
+		loc  , id, not_null, fk,
+		item , id, not_null, fk, --root item
+		pk(est, loc),
+	}
+
+	tables.est_item = { icon'list-numbers', label'Estimate Items',
+		est       , id, not_null, child_fk,
+		loc       , id, not_null, fk,
+		item      , id, not_null, fk,
+		est_qty   , qty,
+		unit_cost , money, --snapshot of item.unit_cost
+		pk(est, loc, item),
+	}
+
+	tables.loc_item = { icon'progress-check', label'Location Items',
+		loc      , id, not_null, child_fk,
+		item     , id, not_null, fk,
+		done_qty , qty,
+		pk(loc, item),
+	}
+
+	tables.loc_item_log = { icon'clock', label'Punch Clock',
+		loc_item_log , idpk,
+		loc      , id, not_null, child_fk,
+		item     , id, not_null, fk,
 		start_at , time, icon'player-play',
 		end_at   , time, icon'player-stop',
 		hours    , duration,
@@ -311,3 +309,88 @@ rowset.model_data = document_rowset{
 	list_rowset = 'models',
 	cols = model_cols,
 }
+
+--items tree -----------------------------------------------------------------
+
+--a copy of a schema field, for its type, format and enum values.
+local function schema_field(tbl, col, name)
+	local f = update({}, db_schema.tables[tbl].fields[col])
+	f.name = name or col
+	return f
+end
+
+--items unfolded along item_part, one row per path from a root item: a part
+--used by many items appears under each of them.
+rowset.item_tree = virtual_rowset(function(rs)
+	rs.label = 'Items Tree'
+	rs.category = 'Project Management'
+	rs.icon = 'list-tree'
+	rs.fields = {
+		{
+			name = 'id', label = 'Path', not_null = true,
+			readonly = true, hidden = true,
+		},
+		{name = 'parent_id', label = 'Parent path'},
+		schema_field('item', 'item'),
+		schema_field('item', 'name'),
+		schema_field('item', 'type'),
+		schema_field('item', 'unit'),
+		schema_field('measure', 'name', 'measure'),
+		schema_field('item_part', 'qty'),
+		schema_field('item', 'unit_cost'),
+		schema_field('item', 'currency'),
+	}
+	rs.pk = 'id'
+	rs.parent_col = 'parent_id'
+	rs.tree_col = 'name'
+	rs.can_move_rows = false
+	function rs:load_rows(res)
+		local items = {} -- {item -> {name=, type=, unit=, unit_cost=, currency=}}
+		local measure_names = {} -- {measure -> name}
+		local parts = {} -- {item -> [{part, measure, qty}, ...]}
+		local is_part = {} -- {item -> true}
+		db():atomic('r', function()
+			for _, row in db():each('item', '{}') do
+				items[row.item] = {
+					name = row.name,
+					type = row.type,
+					unit = row.unit,
+					unit_cost = row.unit_cost,
+					currency = row.currency,
+				}
+			end
+			for _, row in db():each('measure', '{}') do
+				measure_names[row.measure] = row.name
+			end
+			for _, row in db():each('item_part', '{}') do
+				add(attr(parts, row.item), {
+					part = row.part,
+					measure = row.measure,
+					qty = row.qty,
+				})
+				is_part[row.part] = true
+			end
+		end)
+		local rows = {} -- [{id, parent_id, item, name, type, unit, measure,
+			--   qty, unit_cost, currency}, ...]
+		local function add_rows(item, parent_id, measure, qty)
+			local id = parent_id == null and tostring(item)
+				or parent_id..'/'..item -- path of item ids
+			local t = items[item]
+			add(rows, {
+				id, parent_id, item, t.name, t.type or null, t.unit or null,
+				measure and measure_names[measure] or null, qty or null,
+				t.unit_cost or null, t.currency or null,
+			})
+			for _, p in ipairs(parts[item] or empty) do
+				add_rows(p.part, id, p.measure, p.qty)
+			end
+		end
+		for item in sortedpairs(items) do
+			if not is_part[item] then
+				add_rows(item, null)
+			end
+		end
+		res.rows = rows
+	end
+end)
