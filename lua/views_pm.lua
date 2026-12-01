@@ -91,7 +91,7 @@ db_schema:import(function()
 			icon'category',
 		unit      , unit, fk,
 		unit_cost , money,
-		currency  , currency, fk,
+		currency  , currency, fk, client_default'RON', server_default'\'RON\'',
 		project   , id, fk, --custom item per project
 		note      , note,
 	}
@@ -136,17 +136,18 @@ Very rare. Example: shift handoffs.
 
 	--cost estimates and cost tracking
 
-	tables.loc = { icon'map-pin', label'Locations',
-		loc  , idpk,
+	tables.zone = { icon'layout-board-split', label'Zones', aka'loc',
+		zone , idpk, aka'loc',
 		lot  , id, not_null, child_fk,
 		name , name, not_null,
 	}
 
-	tables.loc_measure = { icon'ruler', label'Location Measures',
-		loc     , id, not_null, child_fk,
+	tables.zone_measure = { icon'ruler', label'Zone Measures',
+		aka'loc_measure',
+		zone    , id, not_null, child_fk, aka'loc',
 		measure , id, not_null, fk,
 		qty     , qty, not_null,
-		pk(loc, measure),
+		pk(zone, measure),
 	}
 
 	tables.est = { icon'calculator', label'Estimates',
@@ -156,32 +157,35 @@ Very rare. Example: shift handoffs.
 		note , note,
 	}
 
-	tables.est_loc = { icon'map-pin', label'Estimate Locations',
+	tables.est_zone = { icon'layout-board-split', label'Estimate Zones',
+		aka'est_loc',
 		est  , id, not_null, child_fk,
-		loc  , id, not_null, fk,
+		zone , id, not_null, fk, aka'loc',
 		item , id, not_null, fk, --root item
-		pk(est, loc),
+		pk(est, zone),
 	}
 
 	tables.est_item = { icon'list-numbers', label'Estimate Items',
 		est       , id, not_null, child_fk,
-		loc       , id, not_null, fk,
+		zone      , id, not_null, fk, aka'loc',
 		item      , id, not_null, fk,
 		est_qty   , qty,
 		unit_cost , money, --snapshot of item.unit_cost
-		pk(est, loc, item),
+		pk(est, zone, item),
 	}
 
-	tables.loc_item = { icon'progress-check', label'Location Items',
-		loc      , id, not_null, child_fk,
+	tables.zone_item = { icon'progress-check', label'Zone Items',
+		aka'loc_item',
+		zone     , id, not_null, child_fk, aka'loc',
 		item     , id, not_null, fk,
 		done_qty , qty,
-		pk(loc, item),
+		pk(zone, item),
 	}
 
-	tables.loc_item_log = { icon'clock', label'Punch Clock',
-		loc_item_log , idpk,
-		loc      , id, not_null, child_fk,
+	tables.zone_item_log = { icon'clock', label'Punch Clock',
+		aka'loc_item_log',
+		zone_item_log , idpk, aka'loc_item_log',
+		zone     , id, not_null, child_fk, aka'loc',
 		item     , id, not_null, fk,
 		start_at , time, icon'player-play',
 		end_at   , time, icon'player-stop',
