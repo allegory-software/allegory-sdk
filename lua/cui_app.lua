@@ -38,7 +38,7 @@ UI API
 
 USES
 
-	app.main_file                 js file to run in the page
+	app.main_file                 js file to run in the page ('cui_app.js')
 
 CONFIG
 
@@ -288,6 +288,7 @@ end
 local function cui_app(...)
 	if package.loaded[scriptname] then return end
 	webb_app(...)
+	app.main_file = 'cui_app.js' -- js file to run in the page
 	function app:respond(req)
 		tenant()
 		checkfound(action(unpack(args())))

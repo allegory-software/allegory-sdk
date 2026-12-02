@@ -46,7 +46,6 @@ function profile_button() {
 }
 
 rowsets.saved_state = { // saved widget state rowset
-	category: 'Demo',
 	fields: [
 		{name: 'id', not_null: true},
 		{name: 'sub_id'},
@@ -125,41 +124,6 @@ function saved_state_grid(id) {
 views.saved_state = {
 	label: 'Saved state', icon: 'database', category: 'Tools',
 	build: function(id) { saved_state_grid(id+'.grid') },
-}
-
-views.call = {
-	label: 'Call', icon: 'phone', category: 'Tools',
-	build: function(id) {
-		let s = state(id)
-		if (!s.free) {
-			s.demo_call = null // {call, invite_token} or null before loading
-			s.load_error = null // credentials error text or null
-			s.request = null // credentials request or null
-			on_free(id, function(s) {
-				if (s.request) s.request.abort()
-			})
-			s.request = glue.get('/call_demo.json', function(demo_call) {
-				s.request = null
-				s.demo_call = demo_call
-				animate()
-			}, function(error, type) {
-				if (type == 'abort') return
-				s.request = null
-				s.load_error = error
-				animate()
-			}, {silent: true})
-		}
-		v(1, sp(), 's', 's')
-			if (s.request) text('', 'Loading demo call...', 0)
-			if (s.load_error) text('', s.load_error, 0)
-			call(id+'.widget', {
-				call_id: s.demo_call ? String(s.demo_call.call) : null,
-				invite_token: s.demo_call?.invite_token,
-				name: user.name,
-				can_join: s.demo_call != null,
-			})
-		end_v()
-	},
 }
 
 function cmp_label(a, b) {
@@ -359,15 +323,6 @@ function app_dock_empty_tab(tab) {
 	end_v()
 }
 
-function app_dock_app_tab(tab) {
-	v(0, sp2(), 's', 't')
-		text('', tab.kind)
-		if (tab.kind == 'notes') {
-			input('app_dock.tab.'+tab.id+'.text')
-		}
-	end_v()
-}
-
 function app_dock_tab(tab) {
 	let view = views[tab.kind]
 	if (view) {
@@ -380,8 +335,6 @@ function app_dock_tab(tab) {
 		let nav = state_of(id, 'nav')
 		if (nav.ready)
 			set_current_tab_title(nav.label)
-	} else if (tab.kind) {
-		app_dock_app_tab(tab)
 	} else {
 		app_dock_empty_tab(tab)
 	}

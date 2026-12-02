@@ -20,7 +20,6 @@ require'cui_app'(...)
 --errortype'http_response'.addtraceback = true
 --config{http_server_debug = 'requests'}
 
-app.main_file = 'demo.js'
 wwwdir'../www'
 
 require'rowset_mdbx'

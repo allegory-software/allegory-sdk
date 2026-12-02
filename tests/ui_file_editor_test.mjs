@@ -19,7 +19,7 @@ const server = http.createServer(async (req, res) => {
 				'ui_field.js', 'ui_nav.js', 'ui_code_edit.js', 'lezer.js',
 				'views_os.js'].map(name =>
 				`<script src="${name}" `
-				+ `${name == 'glue.js' ? 'global' : ''}></script>`
+				+ `${name == 'glue.js' || name == 'ui.js' ? 'global' : ''}></script>`
 				).join('') + '<script>ui.main = function() {}</script>')
 		} else if (req.url == '/rowset.events') {
 			res.writeHead(200, {'Content-Type': 'text/event-stream'})
@@ -112,13 +112,11 @@ try {
 	await page.goto(`http://127.0.0.1:${server.address().port}/`)
 	await page.waitForFunction(() => ui._frame_drawn)
 	const demo = await fs.readFile(
-		new URL('../demo/www/demo.js', import.meta.url), 'utf8')
-	const tab_code = demo.slice(demo.indexOf('function app_dock_empty_tab('),
+		new URL('../www/cui_app.js', import.meta.url), 'utf8')
+	const tab_code = demo.slice(demo.indexOf('function cmp_label('),
 		demo.indexOf('function app_dock_tab_strip('))
 	await page.evaluate(tab_code => {
-		const build_tab = new Function('ui', 'v', 'end_v', 'sp2', 'button',
-			'menu_button', 'set_dock_tab', tab_code + '\nreturn app_dock_tab')(ui,
-			ui.v, ui.end_v, ui.sp2, ui.button, ui.menu_button, ui.set_dock_tab)
+		const build_tab = new Function(tab_code + '\nreturn app_dock_tab')()
 		ui.main = function() {
 			ui.dock('app_dock', {tabs: [{id: 'probe'}]}, build_tab)
 		}

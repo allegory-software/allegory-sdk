@@ -91,7 +91,7 @@ db_schema:import(function()
 			icon'category', {
 				enum_icons = {
 					labor = 'shovel', material = 'box', service = 'briefcase',
-					equipment = 'tool', assembly = 'hierarchy-2', other = 'dots',
+					equipment = 'crane', assembly = 'hierarchy-2', other = 'dots',
 				},
 			},
 		'category', name, aka'phase',
