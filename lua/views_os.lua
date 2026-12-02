@@ -8,6 +8,7 @@ rowset.os_processes = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.label = 'Processes'
 	rs.category = 'OS explorer'
+	rs.allow = 'dev'
 	rs.fields = {
 		{name = 'name', label = 'Process'},
 		{
@@ -135,6 +136,7 @@ rowset.os_files = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.label = 'Files'
 	rs.category = 'OS explorer'
+	rs.allow = 'dev'
 	rs.fields = {
 		{name = 'name', label = 'Name', type = 'os_file_name'},
 		{
@@ -149,7 +151,7 @@ rowset.os_files = virtual_rowset(function(rs)
 		{name = 'has_children', type = 'bool', internal = true},
 	}
 	rs.pk = 'path'
-	rs.domains = {path = 'os_files'}
+	rs.domains = {path = 'local_path'}
 	rs.id_col = 'path'
 	rs.parent_col = 'parent_path'
 	rs.has_children_col = 'has_children'
@@ -213,6 +215,7 @@ rowset.os_file = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.label = 'File'
 	rs.category = 'OS explorer'
+	rs.allow = 'dev'
 	rs.fields = {
 		{name = 'path', not_null = true, readonly = true},
 		{name = 'contents', label = 'Contents', maxlen = max_file_size},
@@ -222,7 +225,7 @@ rowset.os_file = virtual_rowset(function(rs)
 		path = {
 			for_cols = 'path',
 			lookup_rowset_name = 'os_files', lookup_cols = 'path',
-			domain = 'os_files', accept_many = false,
+			domain = 'local_path', accept_many = false,
 		},
 	}
 	function rs:load_rows(res, params)
@@ -268,6 +271,7 @@ rowset.os_ports = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.label = 'Ports'
 	rs.category = 'OS explorer'
+	rs.allow = 'dev'
 	rs.fields = {
 		{name = 'protocol', label = 'Protocol', not_null = true},
 		{name = 'address', label = 'Address'},

@@ -40,7 +40,6 @@ db_schema:import(function()
 		name    , name, not_null,
 		note    , note,
 		plan    , id, weak_fk, --agreed plan
-		est     , id, weak_fk, --agreed estimate
 	}
 
 	tables.plan = { icon'map', label'Plans', internal,
@@ -89,9 +88,10 @@ db_schema:import(function()
 		code      , name, icon'code',
 		type      , enum'labor material service equipment other assembly',
 			icon'category',
+		phase     , name,
 		unit      , unit, fk,
 		unit_cost , money,
-		currency  , currency, fk, client_default'RON', server_default'\'RON\'',
+		currency  , currency, fk, client_default'RON', server_default"'RON'",
 		project   , id, fk, --custom item per project
 		note      , note,
 	}
@@ -149,33 +149,21 @@ Very rare. Example: shift handoffs.
 		pk(zone, measure),
 	}
 
-	tables.est = { icon'calculator', label'Estimates',
-		est  , idpk,
-		lot  , id, not_null, child_fk,
-		name , name,
-		note , note,
-	}
-
-	tables.est_zone = { icon'layout-board-split', label'Estimate Zones',
-		est  , id, not_null, child_fk,
-		zone , id, not_null, fk,
-		item , id, not_null, fk, --root item
-		pk(est, zone),
-	}
-
-	tables.est_item = { icon'list-numbers', label'Estimate Items',
-		est       , id, not_null, child_fk,
-		zone      , id, not_null, fk,
-		item      , id, not_null, fk,
-		est_qty   , qty,
-		unit_cost , money, --snapshot of item.unit_cost
-		pk(est, zone, item),
+	tables.zone_sel_item = { icon'list-check', label'Zone Selected Items',
+		members,
+		zone    , id, not_null, child_fk,
+		item    , id, not_null, fk,
+		measure , id, fk, --null: qty is in item.unit
+		qty     , qty, --per unit of measure or in item.unit
+		pk(zone, item),
 	}
 
 	tables.zone_item = { icon'progress-check', label'Zone Items',
-		zone     , id, not_null, child_fk,
-		item     , id, not_null, fk,
-		done_qty , qty,
+		zone      , id, not_null, child_fk,
+		item      , id, not_null, fk,
+		est_qty   , qty,
+		unit_cost , money, --snapshot of item.unit_cost
+		done_qty  , qty,
 		pk(zone, item),
 	}
 
@@ -186,9 +174,19 @@ Very rare. Example: shift handoffs.
 		start_at , time, icon'player-play',
 		end_at   , time, icon'player-stop',
 		hours    , duration,
-		output   , qty,
-		worker   , id, not_null, fk(contact),
 		note     , note,
+	}
+
+	tables.purchase = { icon'shopping-cart', label'Purchases',
+		purchase  , idpk,
+		project   , id, not_null, child_fk,
+		item      , id, not_null, fk,
+		qty       , qty, not_null,
+		unit_cost , money, --actual price paid
+		currency  , currency, fk, client_default'RON', server_default"'RON'",
+		date      , date,
+		supplier  , id, fk(company),
+		note      , note,
 	}
 
 end)

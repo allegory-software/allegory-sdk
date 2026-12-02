@@ -117,7 +117,7 @@ Field attributes to set:
 
 Methods to implement:
 
-		prepare()                        prepare rowset (called on first request)
+		prepare()                        prepare rowset (called on every request)
 		load_rows(result, param_vals, load_opt)
 		insert_row(vals)
 		update_row(vals)

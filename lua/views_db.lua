@@ -17,6 +17,7 @@ end
 rowset.db_tables = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.category = 'Database explorer'
+	rs.allow = 'dev'
 	rs.fields = {
 		{
 			name = 'name', label = 'Table', icon = 'database',
@@ -95,6 +96,7 @@ rowset.db_fields = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.label = 'Fields'
 	rs.category = 'Database explorer'
+	rs.allow = 'dev'
 	rs.tabs = 'Column Storage Values Validation'
 	rs.fields = {
 		{
@@ -182,6 +184,7 @@ rowset.db_indexes = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.label = 'Indexes'
 	rs.category = 'Database explorer'
+	rs.allow = 'dev'
 	rs.fields = {
 		{name = 'name', label = 'Index', readonly = true, not_null = true},
 		{
@@ -233,6 +236,7 @@ dynamic_rowset('^db_rows_(.+)$', function(tbl)
 		internal = true,
 		label = 'Rows',
 		category = 'Database explorer',
+		allow = 'dev',
 		scan =function(db) return db:scan(tbl, ''):select(sel) end,
 		pk = cat(schema.pk, ' '),
 		cols = cat(schema.cols, ' '),
@@ -246,6 +250,7 @@ rowset.db_rows_raw = virtual_rowset(function(rs)
 	rs.internal = true
 	rs.label = 'Raw rows'
 	rs.category = 'Database explorer'
+	rs.allow = 'dev'
 	rs.manual_init_fields = true
 	rs.can_move_rows = false
 	rs.params = {table = table_param}
