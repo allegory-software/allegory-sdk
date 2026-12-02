@@ -2981,6 +2981,10 @@ function init(id, e) {
 				ui.bb('smoke')
 				ui.text('', text, 0, 'c', 'c', null, 'line')
 			ui.end_stack()
+		} else if (e.missing_params_text) {
+			ui.stack('', 1, 's', 's')
+				ui.text('', e.missing_params_text, 0, 'c', 'c', null, 'line')
+			ui.end_stack()
 		}
 
 		ui.end_stack()

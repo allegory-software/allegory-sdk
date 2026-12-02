@@ -517,28 +517,41 @@ function virtual_rowset(init, ...)
 
 	local repl = repl
 
-	local function check_no_rows(param_vals)
+	--the sorted names of the params that leave the rowset without rows for
+	--having no value, or nil if the rowset can load. with allow_unfiltered
+	--false and no param value, the names are the col params, any of which
+	--unblocks the rowset.
+	local function missing_params(param_vals)
+		local names = {}
+		local col_names = {}
 		local has_params = false
 		for name, def in pairs(rs.params or empty) do
 			if not def.client_filter then
 				local v = param_vals[name] -- [val, ...], val, or nil
 				if v ~= nil then has_params = true end
-				--missing non-col param: no rows
-				if v == nil and not def.for_cols then
-					return true
-				elseif istab(v) and #v == 0 then --empty list: no rows
-					return true
+				if v == nil and not def.for_cols then --missing non-col param
+					names[#names+1] = name
+				elseif istab(v) and #v == 0 then --empty list
+					names[#names+1] = name
+				elseif v == nil then
+					col_names[#col_names+1] = name
 				end
 			end
 		end
-		return rs.allow_unfiltered == false and not has_params
+		local is_blocked = rs.allow_unfiltered == false and not has_params
+		if #names == 0 and not is_blocked then return nil end
+		if #names == 0 then names = col_names end
+		table.sort(names)
+		return names
 	end
 
 	function rs:load(param_vals, load_opt)
 		load_opt = load_opt or empty
 		local res = {}
-		if check_no_rows(param_vals) then
+		local missing = missing_params(param_vals)
+		if missing then
 			res.rows = {}
+			res.missing_params = missing
 		else
 			rs:load_rows(res, param_vals, load_opt)
 		end
@@ -872,7 +885,7 @@ function virtual_rowset(init, ...)
 		local res = {}
 		if not rs.load_changed_rows then
 			res.reload = true
-		elseif check_no_rows(params) then
+		elseif missing_params(params) then
 			--with these params, load() returns no rows without a scan and
 			--without a txn_id, so no changed row is requested: keep the
 			--client's txn_id.

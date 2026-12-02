@@ -1030,6 +1030,7 @@ ui.nav = function(id, opt) {
 	e.loaded = false // rows loaded
 	e.rows_change_no = 0 // increments on loads and merges
 	e.load_error = null // error of the last load, or null
+	e.missing_params_text = null // why the last load has no rows: no param values
 	let active_req = null // pending id, save, load, fetch or action request
 	let save_batch = null // pending batch: {rows: [...], ris: Set(ri)}
 	let want_save = false // save requested during a pending request
@@ -5188,6 +5189,11 @@ ui.nav = function(id, opt) {
 				e.load_error = null
 				e.loaded = true
 				e.reload_rowset(rs)
+				let names = rs.missing_params // [param name, ...] | undefined
+				e.missing_params_text = names?.length
+					? S('select_param', 'Select a {0}',
+						names.map(name => e.params[name].label).join(', '))
+					: null
 				// new param defs may change the lists: read them again on the
 				// next frame.
 				if (e.params != params0)
