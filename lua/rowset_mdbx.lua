@@ -129,6 +129,22 @@ local function set_lookup_attrs(db, fields)
 	end
 end
 
+--the fks of a table whose cols are all in the output, each as a col group
+--of the output field names with the domain of the referenced table.
+local function add_fk_domains(domains, schema, name_of_col)
+	for _, fk in pairs(schema.fks or empty) do
+		local names = {} -- {fk col index -> field name}
+		local has_all_cols = true
+		for i, col in ipairs(fk.cols) do
+			names[i] = name_of_col[col]
+			has_all_cols = has_all_cols and names[i] ~= nil
+		end
+		if has_all_cols then
+			domains[cat(names, ' ')] = fk.ref_table
+		end
+	end
+end
+
 --the one table whose rows match the rowset's rows one-to-one: every pk output
 --col comes from it, and together they are exactly its pk.
 local function find_write_table(db, out_specs, pk)
@@ -329,17 +345,7 @@ local function scan_rowset_init(rs, opt, ...)
 			--the pk, and the fks whose cols are all in the output.
 			if not rs.domains then
 				rs.domains = {} -- {'COL ...' -> domain}
-				for _, fk in pairs(schema.fks or empty) do
-					local names = {} -- {fk col index -> field name}
-					local has_all_cols = true
-					for i, col in ipairs(fk.cols) do
-						names[i] = name_of_col[col]
-						has_all_cols = has_all_cols and names[i] ~= nil
-					end
-					if has_all_cols then
-						rs.domains[cat(names, ' ')] = fk.ref_table
-					end
-				end
+				add_fk_domains(rs.domains, schema, name_of_col)
 				--a pk that is also an fk keeps its own domain.
 				rs.domains[cat(key_names, ' ')] = write_table
 			end
@@ -781,6 +787,7 @@ local function members_rowset_init(rs, link_table)
 			label = 'Member', icon = 'check'}, link_table, schema.pk[1])
 
 		lookups = {}
+		local link_name_of_col = {} -- {link table col -> field name}
 		rs.params = {}
 		for i, col in ipairs(schema.pk) do
 			local fk_name = assertf(fk_names[col], 'members: no fk: %s.%s',
@@ -794,6 +801,7 @@ local function members_rowset_init(rs, link_table)
 				param = fk_name,
 			}
 			lookups[i] = lookup
+			lookup.name_of_col = {[lookup.col] = col} -- {col -> field name}
 			rs.params[lookup.param] = {
 				for_cols = col,
 				lookup_cols = lookup.col,
@@ -803,6 +811,7 @@ local function members_rowset_init(rs, link_table)
 			local f = update({}, schema.fields[col])
 			f.name = col
 			f.table = link_table
+			link_name_of_col[col] = f.name
 			f.readonly = true
 			f.hidden = lrs.name_col ~= nil and lrs.name_col ~= lookup.col
 			add_field(f, col, lookup.col)
@@ -813,6 +822,7 @@ local function members_rowset_init(rs, link_table)
 				local f = update({}, schema.fields[col])
 				f.name = col
 				f.table = link_table
+				link_name_of_col[col] = f.name
 				add_field(f, link_table, col)
 			end
 		end
@@ -827,10 +837,22 @@ local function members_rowset_init(rs, link_table)
 					f.table = lookup.table
 					f.readonly = true
 					if col ~= name_col then f.hidden = true end
+					lookup.name_of_col[col] = f.name
 					add_field(f, lookup.key_col, col)
 				end
 			end
 		end
+
+		--the client binds params of a domain to the col groups of that domain:
+		--the link table's pk and fks, and the lookup tables' fks, whose cols
+		--are all in the output.
+		rs.domains = {} -- {'COL ...' -> domain}
+		add_fk_domains(rs.domains, schema, link_name_of_col)
+		for _, lookup in ipairs(lookups) do
+			local lschema = db:table_schema(lookup.table)
+			add_fk_domains(rs.domains, lschema, lookup.name_of_col)
+		end
+		rs.domains[cat(schema.pk, ' ')] = link_table
 
 		set_lookup_attrs(db, fields)
 
