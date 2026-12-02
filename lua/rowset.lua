@@ -541,7 +541,7 @@ function virtual_rowset(init, ...)
 		local is_blocked = rs.allow_unfiltered == false and not has_params
 		if #names == 0 and not is_blocked then return nil end
 		if #names == 0 then names = col_names end
-		table.sort(names)
+		sort(names)
 		return names
 	end
 

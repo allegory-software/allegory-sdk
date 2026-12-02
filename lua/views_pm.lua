@@ -84,11 +84,11 @@ db_schema:import(function()
 
 	tables.item = { icon'package', label'Items',
 		item      , idpk,
-		name      , long_name, not_null,
+		name      , name, not_null,
 		code      , name, icon'code',
 		type      , enum'labor material service equipment other assembly',
 			icon'category',
-		phase     , name,
+		'category', name, aka'phase',
 		unit      , unit, fk,
 		unit_cost , money,
 		currency  , currency, fk, client_default'RON', server_default"'RON'",
