@@ -798,17 +798,9 @@ function find_master(rowset_name, domain, preferred_id, id) {
 	return nearest_choice
 }
 
-function master_toggle_pick(toggle_id) {
-	let v = ui.interaction_value(toggle_id)
-	if (v === undefined)
-		return
-	let field = ui.input_field(toggle_id)
-	return field.is_values ? (v ? field.enum_values[0] : null) : v
-}
-
 // -> {id, label, nav, cols, is_pk} | undefined
 function master_choice(id, param, rowset_name, auto_bind, domain) {
-	let picked_id = master_toggle_pick(id+'.master.'+param) // master id | null
+	let picked_id = ui.interaction_value(id+'.master.'+param) // master id | null
 	if (picked_id === undefined)
 		picked_id = ui.saved_state[id+'.masters']?.[param]
 	else
@@ -855,10 +847,7 @@ ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
 		)
 			has_changed = true
 	}
-	let is_single = n == 1
-	if (has_changed || field.enum_values.length != n
-		|| !!field.is_values != is_single
-	) {
+	if (has_changed || field.enum_values.length != n) {
 		let values = [] // [master id, ...]
 		let labels = obj() // {master id -> label}
 		for (let choice of choices) {
@@ -866,13 +855,12 @@ ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
 			labels[choice.id] = choice.label
 		}
 		field = ui.create_field({
-			type: is_single ? 'enum_list' : 'enum', label: label,
+			type: 'enum', label: label, click_deselects: true,
 			enum_values: values, enum_labels: labels,
 		}, id)
 	}
 	ui.label(id, label, 0)
-	let value = is_single ? (master_id ? 1 : null) : (master_id ?? null)
-	ui.enum_toggle(id, value, field)
+	ui.enum_toggle(id, master_id ?? null, field)
 }
 
 //// NAV ---------------------------------------------------------------------

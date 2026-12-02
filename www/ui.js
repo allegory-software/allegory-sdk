@@ -9013,7 +9013,11 @@ function next_list_item(items, item, d) {
 }
 
 function pick_list_item(field, value, item) {
-	return field?.is_values ? field.toggle_item(value, item) : item
+	if (field?.is_values)
+		return field.toggle_item(value, item)
+	if (field?.click_deselects && !field.not_null && item === value)
+		return null
+	return item
 }
 
 function list_update(id, s) {
