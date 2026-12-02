@@ -86,8 +86,14 @@ db_schema:import(function()
 		item      , idpk,
 		name      , name, not_null,
 		code      , name, icon'code',
-		type      , enum'labor material service equipment other assembly',
-			icon'category',
+		type      ,
+			enum'labor material service equipment other assembly',
+			icon'category', {
+				enum_icons = {
+					labor = 'shovel', material = 'box', service = 'briefcase',
+					equipment = 'tool', assembly = 'hierarchy-2', other = 'dots',
+				},
+			},
 		'category', name, aka'phase',
 		unit      , unit, fk,
 		unit_cost , money,

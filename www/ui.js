@@ -43,7 +43,7 @@ CONTENT
   TEXT          ui.text  ui.text_editable  ui.text_lines  ui.text_wrapped
     LAYOUT      ui.line_gap  ui.text_w  ui.text_h  ui.text_wh
     HEADINGS    ui.heading  ui.h1  ui.h2
-    TEXT COLOR  ui.color
+    TEXT COLOR  ui.color  ui.repeat_color
     FONT        ui.font  ui.font_alias  ui.load_font
     FONT SIZE   ui.font_size  ui.default_font_size
     FONT SIZES  ui.xsmall  ui.small  ui.smaller  ui.large  ui.xlarge
@@ -5889,6 +5889,7 @@ FONT DEFINITIONS
 USER API, affects only the next ui.text() call.
 
 	ui.color             (color=, color_state=)
+	ui.repeat_color      ()         set the last ui.color() again
 
 	ui.font              (font=)    set the next text font
 
@@ -5927,6 +5928,15 @@ ui.color = function(s, state) {
 	if (s && s != 'text')
 		text_flags |= TEXT_COLOR
 	if (state)
+		text_flags |= TEXT_COLOR_STATE
+}
+
+// hack to set the text color again for anothe rui.text() call when you don't
+// know the actual color set last time.
+ui.repeat_color = function() {
+	if (text_color && text_color != 'text')
+		text_flags |= TEXT_COLOR
+	if (text_color_state)
 		text_flags |= TEXT_COLOR_STATE
 }
 
@@ -7308,6 +7318,11 @@ hittest[CMD_TEXT] = function(a, i) {
 
 	ui.icon     (id, name, fr=1, align='l', valign='c', max_w=-1)
 
+	ui.icon_text (icon=, text, fr=0, align=, valign=, max_w=)
+
+		an icon followed by a text, both in the color of the last ui.color().
+		with no icon it draws only the text, and with text '' only the icon.
+
 */
 
 // text is a codepoint, or the icon's name for a font that ligates names:
@@ -7326,6 +7341,19 @@ ui.icon = function(id, name, fr, align, valign, max_w) {
 	let [font, text] = assert(icons[name], 'unknown icon ', name)
 	ui.font(font)
 	ui.text(id, text, fr, align, valign, max_w)
+}
+
+ui.icon_text = function(icon, text, fr, align, valign, max_w) {
+	let has_text = !icon || text !== ''
+	ui.h(fr ?? 0, ui.sp1(), align, valign)
+		if (icon) {
+			ui.icon('', icon, 0, align, 'c')
+			if (has_text)
+				ui.repeat_color()
+		}
+		if (has_text)
+			ui.text('', text, 1, align, 'c', max_w)
+	ui.end_h()
 }
 
 //// FRAME -------------------------------------------------------------------

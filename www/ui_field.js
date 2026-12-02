@@ -43,6 +43,7 @@ Field attributes (* = client-only):
 	ENUM
 		enum_values    : enum type: ['v1', ...]
 		enum_labels    : enum type: {v->label}
+		enum_icons     : enum types: {v->icon_name}; a '' label shows only the icon
 		enum_info      : enum type: {v->info}
 		max_items      : enum_list: show a thin dropdown above this many items
 	DATE/TIME/TIMEOFDAY
@@ -1124,6 +1125,7 @@ enm.filter_input = checklist_filter_input
 enm.config_checks = {
 	enum_values: v => v != null,
 	enum_labels: optional_obj,
+	enum_icons: optional_obj,
 	enum_info: optional_obj,
 }
 
@@ -1143,6 +1145,7 @@ field_types.enum_list = enum_list
 enum_list.config_checks = {
 	enum_values: v => isarray(v) && v.length <= 31,
 	enum_labels: optional_obj,
+	enum_icons: optional_obj,
 	enum_info: optional_obj,
 	max_items: allow_null(v => isnum(v) && v >= 0),
 }
@@ -1174,6 +1177,54 @@ enum_list.has_item = function(v, item) {
 
 enum_list.toggle_item = function(v, item) {
 	return (v ^ item) || (this.not_null ? v : null)
+}
+
+// fg is the cell color; build_value callers set the color themselves.
+// the color is repeated between the values of an enum_list.
+function build_enum_value(field, v, fr, align, valign, max_w, fg) {
+	if (fg)
+		ui.color(fg)
+	if (field.is_values) {
+		ui.h(fr, ui.sp05(), align, valign)
+			let n = 0
+			let items = field.enum_items()
+			let n_items = items.length
+			for (let i = 0; i < n_items; i++) {
+				if (field.has_item(v, items[i])) {
+					let value = field.enum_values[i]
+					if (n)
+						ui.repeat_color()
+					ui.icon_text(field.enum_icons[value],
+						enm.to_text.call(field, value), 0, align, 'c', max_w)
+					n++
+				}
+			}
+			if (!n)
+				ui.text('', '', 0, align, 'c')
+		ui.end_h()
+	} else {
+		ui.icon_text(field.enum_icons[v], enm.to_text.call(field, v),
+			fr, align, valign, max_w)
+	}
+}
+
+enm.build_value = enum_list.build_value = function(
+	v, field, fr, align, valign, max_w
+) {
+	if (field.enum_icons)
+		build_enum_value(field, v, fr, align, valign, max_w)
+	else
+		ui.text('', field.to_text(v), fr, align, valign, max_w)
+}
+
+// create_field() makes this the build of a field with enum_icons. other
+// enum fields keep the generic build so that the grid draws them fast.
+enm.build_icons = enum_list.build_icons = function(v, opt) {
+	if (!opt)
+		return this.to_text(v)
+	build_enum_value(this, v, 0, 's', 'c',
+		opt.full_width ? null : 0, opt.fg)
+	return true
 }
 
 //// TAGS --------------------------------------------------------------------
@@ -1430,6 +1481,8 @@ ui.create_field = function(opt, nav_id = '') {
 	}
 	if (!field.check_config(nav_id))
 		return null
+	if (field.enum_icons)
+		field.build = field.build_icons
 	if (isstr(field.text_color))
 		field.text_color = compile_row_expr(field.text_color, 'error')
 	let own_rules = []

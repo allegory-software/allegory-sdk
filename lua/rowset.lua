@@ -98,6 +98,7 @@ Field attributes to set:
 	ENUM
 		enum_values      : ['foo',...]   enum values
 		enum_labels      : {v->label}    enum labels in current language
+		enum_icons       : {v->icon}     enum icon names
 		enum_info        : {v->info}     enum info in current language
 	DATE/TIME/TIMEOFDAY
 		hour_step        : n             for the time picker
@@ -260,7 +261,7 @@ local client_field_attrs = {
 	text_color = 1,
 	name=1, type=1, client_default=1, align=1,
 	has_server_default=1, auto_increment=1,
-	enum_values=1, not_null=1, min=1, maxlen=1,
+	enum_values=1, enum_icons=1, not_null=1, min=1, maxlen=1,
 	scale=1, decimals=1,
 	slider_min = 1, slider_max = 1,
 	slider_markers = 1, slider_scale_base = 1, slider_scales = 1,
