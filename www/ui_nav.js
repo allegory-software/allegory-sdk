@@ -855,7 +855,7 @@ ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
 			labels[choice.id] = choice.label
 		}
 		field = ui.create_field({
-			type: 'enum', label: label, click_deselects: true,
+			type: 'enum', label: label, click_deselects: true, max_items: 2,
 			enum_values: values, enum_labels: labels,
 		}, id)
 	}

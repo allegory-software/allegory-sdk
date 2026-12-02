@@ -2812,7 +2812,7 @@ function init(id, e) {
 		sp2 = ui.sp2()
 		font_size = ui.em(1)
 		line_height = font_size * 1
-		cell_h = ui.em(ui.input_h_em)
+		cell_h = ui.input_h()
 		row_w    = clamp_vertical_w(e.row_w    * font_size) + 2 * sp2
 		header_w = clamp_vertical_w(e.header_w * font_size) + 2 * sp2
 		header_h = cell_h

@@ -44,6 +44,7 @@ Field attributes (* = client-only):
 		enum_values    : enum type: ['v1', ...]
 		enum_labels    : enum type: {v->label}
 		enum_info      : enum type: {v->info}
+		max_items      : enum_list: show a thin dropdown above this many items
 	DATE/TIME/TIMEOFDAY
 		precision      : date, datetime, time, timeofday types
 	DURATION
@@ -1143,6 +1144,7 @@ enum_list.config_checks = {
 	enum_values: v => isarray(v) && v.length <= 31,
 	enum_labels: optional_obj,
 	enum_info: optional_obj,
+	max_items: allow_null(v => isnum(v) && v >= 0),
 }
 
 enum_list.to_text = function(v) {

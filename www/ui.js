@@ -8084,7 +8084,7 @@ ui.color_def('dark' , 'button-primary', 'readonly' , 0, 0, 0.18)
 ui.button_stack = function(id, fr, align, valign) {
 	ui.focusable(id)
 	ui.keep_focus(id)
-	next_min_h ??= ui.em(ui.input_h_em)
+	next_min_h ??= ui.input_h()
 	ui.stack(id, fr ?? 0, align ?? 'l', valign ?? 'c')
 	ui.focus_ring(id)
 }
@@ -9294,6 +9294,8 @@ TEXT INPUTS
 */
 
 ui.input_h_em = 2
+ui.input_h_thin_em = 1.7 // box height of thin inputs, margins excluded
+ui.input_h = thin => ui.em(thin ? ui.input_h_thin_em : ui.input_h_em)
 ui.input_min_w_em = 10
 ui.input_max_w_em = 12
 ui.input_max_popup_w_em = 24
@@ -9313,7 +9315,7 @@ ui.input = function(id, value, field, fr, align, valign, text_align, no_box,
 	let text_w = next_min_w ?? ui.em(ui.input_min_w_em)
 	next_min_w = null
 	if (!no_box) {
-		ui.default_min_h(ui.em(ui.input_h_em))
+		ui.default_min_h(ui.input_h())
 		ui.stack('', fr ?? 1, align ?? 's', valign ?? 'c')
 		let state =
 			(readonly ? STATE_READONLY : 0)
@@ -9504,7 +9506,7 @@ ui.num_slider = function(id, value, field, fr, align, valign, readonly) {
 
 	let text = field.to_text(value)
 
-	ui.default_min_h(ui.em(ui.input_h_em))
+	ui.default_min_h(ui.input_h())
 	ui.stack(id, fr, align, valign)
 		let state =
 			(readonly ? STATE_READONLY : 0)
@@ -10285,7 +10287,7 @@ ui.radio_list = function(
 
 BUILD
 
-	let open = ui.dropdown (id, update=, want_open=, fr=1, align='s', valign='c', no_box=, state=)
+	let open = ui.dropdown (id, update=, want_open=, fr=1, align='s', valign='c', no_box=, state=, thin=)
 		... the value ...
 	ui.dropdown_picker (id, side=, align=, yoffset=, min_w=, min_h=)
 		if (open)
@@ -10386,7 +10388,7 @@ ui.dropdown_update = function(id, s, disabled) {
 
 // opened by ui.set_dropdown_open().
 ui.dropdown = function(id, update, want_open, fr, align, valign, no_box,
-	state) {
+	state, thin) {
 
 	let min_w = next_min_w
 	next_min_w = null
@@ -10401,7 +10403,7 @@ ui.dropdown = function(id, update, want_open, fr, align, valign, no_box,
 	if (!s.readonly)
 		ui.capture_enter(id)
 
-	let box_pad_x = no_box ? 0 : ui.em(input_pad_x_em)
+	let box_pad_x = no_box ? 0 : thin ? ui.sp() : ui.em(input_pad_x_em)
 	s.pad_l = px1 + box_pad_x
 	s.pad_r = px2 + box_pad_x
 	let pad_t = py1
@@ -10409,12 +10411,16 @@ ui.dropdown = function(id, update, want_open, fr, align, valign, no_box,
 	ui.p(0)
 
 	if (!no_box)
-		ui.default_min_h(ui.em(ui.input_h_em))
+		ui.default_min_h(ui.input_h(thin))
+	if (thin)
+		ui.mv(ui.sp025()) // make it match other inputs
 	ui.v(fr ?? 1, 0, align ?? 's', valign ?? (no_box ? 's' : 'c'))
 
 		ui.focus_group(open, null, id)
 		ui.stack(id)
-		if (!no_box) {
+		if (thin) {
+			ui.bb('toggle', state, 'all', null, null, ui.sp05())
+		} else if (!no_box) {
 			ui.shadow('input')
 			ui.bb('input', state, 1, 'intense', state)
 		}
@@ -10555,12 +10561,14 @@ ui.list_dropdown = function(
 	let s = ui.state(id)
 	s.items = items
 	s.readonly = readonly
+	let thin = opt?.thin
 	let state =
 		(readonly ? STATE_READONLY : 0)
 		| (ui.focused(id) ? STATE_FOCUSED : 0)
+		| (thin && !readonly && hit(id) ? STATE_HOVER : 0)
 	ui.default_min_w(ui.em(ui.input_min_w_em))
 	let open = ui.dropdown(id, list_dropdown_update, want_open && !readonly,
-		fr, align, valign, no_box, state)
+		fr, align, valign, no_box, state, thin)
 	value = set_value(id, s, value, field)
 	if (ui.dropdown_opened(id))
 		s.revert_value = s.input_value
@@ -10568,7 +10576,7 @@ ui.list_dropdown = function(
 	if (!open && ui.focus_inside(picker_id))
 		ui.focus(id)
 
-		ui.color('text', state)
+		ui.color(thin ? 'toggle-text' : 'text', state)
 		draw_value_row(value, field, text_align == 'l' ? s.pad_r : s.pad_l,
 			chevron_w, max_w ?? ui.em(ui.input_max_w_em), text_align,
 			opt?.build_value ?? field?.build_value)
@@ -10631,18 +10639,25 @@ ui.enum_input = function(
 		valign, text_align, max_w, no_box, readonly, want_open, opt)
 }
 
+let thin_dropdown_opt = {thin: true}
+
 ui.enum_toggle = function(
 	id, value, field, fr, align, valign, readonly
 ) {
 	field ??= input_field(id)
+	let items = field.enum_items()
+	if (field.max_items != null && items.length > field.max_items)
+		return ui.list_dropdown(id, items, value, field, fr ?? 0, align ?? 'l',
+			valign, null, null, null, readonly, null, thin_dropdown_opt)
 	ui.mv(ui.sp025()) // make it match other inputs
 	let s = ui.state(id)
 	s.enum_toggle_opt ??= { // options for the enum toggle list
 		item_align: 'c', item_valign: 'c', item_fr: 1,
-		item_gap: 2,
+		item_gap: 2, item_pad_y: 0,
 		item_bg_color: 'toggle', item_color: 'toggle-text',
 	}
-	return ui.hlist(id, field.enum_items(), value, field,
+	s.enum_toggle_opt.item_h = ui.input_h(true)
+	return ui.hlist(id, items, value, field,
 		fr ?? 0, align ?? 'l', valign ?? 'c', readonly, s.enum_toggle_opt)
 }
 
@@ -11840,7 +11855,7 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 		let hv = is_label_left ? 'h' : 'v'
 		let label_gap = is_label_left ? ui.sp2() : ui.sp05()
 		if (control == 'toggle')
-			ui.default_min_h(ui.em(ui.input_h_em))
+			ui.default_min_h(ui.input_h())
 		ui.hv(hv, fr, label_gap, align, valign)
 		if (is_bool_control) {
 			if (is_label_left) {
