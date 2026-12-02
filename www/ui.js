@@ -13144,6 +13144,47 @@ ui.get_dock_shared_parent_depth = function(id) {
 	return 0
 }
 
+// -> 1: tab0 is under node, 2: tab1 is, 3: both are, 7: both are and the
+// split that separates them has tab0 on side1 and tab1 on side2.
+function find_dock_tab_order(node, tab0, tab1) {
+	if (node.split) {
+		let found1 = find_dock_tab_order(node.side1, tab0, tab1)
+		if (found1 >= 3) return found1
+		let found2 = find_dock_tab_order(node.side2, tab0, tab1)
+		if (found2 >= 3) return found2
+		if (found1 == 1 && found2 == 2) return 7
+		return found1 | found2
+	}
+	let found = 0
+	for (let tab of node.tabs) {
+		if (tab == tab0) found |= 1
+		if (tab == tab1) found |= 2
+		if (tab.layout) {
+			let layout_found = find_dock_tab_order(tab.layout, tab0, tab1)
+			if (layout_found >= 3) return layout_found
+			found |= layout_found
+		}
+	}
+	return found
+}
+
+// true if id's tab is right of or below the current tab in the split that
+// separates them, in the innermost dock that holds both.
+ui.is_after_in_dock = function(id) {
+	let scope0 = get_dock_state_scope(cur_state_scope)
+	let scope1 = get_dock_state_scope(state_map.get(id)?.state_scope)
+	while (scope0) {
+		let scope = scope1
+		while (scope && scope.dock != scope0.dock)
+			scope = get_dock_state_scope(scope.parent, scope.dock)
+		if (scope)
+			return find_dock_tab_order(scope.dock.root,
+				scope0.dock_tab, scope.dock_tab) == 7
+		scope0 = get_dock_state_scope(scope0.parent, scope0.dock)
+	}
+	return false
+}
+
 // -> root after putting node2 where node1 was
 function replace_dock_node(root, node1, node2) {
 	if (root == node1)

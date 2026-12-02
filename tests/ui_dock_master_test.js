@@ -36,10 +36,19 @@ vm.runInContext([
 	section(ui_source, 'function is_state_scope_hidden(', '// free_state()'),
 	section(ui_source, 'function find_dock_parent(', '// -> root after'),
 	section(ui_source, 'function dock_tab_panes(', '// draw the drop marker'),
-	section(nav_source, 'function find_master_nav(', 'ui.master_id ='),
+	section(nav_source, 'function follows_nav(', 'ui.master_id ='),
 	'globalThis.set_current_scope = scope => {'
 		+ 'cur_state_scope = scope ?? root_state_scope};',
 ].join('\n'), context)
+function master_nav(id) {
+	let nav = {id, param_sources: {}} // nav with a pk rowset master
+	nav.rowset_master = {id, nav, is_pk: true}
+	return nav
+}
+function find_master_id(rowset_name, preferred_id) {
+	let choices = context.fill_master_choices(rowset_name, null, 'detail')
+	return context.find_master(choices, preferred_id)?.id
+}
 function tab(id, layout) { return {id, layout} }
 function tablist(...tabs) {
 	return {tabs, selected_tab_id: tabs[0].id}
@@ -65,43 +74,42 @@ const detail_tab = tab('detail_tab') // dock tab
 const near_tab = tab('near_tab') // dock tab
 const far_tab = tab('far_tab') // dock tab
 const dock = {
-	root: split(split(tablist(detail_tab), tablist(near_tab)),
-		tablist(far_tab)),
-} // dock state
+	root: split(tablist(far_tab),
+		split(tablist(near_tab), tablist(detail_tab))),
+} // dock state: masters left of the detail tab
 build('dock', dock, dock_tab => register_tab('dock', dock_tab))
 context.set_current_scope(state_map.get('dock.detail_tab').state_scope)
 assert.equal(ui.get_dock_shared_parent_depth('dock.detail_tab'), 4)
 assert.equal(ui.get_dock_shared_parent_depth('dock.near_tab'), 2)
 assert.equal(ui.get_dock_shared_parent_depth('dock.far_tab'), 1)
-context.rowset_navs.tables = [{id: 'dock.near_tab'}, {id: 'dock.far_tab'}]
-assert.equal(context.find_master_nav('tables').id, 'dock.near_tab')
-assert.equal(context.find_master_nav('tables', 'dock.far_tab').id,
-	'dock.far_tab')
-assert.equal(context.find_master_nav('tables', 'missing').id, 'dock.near_tab')
-context.rowset_navs.tables.push({id: 'dock.near_tab.2'})
+context.rowset_navs.tables = [
+	master_nav('dock.near_tab'), master_nav('dock.far_tab'),
+]
+assert.equal(find_master_id('tables'), 'dock.near_tab')
+assert.equal(find_master_id('tables', 'dock.far_tab'), 'dock.far_tab')
+assert.equal(find_master_id('tables', 'missing'), 'dock.near_tab')
+context.rowset_navs.tables.push(master_nav('dock.near_tab.2'))
 state_map.set('dock.near_tab.2', state_map.get('dock.near_tab'))
-assert.equal(context.find_master_nav('tables').id, 'dock.near_tab.2')
+assert.equal(find_master_id('tables'), 'dock.near_tab.2')
 const hidden_scope = state_map.get('dock.near_tab').state_scope
 hidden_scope.kept_build_no = 2
-assert.equal(context.find_master_nav('tables').id, 'dock.far_tab')
-assert.equal(context.find_master_nav('tables', 'dock.near_tab').id,
-	'dock.far_tab')
+assert.equal(find_master_id('tables'), 'dock.far_tab')
+assert.equal(find_master_id('tables', 'dock.near_tab'), 'dock.far_tab')
 hidden_scope.kept_build_no = null
 context.set_current_scope(null)
 assert.equal(ui.get_dock_shared_parent_depth('dock.near_tab'), 0)
-assert.equal(context.find_master_nav('tables').id, 'dock.near_tab.2')
-assert.equal(context.find_master_nav('absent'), undefined)
+assert.equal(find_master_id('tables'), 'dock.near_tab.2')
+assert.equal(find_master_id('absent'), undefined)
 let depth_queries = 0 // shared parent lookup count
 const get_depth = ui.get_dock_shared_parent_depth
 ui.get_dock_shared_parent_depth = id => {
 	depth_queries++
 	return get_depth(id)
 }
-context.rowset_navs.single = [{id: 'dock.near_tab'}]
-assert.equal(context.find_master_nav('single').id, 'dock.near_tab')
+context.rowset_navs.single = [master_nav('dock.near_tab')]
+assert.equal(find_master_id('single'), 'dock.near_tab')
 assert.equal(depth_queries, 0)
-assert.equal(context.find_master_nav('tables', 'dock.far_tab').id,
-	'dock.far_tab')
+assert.equal(find_master_id('tables', 'dock.far_tab'), 'dock.far_tab')
 assert.equal(depth_queries, 0)
 ui.get_dock_shared_parent_depth = get_depth
 const child_detail_tab = tab('child_detail_tab') // dock tab
@@ -114,6 +122,8 @@ build('nested', nested_dock, dock_tab => register_tab('nested', dock_tab))
 context.set_current_scope(state_map.get('nested.child_detail_tab').state_scope)
 assert(ui.get_dock_shared_parent_depth('nested.child_near_tab')
 	> ui.get_dock_shared_parent_depth('nested.outer_far_tab'))
+assert.equal(ui.is_after_in_dock('nested.child_near_tab'), true)
+assert.equal(ui.is_after_in_dock('nested.outer_far_tab'), true)
 const inner_detail_tab = tab('inner_detail_tab') // dock tab
 const inner_near_tab = tab('inner_near_tab') // dock tab
 const inner_dock = {
@@ -133,17 +143,39 @@ assert(ui.get_dock_shared_parent_depth('inner.inner_near_tab')
 	> ui.get_dock_shared_parent_depth('host_tab.host_tab'))
 assert(ui.get_dock_shared_parent_depth('host_tab.host_tab')
 	> ui.get_dock_shared_parent_depth('host_tab.outer_master_tab'))
+assert.equal(ui.is_after_in_dock('inner.inner_near_tab'), true)
+assert.equal(ui.is_after_in_dock('host_tab.outer_master_tab'), true)
+assert.equal(ui.is_after_in_dock('host_tab.host_tab'), false)
 const parent_scope = state_map.get('inner.inner_detail_tab').state_scope
 context.set_current_scope({parent: parent_scope})
 assert(ui.get_dock_shared_parent_depth('inner.inner_near_tab')
 	> ui.get_dock_shared_parent_depth('host_tab.outer_master_tab'))
 context.set_current_scope(state_map.get('dock.detail_tab').state_scope)
 assert.equal(ui.get_dock_shared_parent_depth('host_tab.outer_master_tab'), 0)
-dock.root = split(tablist(detail_tab),
-	split(tablist(near_tab), tablist(far_tab)))
+dock.root = split(split(tablist(near_tab), tablist(far_tab)),
+	tablist(detail_tab))
 assert.equal(ui.get_dock_shared_parent_depth('dock.near_tab'),
 	ui.get_dock_shared_parent_depth('dock.far_tab'))
-assert.equal(context.find_master_nav('tables').id, 'dock.near_tab.2')
+assert.equal(find_master_id('tables'), 'dock.near_tab.2')
+
+// masters right of or below the detail tab
+
+dock.root = split(split(tablist(detail_tab), tablist(near_tab)),
+	tablist(far_tab))
+assert.equal(ui.is_after_in_dock('dock.near_tab'), true)
+assert.equal(ui.is_after_in_dock('dock.far_tab'), true)
+assert.equal(find_master_id('tables'), undefined)
+dock.root = {
+	split: 'v', side1: tablist(near_tab),
+	side2: split(tablist(detail_tab), tablist(far_tab)),
+} // near tab above, far tab right of the detail tab
+assert.equal(ui.is_after_in_dock('dock.near_tab'), false)
+assert.equal(ui.is_after_in_dock('dock.far_tab'), true)
+assert.equal(find_master_id('tables'), 'dock.near_tab.2')
+assert.equal(find_master_id('tables', 'dock.far_tab'), 'dock.near_tab.2')
+dock.root = tablist(detail_tab, near_tab) // sibling tabs
+assert.equal(ui.is_after_in_dock('dock.near_tab'), false)
+assert.equal(ui.is_after_in_dock('dock.far_tab'), false) // not in the tree
 console.log('Dock ancestry and master selection checks passed.')
 
 // live tabs and focus restoration
@@ -181,10 +213,9 @@ assert.equal(ui.is_state_hidden('live.selected'), false)
 assert.equal(ui.is_state_hidden('live.live'), true)
 assert.equal(ui.is_state_hidden('live.kept'), true)
 context.rowset_navs.live_masters = [
-	{id: 'live.selected'}, {id: 'live.live'},
+	master_nav('live.selected'), master_nav('live.live'),
 ]
-assert.equal(context.find_master_nav('live_masters', 'live.live').id,
-	'live.selected')
+assert.equal(find_master_id('live_masters', 'live.live'), 'live.selected')
 const live_scope = state_map.get('live.live').state_scope
 live_scope.focused_id = 'live.live'
 context.build_no++
@@ -197,8 +228,7 @@ build('live', live_dock, build_live_tab)
 assert.deepEqual(focus_calls, ['live.live'])
 assert.equal(live_scope.focused_id, null)
 assert.equal(ui.is_state_hidden('live.live'), false)
-assert.equal(context.find_master_nav('live_masters', 'live.selected').id,
-	'live.live')
+assert.equal(find_master_id('live_masters', 'live.selected'), 'live.live')
 
 const nested_live_tab = tab('parent', tablist(tab('child')))
 nested_live_tab.live = true

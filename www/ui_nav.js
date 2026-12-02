@@ -749,7 +749,8 @@ function follows_nav(nav, id) {
 }
 
 // the masters of id: the sources of domain if given, else the navs with
-// rowset_name. masters must be visible and must not form a cycle.
+// rowset_name. masters must be visible, must not form a cycle and must not
+// be right of or below the current dock tab.
 let master_choices = [] // [{id, label, nav, cols, is_pk}, ...], reused
 function fill_master_choices(rowset_name, domain, id) {
 	master_choices.length = 0
@@ -759,20 +760,22 @@ function fill_master_choices(rowset_name, domain, id) {
 				let sources = nav.master_sources[domain]
 				if (!sources) continue
 				if (ui.is_state_hidden(nav.id) || follows_nav(nav, id)) continue
+				if (ui.is_after_in_dock(nav.id)) continue
 				for (let source of sources)
 					master_choices.push(source)
 			}
 	} else {
 		for (let nav of rowset_navs[rowset_name] ?? empty_array)
-			if (!ui.is_state_hidden(nav.id) && !follows_nav(nav, id))
+			if (!ui.is_state_hidden(nav.id) && !follows_nav(nav, id)
+				&& !ui.is_after_in_dock(nav.id)
+			)
 				master_choices.push(nav.rowset_master)
 	}
 	return master_choices
 }
 
 // the preferred master, else the nearest pk master.
-function find_master(rowset_name, domain, preferred_id, id) {
-	let choices = fill_master_choices(rowset_name, domain, id)
+function find_master(choices, preferred_id) {
 	if (preferred_id)
 		for (let choice of choices)
 			if (choice.id == preferred_id)
@@ -798,16 +801,25 @@ function find_master(rowset_name, domain, preferred_id, id) {
 	return nearest_choice
 }
 
-// -> {id, label, nav, cols, is_pk} | undefined
-function master_choice(id, param, rowset_name, auto_bind, domain) {
+// -> master id | undefined (auto-bind) | null (no master)
+function picked_master_id(id, param, auto_bind) {
 	let picked_id = ui.interaction_value(id+'.master.'+param) // master id | null
 	if (picked_id === undefined)
 		picked_id = ui.saved_state[id+'.masters']?.[param]
 	else
 		ui.save_state(id+'.masters', param, picked_id)
-	if (picked_id === null || (picked_id === undefined && auto_bind === false))
+	if (picked_id === undefined && auto_bind === false)
+		return null
+	return picked_id
+}
+
+// -> {id, label, nav, cols, is_pk} | undefined
+function master_choice(id, param, rowset_name, auto_bind, domain) {
+	let picked_id = picked_master_id(id, param, auto_bind)
+	if (picked_id === null)
 		return
-	return find_master(rowset_name, domain, picked_id, id)
+	let choices = fill_master_choices(rowset_name, domain, id)
+	return find_master(choices, picked_id)
 }
 
 ui.master_id = function(id, param, rowset_name, auto_bind, domain) {
@@ -831,11 +843,12 @@ ui.has_master_toggles = function(nav) {
 ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
 	domain
 ) {
-	// fills master_choices: call it before filling them below.
-	let master_id = ui.master_id(nav_id, param, rowset_name, auto_bind, domain)
+	let picked_id = picked_master_id(nav_id, param, auto_bind)
 	let choices = fill_master_choices(rowset_name, domain, nav_id)
 	if (!choices.length)
 		return
+	let master_id = picked_id !== null
+		? find_master(choices, picked_id)?.id : undefined
 	let id = nav_id+'.master.'+param
 	let field = ui.input_field(id) // enum field of the last build, or nothing
 	let has_changed = !field || field.label != label
