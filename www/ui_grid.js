@@ -809,6 +809,15 @@ function init(id, e) {
 		return ordered_groups
 	}
 
+	function copy_row_vals(ri) {
+		let vals = []
+		for (let fi = 0; fi < e.all_fields.length; fi++)
+			vals[fi] = e.cell_input_val(ri, fi)
+		for (let pk_field of e.pk_fields)
+			vals[pk_field.fi] = undefined
+		return vals
+	}
+
 	function open_row_form() {
 		let fields = e.all_fields.filter(field =>
 			!field.internal && !field.is_group_field
@@ -920,7 +929,7 @@ function init(id, e) {
 		}
 
 		let tabs = row_form.tabs
-		let prev, next, save, cancel
+		let prev, next, copy, save, cancel
 		let title = e.label
 		if (e.name_field)
 			title += ' '+e.cell_text(e.focused_ri, e.name_field.fi)
@@ -928,11 +937,24 @@ function init(id, e) {
 			for (let field of e.pk_fields)
 				title += ' '+e.cell_text(e.focused_ri, field.fi)
 		ui.toolbox(row_form_id, title, 'c', 'c', 0, 0, target_i, row_form.drag_ids)
-			if (ui.focus_inside(row_form_id))
+			let has_focus = ui.focus_inside(row_form_id)
+			if (has_focus)
 				row_form.focused_id = ui.focused_id
 			else if (row_form.focused_id && ui.click
 				&& row_form.drag_ids.includes(ui.captured_id))
 				ui.focus(row_form.focused_id)
+			if (has_focus) {
+				if (ui.keydown('alt arrowup')) {
+					prev = true
+					ui.capture_keys()
+				} else if (ui.keydown('alt arrowdown')) {
+					next = true
+					ui.capture_keys()
+				} else if (ui.keydown('ctrl shift insert')) {
+					copy = true
+					ui.capture_keys()
+				}
+			}
 			ui.focus_group(false)
 				ui.v(1, ui.sp2(), 's', 's')
 					if (tabs.length > 1)
@@ -949,14 +971,22 @@ function init(id, e) {
 					ui.pb(ui.sp2())
 					ui.h(0, ui.sp1(), 's')
 						prev = ui.button(row_form_id+'.prev',
-							'chevron-left', S('prev', 'Prev'))
+							'chevron-left', S('prev', 'Prev'),
+							null, null, null, null, false, 'Alt+Up') || prev
 						next = ui.button(row_form_id+'.next',
-							'chevron-right', S('next', 'Next'))
+							'chevron-right', S('next', 'Next'),
+							null, null, null, null, false, 'Alt+Down') || next
+						copy = ui.button(row_form_id+'.copy',
+							'copy-plus', S('copy', 'Copy'),
+							null, null, null, null,
+							!(e.can_add_rows && e.rowset_can_add_rows),
+							'Ctrl+Shift+Insert') || copy
 						ui.box(1)
 						ui.default_button(row_form_id+'.save')
 						ui.cancel_button(row_form_id+'.cancel')
 						save = ui.primary_button(row_form_id+'.save',
-							'device-floppy', S('save', 'Save'))
+							'device-floppy', S('save', 'Save'),
+							null, null, null, !e.rowset_name || !e.modified_n)
 						cancel = ui.button(row_form_id+'.cancel',
 							'x', S('cancel', 'Cancel'))
 					ui.end_h()
@@ -967,6 +997,10 @@ function init(id, e) {
 		if (prev || next)
 			e.move_focus(true, true, prev ? -1 : 1, 0,
 				{input: e, must_move: true})
+
+		if (copy)
+			e.insert_rows([copy_row_vals(e.focused_ri)], e.focused_ri,
+				{input: e, focus_it: true})
 
 		if (save || cancel) {
 			if (save)
@@ -2611,13 +2645,8 @@ function init(id, e) {
 		if (keydown('insert') && (shift || ctrl)) {
 			let vals = null // add an empty row
 
-			if (ctrl && ri != null) { // copy the row without its primary key
-				vals = []
-				for (let fi = 0; fi < e.all_fields.length; fi++)
-					vals[fi] = e.cell_input_val(ri, fi)
-				for (let pk_field of e.pk_fields)
-					vals[pk_field.fi] = undefined
-			}
+			if (ctrl && ri != null) // copy the row without its primary key
+				vals = copy_row_vals(ri)
 
 			if (e.insert_rows([vals], ri, {input: e, focus_it: true}).length)
 				return false
