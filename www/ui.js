@@ -226,7 +226,7 @@ const {
 	isarray, isstr, isnum, isobj, isobject, isfunc, isbool, obj,
 	assert, warn, warn_once, pr, debug, trace,
 	floor, ceil, round, max, min, abs, clamp, snap, logbase, lerp, random,
-	dec, num, str, json, json_arg, words, format_kbytes,
+	dec, num, str, json, json_arg, try_json_arg, words, format_kbytes,
 	set, map, array, array_resize, array_move, empty_array, attr,
 	empty, empty_set, set_equals,
 	assign, entries, insert, remove_value,
@@ -13011,6 +13011,56 @@ function save_dock_layout(id, s) {
 	ui.save_state(id, 'closed_containers', s.closed_containers, true)
 }
 
+// copy & paste tabs as JSON text -------------------------------------------
+
+const dock_tab_format = 'sdk-dock-tab-1'
+
+function copy_dock_tab(tab) {
+	let clipboard_text = json({
+		format: dock_tab_format,
+		tab: serialize_dock_tab(tab),
+	})
+	copy_to_clipboard(clipboard_text)
+}
+
+// frozen param vals are not copied, so the pasted tab follows the sources.
+function reset_pasted_dock_tab(s, tab, restore_tab) {
+	tab.id = new_dock_tab_id(s)
+	delete tab.frozen
+	delete tab.hot
+	return restore_tab ? restore_tab(tab) : tab
+}
+function reset_pasted_dock_tablist(node, s, restore_tab) {
+	for (let i = 0; i < node.tabs.length; i++) {
+		let tab_id0 = node.tabs[i].id
+		node.tabs[i] = reset_pasted_dock_tab(s, node.tabs[i], restore_tab)
+		if (node.selected_tab_id == tab_id0)
+			node.selected_tab_id = node.tabs[i].id
+	}
+}
+
+function paste_dock_tab(s, tablist, menu_tab, restore_tab) {
+	navigator.clipboard.readText().then(function(text) {
+		let clipboard_data = try_json_arg(text)
+		if (clipboard_data?.format != dock_tab_format)
+			return
+		let tab = reset_pasted_dock_tab(s, clipboard_data.tab, restore_tab)
+		if (tab.layout)
+			tab.layout = create_dock_layout(s, tab.layout)
+		let tab_i = menu_tab
+			? tablist.tabs.indexOf(menu_tab) + 1 : tablist.tabs.length
+		insert(tablist.tabs, tab_i, tab)
+		// nested tabs get new ids only after the tab is in the dock, so that
+		// new_dock_tab_id() sees the ids already given to their siblings.
+		if (tab.layout)
+			walk_dock_tablists(tab.layout, reset_pasted_dock_tablist,
+				s, restore_tab)
+		tablist.selected_tab_id = tab.id
+		save_dock_layout(s.id, s)
+		ui.rebuild('dock_tab_pasted')
+	}, noop)
+}
+
 function find_dock_parent(node, child) {
 	if (node.split) {
 		if (node.side1 == child || node.side2 == child)
@@ -13363,11 +13413,16 @@ function dock_tab_panes(
 		let menu_id = node.menu_id ??= tablist_id+'.strip.menu' // menu widget id
 		let want_menu = ui.rightclick && !cs && !!ui.hovers(tablist_id+'.strip')
 		let menu_s = ui.state_of(menu_id)
-		let orientation_changed = menu_s?.picked_id == 'vertical_tabs'
+		let picked_id = menu_s?.picked_id
+		let orientation_changed = picked_id == 'vertical_tabs'
 		if (orientation_changed) {
 			node.vertical_tabs = menu_s.picked_checked
 			save_dock_layout(id, s)
 		}
+		if (picked_id == 'copy')
+			copy_dock_tab(node.menu_tab)
+		else if (picked_id == 'paste')
+			paste_dock_tab(s, node, node.menu_tab, opt.restore_tab)
 		if (want_menu)
 			node.menu_tab = node.tabs.find(tab => ui.hovers(id+'.tabbox.'+tab.id))
 		if (want_menu || menu_s?.open) {
@@ -13386,6 +13441,10 @@ function dock_tab_panes(
 					tab_id: node.menu_tab.id,
 				})
 			}
+			if (node.menu_tab)
+				items.push({id: 'copy', label: 'Copy', icon: 'copy'})
+			if (s.can_add_remove_tabs)
+				items.push({id: 'paste', label: 'Paste', icon: 'clipboard'})
 			ui.menu(menu_id, items, want_menu)
 		}
 
