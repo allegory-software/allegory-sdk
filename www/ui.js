@@ -224,7 +224,7 @@ ui.VERSION = 1 // frozen at 1 until this comment is gone!
 const {
 	repl,
 	isarray, isstr, isnum, isobj, isobject, isfunc, isbool, obj,
-	assert, warn, warn_once, pr, debug, trace,
+	assert, warn, warn_once, log_error, pr, debug, trace,
 	floor, ceil, round, max, min, abs, clamp, snap, logbase, lerp, random,
 	dec, num, str, json, json_arg, try_json_arg, words, format_kbytes,
 	set, map, array, array_resize, array_move, empty_array, attr,
@@ -3326,7 +3326,7 @@ function raf_animate(raf_t) {
 		redraw_all()
 	} catch (err) {
 		reset_frame_state()
-		console.error(err)
+		log_error(err)
 	}
 	let t1 = clock_ms()
 	frame_graph_push('frame_time', t1 - t0)

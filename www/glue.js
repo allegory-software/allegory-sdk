@@ -73,6 +73,9 @@ DEBUGGING
 	pr(...)
 	warn(...)
 	warn_once(...)
+	log_error(err)                         console.error and send to server
+	send_log_entries(entries, dropped)     app hook (set on `glue`): send
+	                                       warnings and errors to the server
 	debug(...)
 	log(...)
 	check(v, ...) -> v
@@ -424,9 +427,88 @@ function do_after(inherited, func) {
 
 let pr    = console.error
 let _     = console.error
-let warn  = console.warn
 let debug = console.debug
 let trace = console.trace
+
+// warnings and errors are sent to the server in batches, one entry per
+// warning message or per error throw site, with a repeat count.
+let max_log_entries = 100
+let max_log_stack_frames = 5
+let log_entries = new Map() // {key -> {severity:, message:, count:}}
+let dropped_log_entry_count = 0 // entries over max_log_entries since last flush
+let send_log_entries = noop // app hook: f(entries, dropped_log_entry_count)
+
+function flush_log_entries() {
+	let entries = [...log_entries.values()]
+	let dropped = dropped_log_entry_count
+	log_entries.clear()
+	dropped_log_entry_count = 0
+	glue.send_log_entries(entries, dropped)
+}
+let flush_log_entries_after = timer(flush_log_entries)
+
+addEventListener('pagehide', function() {
+	if (!flush_log_entries_after('?'))
+		return
+	flush_log_entries_after(null)
+	flush_log_entries()
+})
+
+function add_log_entry(key, severity, message) {
+	let entry = log_entries.get(key)
+	if (entry) {
+		entry.count++
+	} else if (log_entries.size < max_log_entries) {
+		log_entries.set(key, {severity: severity, message: message, count: 1})
+	} else {
+		dropped_log_entry_count++
+	}
+	if (!flush_log_entries_after('?'))
+		flush_log_entries_after(5)
+}
+
+function warn(...args) {
+	console.warn(...args)
+	let message = args.join(' ')
+	add_log_entry(message, 'warn', message)
+}
+
+// errors are keyed by their first stack frame because their messages can
+// contain changing values.
+function add_error_log_entry(err) {
+	if (!(err instanceof Error)) {
+		let message = String(err)
+		add_log_entry(message, 'ERROR', message)
+		return
+	}
+	// V8 starts the stack with the error's name and message; Firefox and
+	// Safari start it with the first frame.
+	let header = String(err)
+	let stack = err.stack ?? ''
+	let frames = stack.startsWith(header) ? stack.slice(header.length) : stack
+	frames = frames.trimStart()
+	let nl_i = frames.indexOf('\n')
+	let first_frame = nl_i == -1 ? frames : frames.slice(0, nl_i)
+	// only the first frames are sent so that a full batch fits in a beacon.
+	let end_i = nl_i
+	for (let i = 1; i < max_log_stack_frames && end_i != -1; i++)
+		end_i = frames.indexOf('\n', end_i + 1)
+	let sent_frames = end_i == -1 ? frames : frames.slice(0, end_i)
+	add_log_entry(first_frame || header, 'ERROR', header + '\n' + sent_frames)
+}
+
+function log_error(err) {
+	console.error(err)
+	add_error_log_entry(err)
+}
+
+// the browser prints these to the console itself.
+addEventListener('error', function(ev) {
+	add_error_log_entry(ev.error ?? ev.message)
+})
+addEventListener('unhandledrejection', function(ev) {
+	add_error_log_entry(ev.reason)
+})
 
 function warn_if(v, ...args) {
 	if (v)
@@ -449,8 +531,13 @@ function snap_nums(a) {
 }
 
 function assert(ret, ...args) {
-	if (!ret)
-		throw new Error(args.length ? args.join('') : 'assertion failed')
+	if (!ret) {
+		let err = new Error(args.length ? args.join('') : 'assertion failed')
+		// start the stack at the caller so that each assert gets its own
+		// error log entry.
+		Error.captureStackTrace(err, assert)
+		throw err
+	}
 	return ret
 }
 
@@ -2163,6 +2250,7 @@ PI, sin, cos, tan, rad, deg, asin, acos, atan, atan2,
 format_base, dec,
 noop, return_true, return_false, return_arg, wrap, do_before, do_after,
 pr, _, warn, warn_if, warn_once, debug, trace, assert,
+log_error, send_log_entries,
 log, check, push_log, pop_log, push_log_if, gen_id,
 property, method, override, alias,
 callable_constructor, inherit_properties,

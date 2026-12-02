@@ -26,6 +26,7 @@ API
 
 ACTIONS
 
+	log.json
 	gen_auth_code.json
 	login.json
 	logout.json
@@ -148,6 +149,25 @@ action['ui_state.json'] = function()
 	end
 end
 
+action['log.json'] = function()
+	checkarg(method'POST')
+	local entries = checkarg(post'entries') -- {{severity=, message=, count=},...}
+	checkarg(#entries <= 100, 'too many log entries')
+	local uid = user() -- current user id
+	for _,e in ipairs(entries) do
+		checkarg(e.severity == 'warn' or e.severity == 'ERROR',
+			'invalid log severity')
+		log(e.severity, 'ui', 'client', 'user %s, %sx: %s',
+			uid, e.count, e.message)
+	end
+	local dropped = post'dropped' -- entries dropped by the client
+	if dropped > 0 then
+		log('warn', 'ui', 'client', 'user %s: %s log entries dropped',
+			uid, dropped)
+	end
+	return true
+end
+
 action['gen_auth_code.json'] = function()
 	checkarg(method'POST')
 	local email = checkarg(str_arg(post'email'), 'Email required')
@@ -255,6 +275,11 @@ user = {{{user}}}
 ui.load_saved_state({{{ui_state}}})
 ui.save_unsaved_state = function(saved_state) {
 	post('/ui_state.json', {uid: user.id, ui_state: json(saved_state)})
+}
+glue.send_log_entries = function(entries, dropped) {
+	let s = json({entries: entries, dropped: dropped})
+	navigator.sendBeacon('/log.json',
+		new Blob([s], {type: 'application/json'}))
 }
 	</script>
 	<script src="/{{main_file}}"></script>
