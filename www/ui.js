@@ -9294,7 +9294,7 @@ TEXT INPUTS
 */
 
 ui.input_h_em = 2
-ui.input_h_thin_em = 1.7 // box height of thin inputs, margins excluded
+ui.input_h_thin_em = 1.5 // thin pill-shaped inputs
 ui.input_h = thin => ui.em(thin ? ui.input_h_thin_em : ui.input_h_em)
 ui.input_min_w_em = 10
 ui.input_max_w_em = 12
@@ -10562,14 +10562,16 @@ ui.list_dropdown = function(
 	s.items = items
 	s.readonly = readonly
 	let thin = opt?.thin
+	value = set_value(id, s, value, field)
 	let state =
 		(readonly ? STATE_READONLY : 0)
 		| (ui.focused(id) ? STATE_FOCUSED : 0)
 		| (thin && !readonly && hit(id) ? STATE_HOVER : 0)
-	ui.default_min_w(ui.em(ui.input_min_w_em))
+		| (thin && value != null ? STATE_ITEM_SELECTED : 0)
+	if (!thin)
+		ui.default_min_w(ui.em(ui.input_min_w_em))
 	let open = ui.dropdown(id, list_dropdown_update, want_open && !readonly,
 		fr, align, valign, no_box, state, thin)
-	value = set_value(id, s, value, field)
 	if (ui.dropdown_opened(id))
 		s.revert_value = s.input_value
 
