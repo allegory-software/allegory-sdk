@@ -264,7 +264,8 @@ function init(id, e) {
 	e.cell_border_h_width = 1
 
 	e.auto_expand       ??= false  // expand cells instead of scrollboxing them
-	e.vertical_layout   ??= false
+	e.vertical_layout = ui.saved_state[id]?.vertical_layout
+		?? e.vertical_layout ?? false
 	e.header_align      ??= 'l'
 	e.group_bar_visible ??= 'auto' // auto | always | no
 	e.filter_bar_visible = ui.saved_state[id]?.filter_bar_visible
@@ -480,6 +481,8 @@ function init(id, e) {
 					{id: 'hide_col', label: 'Hide this column', icon: 'eye-off'},
 					{id: 'stretch_cols', label: 'Stretch columns',
 						checked: e.stretch_cols, disabled: !horiz},
+					{id: 'vertical_layout', label: 'Vertical layout',
+						icon: 'layout-rows', checked: e.vertical_layout},
 					null,
 					{id: 'filter_bar', label: 'Show filter bar', icon: 'filter',
 						checked: e.filter_bar_visible, disabled: !e.can_filter()},
@@ -630,6 +633,10 @@ function init(id, e) {
 			case 'stretch_cols':
 				e.stretch_cols = ui.state_of(menu_id, 'picked_checked')
 				ui.save_state(id, 'stretch_cols', e.stretch_cols)
+				break
+			case 'vertical_layout':
+				e.vertical_layout = ui.state_of(menu_id, 'picked_checked')
+				ui.save_state(id, 'vertical_layout', e.vertical_layout)
 				break
 			case 'filter_bar':
 				e.filter_bar_visible = ui.state_of(menu_id, 'picked_checked')
