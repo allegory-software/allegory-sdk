@@ -636,6 +636,7 @@ function init(id, e) {
 				break
 			case 'vertical_layout':
 				e.vertical_layout = ui.state_of(menu_id, 'picked_checked')
+				horiz = !e.vertical_layout
 				ui.save_state(id, 'vertical_layout', e.vertical_layout)
 				break
 			case 'filter_bar':
@@ -1107,7 +1108,7 @@ function init(id, e) {
 					} else {
 						for (let field of e.visible_fields) {
 							let y = field._y + y0
-							if (ui.my >= y && ui.my <= y + cell_h) {
+							if (ui.my >= y && ui.my <= y + field._h) {
 								hit_zone = 'col'
 								hit_vfi = field.vfi
 								if (ps.drag)
@@ -1138,7 +1139,7 @@ function init(id, e) {
 			let mover = ui.live_move_mixin()
 
 			mover.movable_element_size = function(vfi) {
-				return horiz ? e.visible_fields[vfi]._w : cell_h
+				return horiz ? e.visible_fields[vfi]._w : e.visible_fields[vfi]._h
 			}
 
 			mover.set_movable_element_pos = function(vfi, pos, moving) {
@@ -1211,7 +1212,7 @@ function init(id, e) {
 		} else {
 			ui.m(0, field._y, 0, 0)
 			w = header_w
-			h = cell_h
+			h = field._h
 		}
 		ui.min_wh(w, h)
 		ui.stack('', 0, 'l', 't', false, true, true)
@@ -1638,7 +1639,7 @@ function init(id, e) {
 			ui.min_w(field._w)
 		} else {
 			ui.m(0, field._y, 0, 0)
-			ui.min_wh(header_w, cell_h)
+			ui.min_wh(header_w, field._h)
 		}
 		let cell_i = ui.stack('', 0, 'l', 't')
 			if (field == filter_help_field)
@@ -1762,20 +1763,22 @@ function init(id, e) {
 	let r = [0, 0, 0, 0]
 	cell_rect = function(vri, vfi) {
 		let field = e.visible_fields[vfi]
-		let x, y, w
+		let x, y, w, h
 		if (horiz) {
 			x = field._x
 			y = vri * cell_h
 			w = field._w
+			h = cell_h
 		} else {
 			x = vri * row_w
 			y = field._y
 			w = row_w
+			h = field._h
 		}
 		r[0] = x
 		r[1] = y
 		r[2] = w
-		r[3] = cell_h
+		r[3] = h
 		return r
 	}
 	}
@@ -2106,7 +2109,7 @@ function init(id, e) {
 				let x = horiz ? field._x : rx
 				let y = horiz ? ry : field._y
 				let w = horiz ? field._w : rw
-				let h = cell_h
+				let h = horiz ? cell_h : field._h
 
 				build_cell_at(a, ri, field, vri, vfi, x, y, w, h, build_stage)
 			}
@@ -2116,16 +2119,18 @@ function init(id, e) {
 		if (!build_stage) {
 			let m = ui.measure_text(cx, 'M')
 			let text_h = ceil(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)
-			let baseline = max(0, round((cell_h - text_h) / 2)) + round(m.fontBoundingBoxAscent)
 			for (let vfi = vfi1; vfi < vfi2; vfi++) {
 				let field = e.visible_fields[vfi]
 				if (!field._fast_now)
 					continue
 				let align = field.align || 'left'
+				let h = horiz ? cell_h : field._h
+				let baseline = max(0, round((h - text_h) / 2))
+					+ round(m.fontBoundingBoxAscent)
 				let cmd_i = horiz
 					? ui.fast_grid_cells(field._x, vri1 * cell_h, field._w, cell_h,
 						0, cell_h, sp2, align, baseline, vri2 - vri1)
-					: ui.fast_grid_cells(vri1 * row_w, field._y, row_w, cell_h,
+					: ui.fast_grid_cells(vri1 * row_w, field._y, row_w, field._h,
 						row_w, 0, sp2, align, baseline, vri2 - vri1)
 				for (let vri = vri1; vri < vri2; vri++) {
 					let ri = ris[vri]
@@ -2219,7 +2224,7 @@ function init(id, e) {
 		} else {
 			for (let field of e.visible_fields) {
 				let fy = field._y + y
-				if (vfi1 == null && fy + cell_h >= vy)
+				if (vfi1 == null && fy + field._h >= vy)
 					vfi1 = field.vfi
 				if (vfi2 == null && fy > vy + vh)
 					vfi2 = field.vfi
@@ -2306,6 +2311,10 @@ function init(id, e) {
 			let value = ui.interaction_value(editor_id)
 			if (value !== undefined)
 				e.set_cell_val(edit_ri, edit_field.fi, value, {input: e})
+			let file_time = ui.state_of(editor_id, 'file_time')
+			if (edit_field.time_col && file_time !== undefined)
+				e.set_cell_val(edit_ri, e.all_fields_map[edit_field.time_col].fi,
+					file_time, {input: e})
 		}
 
 		if (e.load_error || e.needs_reload) {
@@ -2740,8 +2749,8 @@ function init(id, e) {
 		if (e.is_picker && has_input)
 			s.interaction_value = e.focused_ri
 
-		if (!ui.window_focused() || ui.window_focusing)
-			e.exit_edit()
+		//if (!ui.window_focused() || ui.window_focusing)
+		//	e.exit_edit()
 
 		// if editing with an editor:
 		// - exit edit when a value is picked from the editor's dropdown, or
@@ -2850,7 +2859,8 @@ function init(id, e) {
 			for (let field of e.visible_fields) {
 				if (drag_op != 'col_move')
 					field._y = cells_h
-				cells_h += cell_h
+				field._h = field.h != null ? round(field.h * font_size) : cell_h
+				cells_h += field._h
 			}
 			cells_w = e.visible_n * row_w
 		}

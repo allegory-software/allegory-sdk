@@ -112,6 +112,8 @@ Field attributes to set:
 		magnitude        : 'K|M|G|..'    unit to pin to, filesize/count types
 		magnitude_decimals: n            decimals shown at that magnitude
 		gray_min         : n             filesize type: below this, draw gray
+	IMAGE
+		time_col         : 'col'         column set to the picked image file's modified time
 	LOOKUP
 		lookup_rowset_name:              lookup rowset name
 		lookup_cols      :               lookup rowset cols
@@ -271,7 +273,7 @@ local client_field_attrs = {
 	timeago=1, duration_format=1,
 	magnitude=1, magnitude_decimals=1, gray_min=1,
 	max = 1, control = 1, empty_text = 1, focusable = 1, sortable = 1,
-	local_cols = 1, null_lookup_col = 1, nosave = 1,
+	local_cols = 1, null_lookup_col = 1, nosave = 1, time_col = 1,
 }
 
 --the field attrs that describe a value, without the column and row attrs,

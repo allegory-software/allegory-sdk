@@ -731,6 +731,7 @@ let field_config_checks = {
 	w: optional_num,
 	min_w: optional_num,
 	max_w: optional_num,
+	h: optional_num,
 }
 
 let field_types      = ui.field_types      = obj() // {TYPE->{K: V}}
@@ -1262,6 +1263,18 @@ ui.add_validation_rule({
 		'{0} must be #rrggbb', e.label),
 })
 
+//// IMAGE -------------------------------------------------------------------
+
+// image vals are thumbnails stored as data URLs.
+let image = {
+	control: 'image_input', builds_text: false, thumbnail_size: 256, h: 10,
+}
+field_types.image = image
+
+image.config_checks = {
+	time_col: optional_str,
+}
+
 //// PERCENT -----------------------------------------------------------------
 
 // 50% at the default scale of 100 is stored as 5000.
@@ -1385,6 +1398,12 @@ color.build = function(v, opt) {
 			ui.bb(':' + v)
 		ui.end_stack()
 	ui.end_stack()
+}
+
+image.build = function(v, opt) {
+	if (!opt)
+		return
+	ui.img(v, 1, 'c', 'c')
 }
 
 percent.build = function(p, opt) {

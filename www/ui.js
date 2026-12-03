@@ -11179,9 +11179,9 @@ img.measure = function(a, i, axis) {
 
 img.position = function(a, i, axis, sx, sw) {
 	if (axis == 0) {
-		// can't compute x,w until we know min_h, so assume align is stretch.
-		a[i+0+0] = inner_x(a, i, 0, sx)
-		a[i+2+0] = inner_w(a, i, 0, sw)
+		// can't compute x,w until we know min_h, so keep the outer slot.
+		a[i+0+0] = sx
+		a[i+2+0] = sw
 	} else {
 		let sy = sx
 		let sh = sw
@@ -11198,13 +11198,18 @@ img.position = function(a, i, axis, sx, sw) {
 		if (!iw || !ih) return
 
 		// fit image into the available space preserving aspect ratio.
-		if (iw / ih > sw / sh) {
-			a[i+2+0] = sw
-			a[i+2+1] = sw * ih / iw
+		// align_x() and align_w() take sizes with spacings.
+		let cw = inner_w(a, i, 0, sw)
+		let ch = inner_w(a, i, 1, sh)
+		if (iw / ih > cw / ch) {
+			a[i+2+0] = cw
+			a[i+2+1] = cw * ih / iw
 		} else {
-			a[i+2+0] = sh * iw / ih
-			a[i+2+1] = sh
+			a[i+2+0] = ch * iw / ih
+			a[i+2+1] = ch
 		}
+		a[i+2+0] += spacings(a, i, 0)
+		a[i+2+1] += spacings(a, i, 1)
 
 		// NOTE: 'stretch' align doesn't make sense with fitted images.
 		a[i+0+0] = inner_x(a, i, 0, align_x(a, i, 0, sx, sw))
@@ -11244,6 +11249,107 @@ img.draw = function(a, i) {
 }
 
 ui.box_widget('img', img)
+
+//// IMAGE INPUT -------------------------------------------------------------
+
+// ui.image_input (id, v=, field=, fr=1, align='s', valign='c', no_box=,
+//   readonly=) -> v
+//
+// v is a JPEG thumbnail as a data URL, made in the browser from the picked
+// file, at most field.thumbnail_size pixels on its longest side.
+
+let image_file_input // hidden <input type=file> shared by all image inputs
+let image_file_input_id // id of the image input that opened the file dialog
+
+function image_file_input_changed() {
+	let file = this.files[0]
+	this.value = '' // so that picking the same file again fires change
+	if (!file)
+		return
+	let id = image_file_input_id
+	createImageBitmap(file).then(function(bmp) {
+		// like a text box's DOM handler: state_of() runs the update for the
+		// next frame now, so the value is not cleared before the frame reads it.
+		let s = ui.state_of(id)
+		if (!s) {
+			bmp.close()
+			return
+		}
+		let size = s.field.thumbnail_size
+		let scale = min(1, size / max(bmp.width, bmp.height))
+		let canvas = document.createElement('canvas')
+		canvas.width  = max(1, round(bmp.width  * scale))
+		canvas.height = max(1, round(bmp.height * scale))
+		canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height)
+		bmp.close()
+		s.file_time = file.lastModified / 1000
+		set_interaction_value(id, s, canvas.toDataURL('image/jpeg', .85))
+		animate()
+	})
+}
+
+function open_image_file_dialog(id) {
+	if (!image_file_input) {
+		image_file_input = document.createElement('input')
+		image_file_input.setAttribute('type', 'file')
+		image_file_input.setAttribute('accept', 'image/*')
+		image_file_input.addEventListener('change', image_file_input_changed)
+	}
+	image_file_input_id = id
+	image_file_input.click()
+}
+
+function image_input_update(id, s) {
+	s.interaction_value = undefined
+	s.file_time = undefined // picked file's modified time in seconds | null
+	let interaction_value
+	if (s.readonly)
+		return
+	if (ui.button_clicked(id+'.upload'))
+		open_image_file_dialog(id)
+	if (ui.button_clicked(id+'.delete')
+			|| ui.focused(id) && ui.keydown('delete')) {
+		interaction_value = null
+		s.file_time = null
+	}
+	set_interaction_value(id, s, interaction_value)
+}
+
+ui.image_input = function(id, value, field, fr, align, valign, no_box,
+	readonly) {
+	let s = ui.state(id)
+	field ??= input_field(id) ?? ui.create_field({type: 'image'})
+	readonly ??= field.readonly
+	s.readonly = readonly
+	s = ui.state(id, image_input_update)
+
+	value = set_value(id, s, value, field)
+
+	ui.focusable(id)
+	ui.default_min_h(no_box ? ui.input_h() : ui.em(10))
+	ui.stack(id, fr ?? 1, align ?? 's', valign ?? 'c')
+		if (!no_box) {
+			let state =
+				(readonly ? STATE_READONLY : 0)
+				| (ui.focused(id) ? STATE_FOCUSED : 0)
+			ui.shadow('input')
+			ui.bb('input', state, 1, 'intense', state)
+		}
+		ui.h(1, ui.sp05(), 's', 's')
+			if (value != null)
+				ui.img(value, 1, 'l', 'c')
+			else
+				ui.box()
+			if (!readonly) {
+				ui.bare_button(id+'.upload', 'photo-up', '', 0)
+				if (value != null)
+					ui.bare_button(id+'.delete', 'photo-x', '', 0)
+			}
+		ui.end_h()
+	ui.end_stack()
+
+	return ui.value(id)
+}
 
 //// IMAGE_DATA --------------------------------------------------------------
 
@@ -11814,6 +11920,9 @@ ui.build_input = function(id, value, opt, control, readonly) {
 	} else if (control == 'color_input') {
 		value = ui.color_input(id, value, this, null, null, null, opt.no_box,
 			readonly, opt.open)
+	} else if (control == 'image_input') {
+		value = ui.image_input(id, value, this, null, null, null, opt.no_box,
+			readonly)
 	} else if (control == 'lookup_input') {
 		value = ui.lookup_input(id, value, this, null, null, null, opt.no_box,
 			readonly, opt.open)
@@ -11928,6 +12037,10 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 			let input_value = ui.interaction_value(id)
 			if (input_value !== undefined)
 				nav.set_cell_val(ri, field.fi, input_value, {input: nav})
+			let file_time = ui.state_of(id, 'file_time')
+			if (field.time_col && file_time !== undefined)
+				nav.set_cell_val(ri, nav.all_fields_map[field.time_col].fi,
+					file_time, {input: nav})
 			value = nav.cell_input_val(ri, field.fi)
 		}
 		ui.end_focus_group()

@@ -173,13 +173,21 @@ Very rare. Example: shift handoffs.
 		pk(zone, item),
 	}
 
-	tables.zone_item_log = { icon'clock', label'Punch Clock',
+	tables.zone_item_log = { icon'clock', label'Work Log',
 		zone_item_log , idpk,
 		zone     , id, not_null, child_fk,
 		item     , id, not_null, fk,
 		start_at , time, icon'player-play',
 		end_at   , time, icon'player-stop',
 		hours    , duration,
+		note     , note,
+	}
+
+	tables.zone_photo_log = { icon'photo', label'Photo Log',
+		zone_photo_log , idpk,
+		zone     , id, not_null, child_fk,
+		photo    , image, not_null, {time_col = 'time'},
+		time     , time,
 		note     , note,
 	}
 
