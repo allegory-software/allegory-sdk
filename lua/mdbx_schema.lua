@@ -128,7 +128,7 @@ SCHEMA SPEC (create_table, alter_table; * = shared semantics with ui*.js)
 	field: {
 		col = name,                 column name
 	LAYOUT
-		mdbx_type = type,           'u32|i32|u8|i8|u16|i16|f32|f64|utf8|binary|bool'
+		mdbx_type = type,           'u32|i32|u8|i8|u16|i16|f32|f64|utf8|binary|json|bool'
 	*	not_null = true,            reject null values
 	*	maxlen = N,                 maximum string bytes or array elements
 		nozero = true,              reject \0 bytes or zero array elements
@@ -490,6 +490,7 @@ mdbx_schema_find_u32_be = C.schema_find_u32_be
 local col_ct = {
 	utf8 = 'u8',
 	binary = 'u8',
+	json = 'u8',
 	bool = 'u8',
 }
 
@@ -504,6 +505,7 @@ local schema_col_types = {
 	f64    = C.schema_col_type_f64,
 	utf8   = C.schema_col_type_u8,
 	binary = C.schema_col_type_u8,
+	json   = C.schema_col_type_u8,
 	bool   = C.schema_col_type_u8,
 }
 
@@ -1215,6 +1217,8 @@ local function layout_table_schema(schema)
 			'nozero needs maxlen: %s.%s', table_name, f.col)
 		assertf(not f.fixed or not f.mdbx_collation,
 			'fixed cannot have mdbx_collation: %s.%s', table_name, f.col)
+		assertf(f.mdbx_type ~= 'json' or not f.fixed,
+			'json cannot have fixed: %s.%s', table_name, f.col)
 		assertf(not f.gen_fn_version or f.gen_fn,
 			'gen_fn_version needs a gen_fn: %s.%s', table_name, f.col)
 		if f.mdbx_collation then
@@ -1566,6 +1570,20 @@ local function compile_table_schema(schema)
 					end
 					function f.decode(p, len)
 						return str(p, len)
+					end
+				elseif f.mdbx_type == 'json' then
+					--Lua values stored as JSON text
+					function f.encode(db, event, buf, val)
+						local s = json_encode(val)
+						local len = #s
+						if len > maxlen then
+							db:check_col(event, schema.name, f.col, false, 'too_long')
+						end
+						copy(buf, s, len)
+						return len
+					end
+					function f.decode(p, len)
+						return json_decode(str(p, len))
 					end
 				else --array
 					function f.encode(db, event, buf, val)
