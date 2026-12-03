@@ -770,6 +770,13 @@ all_field_types.check_config = function(nav_id) {
 	return check_field_options(this, this.config_checks ?? empty, nav_id)
 }
 
+// write what the user entered in input_id to this field's cell.
+all_field_types.set_cell_val_from_input = function(nav, ri, input_id, ev) {
+	let value = ui.interaction_value(input_id)
+	if (value !== undefined)
+		nav.set_cell_val(ri, this.fi, value, ev)
+}
+
 all_field_types.col_storage = array_storage
 
 //// TEXT --------------------------------------------------------------------
@@ -1273,6 +1280,14 @@ field_types.image = image
 
 image.config_checks = {
 	time_col: optional_str,
+}
+
+// also write the picked file's time to time_col.
+image.set_cell_val_from_input = function(nav, ri, input_id, ev) {
+	all_field_types.set_cell_val_from_input.call(this, nav, ri, input_id, ev)
+	let file_time = ui.state_of(input_id, 'file_time')
+	if (this.time_col && file_time !== undefined)
+		nav.set_cell_val(ri, nav.all_fields_map[this.time_col].fi, file_time, ev)
 }
 
 //// PERCENT -----------------------------------------------------------------

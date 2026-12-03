@@ -871,9 +871,7 @@ function init(id, e) {
 					e.revert_cell(ri, field.fi)
 					ui.capture_keys()
 				}
-				let value = ui.interaction_value(input.id)
-				if (value !== undefined)
-					e.set_cell_val(ri, field.fi, value, {input: e})
+				field.set_cell_val_from_input(e, ri, input.id, {input: e})
 				ui.p(ui.sp4())
 				ui.v(1, ui.sp05(), 's', 's')
 					ui.h(0, ui.sp2(), 's', 'c')
@@ -2307,15 +2305,9 @@ function init(id, e) {
 
 		/// editor value
 
-		if (is_edit_built()) {
-			let value = ui.interaction_value(editor_id)
-			if (value !== undefined)
-				e.set_cell_val(edit_ri, edit_field.fi, value, {input: e})
-			let file_time = ui.state_of(editor_id, 'file_time')
-			if (edit_field.time_col && file_time !== undefined)
-				e.set_cell_val(edit_ri, e.all_fields_map[edit_field.time_col].fi,
-					file_time, {input: e})
-		}
+		if (is_edit_built())
+			edit_field.set_cell_val_from_input(e, edit_ri, editor_id,
+				{input: e})
 
 		if (e.load_error || e.needs_reload) {
 			e.exit_edit()

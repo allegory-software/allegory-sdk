@@ -12034,13 +12034,7 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 			value = field.build_input(id, value, opt, control, readonly)
 		}
 		if (ri != null) {
-			let input_value = ui.interaction_value(id)
-			if (input_value !== undefined)
-				nav.set_cell_val(ri, field.fi, input_value, {input: nav})
-			let file_time = ui.state_of(id, 'file_time')
-			if (field.time_col && file_time !== undefined)
-				nav.set_cell_val(ri, nav.all_fields_map[field.time_col].fi,
-					file_time, {input: nav})
+			field.set_cell_val_from_input(nav, ri, id, {input: nav})
 			value = nav.cell_input_val(ri, field.fi)
 		}
 		ui.end_focus_group()
@@ -12150,10 +12144,8 @@ function nav_editor_update(id, s) {
 		&& ui.focus_inside(id) && ui.keydown('ctrl s')
 	if (save)
 		def.update_value?.(input_id)
-	let value = ui.interaction_value(input_id)
-	if (value !== undefined)
-		nav.set_cell_val(ri, nav.all_fields_map[def.value_col].fi, value,
-			{input: nav})
+	nav.all_fields_map[def.value_col].set_cell_val_from_input(nav, ri,
+		input_id, {input: nav})
 	if (save)
 		nav.save()
 }
