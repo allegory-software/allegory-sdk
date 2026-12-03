@@ -86,7 +86,7 @@ require'proc'
 
 local server = {
 	compress = true,
-	max_body_size = 64 * 1024^2,
+	max_body_size = 4 * 1024^3,
 	uri_ban_patterns = { -- {pattern_i -> Lua pattern}
 		'/%.git[/?]',
 		'/%.git$',
