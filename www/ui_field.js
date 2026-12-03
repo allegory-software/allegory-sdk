@@ -1272,22 +1272,30 @@ ui.add_validation_rule({
 
 //// IMAGE -------------------------------------------------------------------
 
-// image vals are thumbnails stored as data URLs.
+// image vals are {thumb, mime, w, h, time, name}, plus file until the row is
+// saved: see ui.pick_images().
 let image = {
 	control: 'image_input', builds_text: false, thumbnail_size: 256, h: 10,
+	max_image_size: 2560,
 }
 field_types.image = image
 
 image.config_checks = {
 	time_col: optional_str,
+	max_image_size: v => check_integer(v, 1, 1/0),
 }
 
-// also write the picked file's time to time_col.
+image.to_text = function(v) {
+	return v.name
+}
+
+// also write the picked image's time to time_col.
 image.set_cell_val_from_input = function(nav, ri, input_id, ev) {
 	all_field_types.set_cell_val_from_input.call(this, nav, ri, input_id, ev)
-	let file_time = ui.state_of(input_id, 'file_time')
-	if (this.time_col && file_time !== undefined)
-		nav.set_cell_val(ri, nav.all_fields_map[this.time_col].fi, file_time, ev)
+	let v = ui.interaction_value(input_id)
+	if (this.time_col && v !== undefined)
+		nav.set_cell_val(ri, nav.all_fields_map[this.time_col].fi,
+			v ? v.time : null, ev)
 }
 
 //// PERCENT -----------------------------------------------------------------
@@ -1418,7 +1426,7 @@ color.build = function(v, opt) {
 image.build = function(v, opt) {
 	if (!opt)
 		return
-	ui.img(v, 1, 'c', 'c')
+	ui.img(v.thumb, 1, 'c', 'c')
 }
 
 percent.build = function(p, opt) {

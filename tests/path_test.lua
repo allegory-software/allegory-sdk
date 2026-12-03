@@ -140,6 +140,23 @@ test('complex 3',                         'a/b/c/../../..',  true,  nil,   '.')
 test('just dot with add sep',             '.',       false, true,  './')
 test('dotdot no dd flag',                 'a/../b',  false, nil,   'a/../b')
 
+--escape ---------------------------------------------------------------------
+
+local function test(s, chars, s2)
+	local s1 = path_escape(s, chars)
+	print('escape', s, chars, '->', s1)
+	assert(s1 == s2)
+end
+test('a',       nil, 'a'          )
+test('../../x', nil, '..%2F..%2Fx')
+test('50%',     nil, '50%25'      )
+test('a\0b',    nil, 'a%00b'      )
+test('.',       nil, '%2E'        )
+test('..',      nil, '%2E%2E'     )
+test('...',     nil, '...'        )
+test('a-b.c',   '-', 'a%2Db.c'    )
+test('a-b.c',   '-.', 'a%2Db%2Ec' )
+
 --rel ------------------------------------------------------------------------
 
 local function test(s, pwd, s2)

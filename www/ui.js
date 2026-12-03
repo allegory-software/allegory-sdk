@@ -11255,63 +11255,181 @@ ui.box_widget('img', img)
 // ui.image_input (id, v=, field=, fr=1, align='s', valign='c', no_box=,
 //   readonly=) -> v
 //
-// v is a JPEG thumbnail as a data URL, made in the browser from the picked
-// file, at most field.thumbnail_size pixels on its longest side.
+// v is an image made by ui.pick_images() from the picked file.
 
-let image_file_input // hidden <input type=file> shared by all image inputs
-let image_file_input_id // id of the image input that opened the file dialog
+// ui.pick_images (multiple, thumb_size, max_size, on_image(img))
+//
+// open the file dialog and call on_image() with an image {file, thumb, mime,
+// w, h, time, name} for each picked file:
+//   file  : the image as a data URL: the picked file if it's a JPEG, PNG, WebP
+//           or GIF at most max_size pixels on its longest side, or else
+//           a JPEG made from it at most max_size pixels on its longest side
+//   thumb : JPEG thumbnail as a data URL, at most thumb_size pixels on its
+//           longest side
+//   mime  : the MIME type of file
+//   w, h  : the size of file in pixels
+//   time  : the time the photo was taken, or the file's modified time
+//   name  : the picked file's name
 
-function image_file_input_changed() {
-	let file = this.files[0]
-	this.value = '' // so that picking the same file again fires change
-	if (!file)
-		return
-	let id = image_file_input_id
-	createImageBitmap(file).then(function(bmp) {
-		// like a text box's DOM handler: state_of() runs the update for the
-		// next frame now, so the value is not cleared before the frame reads it.
-		let s = ui.state_of(id)
-		if (!s) {
-			bmp.close()
-			return
-		}
-		let size = s.field.thumbnail_size
-		let scale = min(1, size / max(bmp.width, bmp.height))
-		let canvas = document.createElement('canvas')
-		canvas.width  = max(1, round(bmp.width  * scale))
-		canvas.height = max(1, round(bmp.height * scale))
-		canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height)
-		bmp.close()
-		s.file_time = file.lastModified / 1000
-		set_interaction_value(id, s, canvas.toDataURL('image/jpeg', .85))
-		animate()
+let image_file_input // hidden <input type=file> shared by all image pickers
+let image_thumb_size // thumb_size arg of the last pick_images() call
+let image_max_size // max_size arg of the last pick_images() call
+let on_image_picked // on_image arg of the last pick_images() call
+
+// MIME types of the files that are uploaded as they are.
+let kept_image_types = {
+	'image/jpeg': true, 'image/png': true, 'image/webp': true, 'image/gif': true,
+}
+
+// size of bmp shrunk to at most size pixels on its longest side.
+function image_fit_wh(bmp, size) {
+	let scale = min(1, size / max(bmp.width, bmp.height))
+	return [max(1, round(bmp.width * scale)), max(1, round(bmp.height * scale))]
+}
+
+// draw bmp at most size pixels on its longest side and encode it as a JPEG
+// data URL.
+function image_data_url(bmp, size) {
+	let [w, h] = image_fit_wh(bmp, size)
+	let canvas = document.createElement('canvas')
+	canvas.width  = w
+	canvas.height = h
+	canvas.getContext('2d').drawImage(bmp, 0, 0, w, h)
+	return canvas.toDataURL('image/jpeg', .85)
+}
+
+function file_data_url(file) {
+	return new Promise(function(resolve, reject) {
+		let reader = new FileReader()
+		reader.onload  = () => resolve(reader.result)
+		reader.onerror = () => reject(reader.error)
+		reader.readAsDataURL(file)
 	})
 }
 
-function open_image_file_dialog(id) {
+// find the entry of a tag in a TIFF IFD.
+function tiff_ifd_entry(dv, ifd, tag, le) {
+	let n = dv.getUint16(ifd, le)
+	for (let i = 0; i < n; i++) {
+		let entry = ifd + 2 + i * 12
+		if (dv.getUint16(entry, le) == tag)
+			return entry
+	}
+	return null
+}
+
+// EXIF DateTimeOriginal of a JPEG file in seconds, read as the browser's
+// local time, or null if the file has none.
+function jpeg_exif_time(buf) {
+	let dv = new DataView(buf)
+	if (dv.getUint16(0) != 0xFFD8) // not a JPEG
+		return null
+	let p = 2
+	while (p + 10 <= dv.byteLength) {
+		let marker = dv.getUint16(p)
+		if (marker == 0xFFDA) // start of the image data
+			return null
+		if (marker == 0xFFE1 && dv.getUint32(p + 4) == 0x45786966) { // Exif
+			let t = p + 10 // TIFF header
+			let le = dv.getUint16(t) == 0x4949 // 'II': little endian
+			let ifd0 = t + dv.getUint32(t + 4, le)
+			let entry = tiff_ifd_entry(dv, ifd0, 0x8769, le) // Exif IFD pointer
+			if (entry == null)
+				return null
+			let exif_ifd = t + dv.getUint32(entry + 8, le)
+			entry = tiff_ifd_entry(dv, exif_ifd, 0x9003, le) // DateTimeOriginal
+			if (entry == null)
+				return null
+			// 'YYYY:MM:DD HH:MM:SS' -> 'YYYY-MM-DDTHH:MM:SS', which
+			// Date.parse() reads as local time.
+			let s = String.fromCharCode(...new Uint8Array(buf,
+				t + dv.getUint32(entry + 8, le), 19))
+			let ms = Date.parse(s.slice(0, 4)+'-'+s.slice(5, 7)+'-'+s.slice(8, 10)
+				+'T'+s.slice(11))
+			return ms == ms ? ms / 1000 : null // NaN when blank
+		}
+		p += 2 + dv.getUint16(p + 2)
+	}
+	return null
+}
+
+// EXIF DateTimeOriginal of a JPEG file, or its modified time.
+function image_file_time(file, buf) {
+	let t
+	try {
+		t = jpeg_exif_time(buf)
+	} catch (err) {
+		// the image is kept even if its EXIF block is broken.
+		t = null
+	}
+	return t ?? file.lastModified / 1000
+}
+
+function image_file_input_changed() {
+	let thumb_size = image_thumb_size
+	let max_size = image_max_size
+	let on_image = on_image_picked
+	for (let file of this.files)
+		Promise.all([createImageBitmap(file),
+				file.slice(0, 64 * 1024).arrayBuffer()]) // EXIF is at the start
+			.then(function([bmp, buf]) {
+				let is_kept = kept_image_types[file.type]
+					&& max(bmp.width, bmp.height) <= max_size
+				let file_url = is_kept ? file_data_url(file)
+					: image_data_url(bmp, max_size)
+				// a kept file is at most max_size, so this is its size too.
+				let [w, h] = image_fit_wh(bmp, max_size)
+				let img = {
+					thumb: image_data_url(bmp, thumb_size),
+					mime: is_kept ? file.type : 'image/jpeg',
+					w: w,
+					h: h,
+					time: image_file_time(file, buf),
+					name: file.name,
+				}
+				bmp.close()
+				return Promise.all([file_url, img])
+			})
+			.then(function([file_url, img]) {
+				img.file = file_url
+				on_image(img)
+			})
+	this.value = '' // so that picking the same file again fires change
+}
+
+ui.pick_images = function(multiple, thumb_size, max_size, on_image) {
 	if (!image_file_input) {
 		image_file_input = document.createElement('input')
 		image_file_input.setAttribute('type', 'file')
 		image_file_input.setAttribute('accept', 'image/*')
 		image_file_input.addEventListener('change', image_file_input_changed)
 	}
-	image_file_input_id = id
+	image_file_input.multiple = multiple
+	image_thumb_size = thumb_size
+	image_max_size = max_size
+	on_image_picked = on_image
 	image_file_input.click()
 }
 
 function image_input_update(id, s) {
 	s.interaction_value = undefined
-	s.file_time = undefined // picked file's modified time in seconds | null
 	let interaction_value
 	if (s.readonly)
 		return
 	if (ui.button_clicked(id+'.upload'))
-		open_image_file_dialog(id)
-	if (ui.button_clicked(id+'.delete')
-			|| ui.focused(id) && ui.keydown('delete')) {
+		ui.pick_images(false, s.field.thumbnail_size, s.field.max_image_size,
+				function(img) {
+			// like a text box's DOM handler: state_of() runs the update for
+			// the next frame now, so the value is not cleared before the
+			// frame reads it.
+			let s1 = ui.state_of(id)
+			if (!s1)
+				return
+			set_interaction_value(id, s1, img)
+			animate()
+		})
+	if (ui.focused(id) && ui.keydown('delete'))
 		interaction_value = null
-		s.file_time = null
-	}
 	set_interaction_value(id, s, interaction_value)
 }
 
@@ -11335,17 +11453,18 @@ ui.image_input = function(id, value, field, fr, align, valign, no_box,
 			ui.shadow('input')
 			ui.bb('input', state, 1, 'intense', state)
 		}
-		ui.h(1, ui.sp05(), 's', 's')
-			if (value != null)
-				ui.img(value, 1, 'l', 'c')
-			else
-				ui.box()
-			if (!readonly) {
-				ui.bare_button(id+'.upload', 'photo-up', '', 0)
-				if (value != null)
-					ui.bare_button(id+'.delete', 'photo-x', '', 0)
-			}
-		ui.end_h()
+		let img_i = value != null ? ui.img(value.thumb, 1, 'c', 'c') : null
+		if (!readonly) {
+			// the image's rect is known only after layout, so the button is
+			// anchored to it with a popup.
+			if (!no_box)
+				ui.m(ui.sp05())
+			let side  = no_box ? 'ic' : 'ib'
+			let align = no_box ? 'c'  : ']'
+			ui.popup(id+'.upload_popup', null, img_i, side, align)
+				ui.button(id+'.upload', 'photo-up', '', 0, null, null, 'smoke')
+			ui.end_popup()
+		}
 	ui.end_stack()
 
 	return ui.value(id)

@@ -114,6 +114,8 @@ Field attributes to set:
 		gray_min         : n             filesize type: below this, draw gray
 	IMAGE
 		time_col         : 'col'         column set to the picked image file's modified time
+		thumbnail_size   : px            max size of the thumbnail's longest side
+		max_image_size   : px            max size of the uploaded image's longest side
 	LOOKUP
 		lookup_rowset_name:              lookup rowset name
 		lookup_cols      :               lookup rowset cols
@@ -274,6 +276,7 @@ local client_field_attrs = {
 	magnitude=1, magnitude_decimals=1, gray_min=1,
 	max = 1, control = 1, empty_text = 1, focusable = 1, sortable = 1,
 	local_cols = 1, null_lookup_col = 1, nosave = 1, time_col = 1,
+	thumbnail_size = 1, max_image_size = 1,
 }
 
 --the field attrs that describe a value, without the column and row attrs,
@@ -294,6 +297,12 @@ local client_param_attrs = { -- {attr -> 1}
 }
 
 local row_errtypes = 'row field'
+
+--extensions of uploaded image files by MIME type: see ui.pick_images().
+local image_exts = {
+	['image/jpeg'] = 'jpg', ['image/png'] = 'png',
+	['image/webp'] = 'webp', ['image/gif'] = 'gif',
+}
 
 local function update_client_text(f, client_field, name, translate)
 	for _, attr in ipairs(text_attrs) do
@@ -375,11 +384,16 @@ function virtual_rowset(init, ...)
 			end
 		end
 
+		rs.image_fields = nil --{field1, ...} | nil: fields with uploaded files
 		for i,f in ipairs(rs.fields) do
 			assertf(isstr(f.name), 'field name not a string: %s: %s', rs.name, type(f.name))
 			assertf(not rs.fields[f.name], 'duplicate field name: %s.%s', rs.name, f.name)
 			rs.fields[i] = f
 			rs.fields[f.name] = f
+			if f.type == 'image' then
+				rs.image_fields = rs.image_fields or {}
+				add(rs.image_fields, f)
+			end
 		end
 
 		local hide_cols = index(collect(words(rs.hide_cols) or empty))
@@ -740,20 +754,82 @@ function virtual_rowset(init, ...)
 		end
 	end
 
-	function rs:apply_changes(changes, param_vals)
+	--take the uploaded image files out of a row's image values.
+	local function take_image_files(vals)
+		if not rs.image_fields then return end
+		local files --{field -> data URL}
+		for _, f in ipairs(rs.image_fields) do
+			local v = vals[f.name]
+			if istab(v) and v.file then
+				files = files or {}
+				files[f] = v.file
+				v.file = nil
+			end
+		end
+		return files
+	end
+
+	--path of a row's image file without the extension, made from the row's
+	--new pk values, or from its old ones.
+	local function image_path(f, vals, pk_names, old)
+		local pks = {}
+		for i, name in ipairs(pk_names) do
+			local pk
+			if not old then pk = vals[name] end
+			if pk == nil then pk = vals[name..':old'] end
+			--'-' separates the pk parts.
+			pks[i] = path_escape(tostring(pk), '-')
+		end
+		return varpath('uploads', rs.name, f.name..'-'..cat(pks, '-'))
+	end
+
+	--add the image files to write, to rename and to remove for a saved or
+	--removed row.
+	local function add_image_file_ops(file_ops, op, vals, files, pk_names)
+		if not rs.image_fields then return end
+		for _, f in ipairs(rs.image_fields) do
+			local v = vals[f.name]
+			local data_url = files and files[f]
+			local path = image_path(f, vals, pk_names)
+			local old_path = op == 'update' and image_path(f, vals, pk_names, true)
+			if old_path == path then old_path = nil end --pk not changed
+			if op == 'remove' or v == null or data_url then
+				local ext = data_url and image_exts[v.mime]
+				for _, e in pairs(image_exts) do
+					if e ~= ext then add(file_ops, {path = path..'.'..e}) end
+					if old_path then add(file_ops, {path = old_path..'.'..e}) end
+				end
+				if data_url then
+					add(file_ops, {path = path..'.'..ext, data_url = data_url})
+				end
+			elseif old_path then --pk changed, image not: move the file.
+				for _, e in pairs(image_exts) do
+					add(file_ops, {old_path = old_path..'.'..e, path = path..'.'..e})
+				end
+			end
+		end
+	end
+
+	--file_ops is filled with {path=, data_url=} for the image files to write,
+	--{old_path=, path=} for the ones to rename and {path=} for the ones to
+	--remove after the changes are saved.
+	function rs:apply_changes(changes, param_vals, file_ops)
 
 		update_client_fields()
 		local res = {rows = {}, fields = rs.client_fields}
 		local self = object(rs)
 		self.param_vals = param_vals -- {name -> val}
+		local pk_names = rs.image_fields and collect(words(rs.pk))
 
 		for _,row in ipairs(changes.rows) do
 			local rt = {type = row.type}
 			if row.type == 'new' then
+				local files = take_image_files(row.values)
 				local can, err, field_errors = rs:can_add_row(row.values)
 				if can ~= false then
 					local ok, err = catch(row_errtypes, rs.insert_row, self, row.values)
 					if ok then
+						add_image_file_ops(file_ops, 'new', row.values, files, pk_names)
 						reload_row('insert', rt, row.values)
 					else
 						set_write_error(rt, err)
@@ -763,10 +839,12 @@ function virtual_rowset(init, ...)
 					rt.field_errors = field_errors
 				end
 			elseif row.type == 'update' then
+				local files = take_image_files(row.values)
 				local can, err, field_errors = rs:can_change_row(row.values)
 				if can ~= false then
 					local ok, err = catch(row_errtypes, rs.update_row, self, row.values)
 					if ok then
+						add_image_file_ops(file_ops, 'update', row.values, files, pk_names)
 						--copy :foo:old to :foo so we can select the row back.
 						for k,v in pairs(row.values) do
 							local k1 = k:match'^(.-):old$'
@@ -787,6 +865,7 @@ function virtual_rowset(init, ...)
 				if can ~= false then
 					local ok, err = catch(row_errtypes, rs.delete_row, self, row.values)
 					if ok then
+						add_image_file_ops(file_ops, 'remove', row.values, nil, pk_names)
 						reload_row('delete', rt, row.values)
 					else
 						rt.error = db_error(err)
@@ -907,7 +986,41 @@ function virtual_rowset(init, ...)
 	end
 
 	function rs:exec_save(params, post)
-		return rs:apply_changes(post.changes, params)
+		local file_ops = rs.image_fields and {} --see apply_changes()
+		local res = rs:apply_changes(post.changes, params, file_ops)
+		--the changes are committed, so the image files can be written.
+		for _, op in ipairs(file_ops or empty) do
+			if op.data_url then
+				save(op.path, base64_decode(op.data_url:match',(.*)$'))
+			elseif op.old_path then
+				if exists(op.old_path) then rename(op.old_path, op.path) end
+			else
+				rmfile(op.path)
+			end
+		end
+		return res
+	end
+
+	--send the uploaded image file of the image col post.col of the row with
+	--the pk values post.pks.
+	function rs:exec_load_file(params, post)
+		local f = rs.fields[checkarg(post.col)]
+		checkarg(f and f.type == 'image')
+		local pks = checkarg(post.pks)
+		local pk_names = collect(words(rs.pk))
+		local vals = {}
+		for i, name in ipairs(pk_names) do
+			vals[name..':old'] = checkarg(pks[i])
+		end
+		local path = image_path(f, vals, pk_names, true)
+		for mime, ext in pairs(image_exts) do
+			if exists(path..'.'..ext) then
+				setheader('content-type', mime)
+				outfile(path..'.'..ext)
+				return
+			end
+		end
+		checkfound(false, 'file not found')
 	end
 
 	--the client asks for ids before its first save of new rows, so that a

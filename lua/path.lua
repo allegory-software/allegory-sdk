@@ -9,6 +9,7 @@
 	path_nameext(s) -> name|nil, ext|nil   split `basename(s)` into name and extension
 	path_ext(s) -> s|nil                   return only the extension from `nameext(s)`
 	indir(dir, ...) -> path                combine path with one or more sub-paths
+	path_escape(s, [chars]) -> s           escape a string to use as one path component
 	path_commonpath(p1, p2) -> p|nil       common path prefix between two paths
 	relpath(s, pwd) -> s|nil               convert absolute path to relative
 
@@ -114,6 +115,20 @@ end
 
 function path_ext(s)
 	return (select(2, path_nameext(s)))
+end
+
+--Percent-encode `%`, `/`, `\0` and the chars in `chars`, and a whole `.` or
+--`..`, so that s can be used as one path component.
+local function escape_char(c)
+	return format('%%%02X', c:byte())
+end
+function path_escape(s, chars)
+	if s == '.' or s == '..' then
+		return (s:gsub('%.', '%%2E'))
+	end
+	local class = '%%/%z'
+	if chars then class = class..(chars:gsub('%p', '%%%0')) end
+	return (s:gsub('['..class..']', escape_char))
 end
 
 --Make a path by combining dir with one or more relative sub-paths.

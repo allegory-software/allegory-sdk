@@ -191,7 +191,8 @@ return function()
 		type = 'binary', w = 8, mdbx_type = 'binary', icon'binary',
 		maxlen = 64*1024^2,
 	}
-	types.image  = {text, type = 'image', w = 2, maxlen = 64*1024, icon'photo'}
+	types.image  = {text, type = 'image', w = 2, mdbx_type = 'json',
+		maxlen = 64*1024, icon'photo'}
 
 	--indexable varsize types (must be nozero or fixed)
 	types.str  = {text, maxlen = 200, w = 8, nozero}

@@ -400,6 +400,22 @@ function init(id, e) {
 		return true
 	}
 
+	// insert a row for each picked image file after the focused row, with the
+	// picked image in field's column.
+	function insert_image_rows(field) {
+		let time_fi = field.time_col ? e.all_fields_map[field.time_col].fi : null
+		ui.pick_images(true, field.thumbnail_size, field.max_image_size,
+				function(img) {
+			let row = [] // [fi -> val]
+			row[field.fi] = img
+			if (time_fi != null)
+				row[time_fi] = img.time
+			e.insert_rows([row], e.focused_ri,
+				{input: e, focus_it: true, after: true})
+			ui.animate()
+		})
+	}
+
 	/// context menu ----------------------------------------------------------
 
 	function update_menu_items() {
@@ -455,6 +471,12 @@ function init(id, e) {
 					items.push({id: 'ungroup_all', label: 'Ungroup all',
 						icon: 'layers-off'})
 				items.push(null)
+
+				if (menu_field.type == 'image' && !e.is_picker)
+					items.push({id: 'insert_image_rows',
+						label: 'Insert rows from images', icon: 'photo-plus',
+						disabled: !(e.can_add_rows && e.rowset_can_add_rows)},
+						null)
 
 				let column_items = [] // column visibility menu items
 				for (let field of e.all_fields) {
@@ -526,14 +548,19 @@ function init(id, e) {
 						disabled: !e.is_tree && !e.is_grouped},
 					null)
 
-			if (!e.is_picker)
+			if (!e.is_picker) {
 				items.push(
 					{id: 'insert_row_above', label: 'Insert row above',
 						icon: 'row-insert-top',
 						disabled: !(e.can_add_rows && e.rowset_can_add_rows)},
 					{id: 'insert_row_below', label: 'Insert row below',
 						icon: 'row-insert-bottom',
-						disabled: !(e.can_add_rows && e.rowset_can_add_rows)},
+						disabled: !(e.can_add_rows && e.rowset_can_add_rows)})
+				if (field && field.type == 'image')
+					items.push({id: 'insert_image_rows',
+						label: 'Insert rows from images', icon: 'photo-plus',
+						disabled: !(e.can_add_rows && e.rowset_can_add_rows)})
+				items.push(
 					{id: 'delete_rows', label: 'Delete selected rows',
 						icon: 'trash', disabled: !can_remove},
 					{id: 'undelete_rows', label: 'Undelete selected rows',
@@ -542,6 +569,7 @@ function init(id, e) {
 					{id: 'save', label: 'Save changes', icon: 'device-floppy',
 						disabled: !e.rowset_name || !e.modified_n},
 					null)
+			}
 
 			let action_items = [] // the rowset's custom action menu items
 			for (let action of e.actions)
@@ -621,6 +649,9 @@ function init(id, e) {
 				e.insert_rows([null], ri,
 					{input: e, focus_it: true, after: true})
 				break
+			case 'insert_image_rows':
+				insert_image_rows(menu_field || field)
+				break
 			case 'delete_rows':
 				delete_rows(selected_ris())
 				break
@@ -683,8 +714,9 @@ function init(id, e) {
 			)
 				e.focus_cell(ri, field.fi)
 		}
-		want_menu = rightclick_cell || ui.rightclicked(id+'.header')
-			&& e.visible_fields[hit_vfi] != null
+		let rightclick_empty = !!ui.rightclicked(id+'.cells_scrollbox')
+		want_menu = rightclick_cell || rightclick_empty
+			|| ui.rightclicked(id+'.header') && e.visible_fields[hit_vfi] != null
 		if (hit_zone == 'gcol' && ui.rightclicked(id+'.gcol.'+hit_gcol))
 			want_menu = true
 		if (open_by_key) {
@@ -692,7 +724,8 @@ function init(id, e) {
 			e.scroll_to_cell(e.focused_vri(), e.focused_vfi())
 		}
 		if (want_menu) {
-			menu_field = open_by_key || rightclick_cell ? null : hit_zone == 'gcol'
+			menu_field = open_by_key || rightclick_cell || rightclick_empty
+				? null : hit_zone == 'gcol'
 				? e.all_fields_map[hit_gcol] : e.visible_fields[hit_vfi]
 			is_menu_gcol = !open_by_key && hit_zone == 'gcol'
 			update_menu_items()
@@ -2715,7 +2748,6 @@ function init(id, e) {
 
 		if (!e.editing) {
 			if (ctrl && keydown('x')) {
-
 				return false
 			} else if (!e.is_picker && keydown('paste')) {
 				e.paste_cells(ui.clipboard_text, ui.clipboard_data)
