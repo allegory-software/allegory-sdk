@@ -769,8 +769,11 @@ function open(path_or_opt, mode)
 		check_fs(f.path, 'open', false, err)
 	end
 	local f = _init_file(_make_file(owner, fd, f))
+	local access = wo and 'wo' or rw and 'rw' or 'r'
+	local kind = getbit(flags, o_bits.tmpfile) and 'tmpfile'
+		or getbit(flags, o_bits.directory) and 'directory' or 'file'
 	log(f.quiet and '' or 'note', 'fs', 'open',
-		'%-4s %s %s fd=%d', f, wo and 'wo' or rw and 'rw' or 'r', f.path, fd)
+		'%-4s %-2s %-9s %s fd=%d', f, access, kind, f.path, fd)
 	return f
 end
 
@@ -2144,6 +2147,12 @@ function load(file, maxlen) --load a file into a string, nil if not found.
 	return str(buf, len)
 end
 
+function file.link_tmpfile(f, path)
+	local ok, err = try_errno(C.linkat(AT_FDCWD,
+		'/proc/self/fd/'..f.fd, AT_FDCWD, path, AT_SYMLINK_FOLLOW) == 0)
+	check_fs(path, 'link', ok, err)
+end
+
 --return a try_write(v | buf,len) -> true | false,err function
 --that doesn't yield, so you can use it in ffi write callbacks.
 function file_saver(path_or_opt)
@@ -2175,9 +2184,7 @@ function file_saver(path_or_opt)
 				check_fs(file, 'save', ok, err)
 			end
 			if sync then f:sync() end
-			local ok, err = try_errno(C.linkat(AT_FDCWD,
-				'/proc/self/fd/'..f.fd, AT_FDCWD, tmpfile, AT_SYMLINK_FOLLOW) == 0)
-			check_fs(tmpfile, 'link', ok, err)
+			f:link_tmpfile(tmpfile)
 			f:close()
 			rename(tmpfile, file, nil, sync)
 			log('note', 'fs', 'save', '%s (%s)', file, format_kbytes(n))

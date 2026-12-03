@@ -64,8 +64,7 @@ OUTPUT
 	out_buffering() -> t | f                check if we're buffering output
 	outprint(...)                           like Lua's print but uses out()
 	outfile(file, [offset], [len])          output a file's contents
-	outfile_function(file, [offset], [len]) -> f()|nil
-	                                        return an outfile function if the file exists
+	try_outfile(file, [offset], [len]) -> true|nil  same, nil if the file doesn't exist
 URLS
 	absurl([path]) -> s                     get the absolute url for a local url
 	slug(id, s) -> s                        encode id and s to `s-id`
@@ -394,6 +393,7 @@ mime_types = {
 	jpeg = 'image/jpeg',
 	png  = 'image/png',
 	gif  = 'image/gif',
+	webp = 'image/webp',
 	ico  = 'image/x-icon',
 	svg  = 'image/svg+xml',
 	ttf  = 'font/ttf',
@@ -529,15 +529,14 @@ function record(f, ...)
 	return pass_record(f(...))
 end
 
-function outfile_function(path, offset, len)
+function try_outfile(path, offset, len)
 
 	local mtime = mtime(path)
+	if not mtime then return end
 	check_etag(tostring(mtime))
 
 	local f = open(path)
-	if not f then
-		return
-	end
+	if not f then return end
 
 	offset = offset or 0
 	len = len or f:attr'size' - offset
@@ -545,25 +544,24 @@ function outfile_function(path, offset, len)
 		f:seek('set', offset)
 	end
 
-	return function()
-		if not out_buffering() then
-			setheader('content-length', tostring(len))
-		end
-		local pb = pbuffer{f = f}
-		while len > 0 do
-			pb:need(1)
-			local buf, n = pb:ref()
-			n = min(n, len)
-			out(buf, n)
-			pb:skip(n)
-			len = len - n
-		end
-		f:close()
+	if not out_buffering() then
+		setheader('content-length', tostring(len))
 	end
+	local pb = pbuffer{f = f}
+	while len > 0 do
+		pb:need(1)
+		local buf, n = pb:ref()
+		n = min(n, len)
+		out(buf, n)
+		pb:skip(n)
+		len = len - n
+	end
+	f:close()
+	return true
 end
 
 function outfile(...)
-	assert(outfile_function(...))()
+	assert(try_outfile(...))
 end
 
 function setheader(name, val)

@@ -216,11 +216,13 @@ local function serve_string(filter, ext, s)
 end
 
 local function serve_www_string(filter, ext, s)
+	setmime(ext)
 	set_max_age(ext)
 	run_filter(filter, outall, s)
 end
 
 local function serve_static_file(filter, ext, path)
+	setmime(ext)
 	if not method'GET' then
 		http_error(405)
 	end
@@ -321,7 +323,10 @@ local function action_handler(action, ...)
 end
 
 local function set_action_headers(ext)
-	setmime(ext)
+	--a function action with an unknown ext sets its own content-type.
+	if mime_types[ext] then
+		setmime(ext)
+	end
 	--set_max_age() sets no max-age in dev. without no-store the
 	--browser still caches heuristically when there's no etag and no max-age.
 	if config'env' == 'dev' then

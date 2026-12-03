@@ -1344,6 +1344,7 @@ function apply_tooltip() {
 
 	ui.clipboard_text -> text read from the clipboard
 	ui.clipboard_data -> {type -> text} from the current paste event
+	ui.clipboard_files -> [file1, ...] image files from the current paste event
 
 	ui.capture_keys    ()     remove current keydown() and keyup() events
 	ui.capture_keydown (key, target=)  stop the browser from acting on a keydown
@@ -1449,6 +1450,11 @@ document.addEventListener('paste', function(ev) {
 			data[type] = ev.clipboardData.getData(type)
 	ui.clipboard_data = data
 	ui.clipboard_text = data['text/plain'] ?? ''
+	let files = []
+	for (let file of ev.clipboardData.files)
+		if (file.type.startsWith('image/'))
+			files.push(file)
+	ui.clipboard_files = files
 	process_key('down', 'paste')
 	// because nobody is there to depress this key.
 	ui.local_pointer.key_state.delete('paste')
@@ -3096,6 +3102,7 @@ function clear_frame_input() {
 	ui.key_events.length = 0
 	clicked_button_id = null
 	ui.clipboard_data = null
+	ui.clipboard_files = null
 	requested_action = null
 	requested_target_id = null
 	requested_enabled = null
@@ -11256,11 +11263,16 @@ ui.box_widget('img', img)
 //   readonly=) -> v
 //
 // v is an image made by ui.pick_images() from the picked file.
+//
+// ui.set_image_input_value (id, img)
+//
+// set img as the value of the image input id, as if it was picked.
 
 // ui.pick_images (multiple, thumb_size, max_size, on_image(img))
+// ui.image_from_file (file, thumb_size, max_size) -> Promise(img)
 //
 // open the file dialog and call on_image() with an image {file, thumb, mime,
-// w, h, time, name} for each picked file:
+// w, h, time, name} for each picked file, or make that image from a file:
 //   file  : the image as a data URL: the picked file if it's a JPEG, PNG, WebP
 //           or GIF at most max_size pixels on its longest side, or else
 //           a JPEG made from it at most max_size pixels on its longest side
@@ -11272,9 +11284,7 @@ ui.box_widget('img', img)
 //   name  : the picked file's name
 
 let image_file_input // hidden <input type=file> shared by all image pickers
-let image_thumb_size // thumb_size arg of the last pick_images() call
-let image_max_size // max_size arg of the last pick_images() call
-let on_image_picked // on_image arg of the last pick_images() call
+let on_image_file_picked // fn(file) made by the last pick_images() call
 
 // MIME types of the files that are uploaded as they are.
 let kept_image_types = {
@@ -11330,20 +11340,20 @@ function jpeg_exif_time(buf) {
 		if (marker == 0xFFDA) // start of the image data
 			return null
 		if (marker == 0xFFE1 && dv.getUint32(p + 4) == 0x45786966) { // Exif
-			let t = p + 10 // TIFF header
-			let le = dv.getUint16(t) == 0x4949 // 'II': little endian
-			let ifd0 = t + dv.getUint32(t + 4, le)
+			let tiff = p + 10 // TIFF header
+			let le = dv.getUint16(tiff) == 0x4949 // 'II': little endian
+			let ifd0 = tiff + dv.getUint32(tiff + 4, le)
 			let entry = tiff_ifd_entry(dv, ifd0, 0x8769, le) // Exif IFD pointer
 			if (entry == null)
 				return null
-			let exif_ifd = t + dv.getUint32(entry + 8, le)
+			let exif_ifd = tiff + dv.getUint32(entry + 8, le)
 			entry = tiff_ifd_entry(dv, exif_ifd, 0x9003, le) // DateTimeOriginal
 			if (entry == null)
 				return null
 			// 'YYYY:MM:DD HH:MM:SS' -> 'YYYY-MM-DDTHH:MM:SS', which
 			// Date.parse() reads as local time.
 			let s = String.fromCharCode(...new Uint8Array(buf,
-				t + dv.getUint32(entry + 8, le), 19))
+				tiff + dv.getUint32(entry + 8, le), 19))
 			let ms = Date.parse(s.slice(0, 4)+'-'+s.slice(5, 7)+'-'+s.slice(8, 10)
 				+'T'+s.slice(11))
 			return ms == ms ? ms / 1000 : null // NaN when blank
@@ -11365,35 +11375,36 @@ function image_file_time(file, buf) {
 	return t ?? file.lastModified / 1000
 }
 
+ui.image_from_file = function(file, thumb_size, max_size) {
+	return Promise.all([createImageBitmap(file),
+			file.slice(0, 64 * 1024).arrayBuffer()]) // EXIF is at the start
+		.then(function([bmp, buf]) {
+			let is_kept = kept_image_types[file.type]
+				&& max(bmp.width, bmp.height) <= max_size
+			let file_url = is_kept ? file_data_url(file)
+				: image_data_url(bmp, max_size)
+			// a kept file is at most max_size, so this is its size too.
+			let [w, h] = image_fit_wh(bmp, max_size)
+			let img = {
+				thumb: image_data_url(bmp, thumb_size),
+				mime: is_kept ? file.type : 'image/jpeg',
+				w: w,
+				h: h,
+				time: image_file_time(file, buf),
+				name: file.name,
+			}
+			bmp.close()
+			return Promise.all([file_url, img])
+		})
+		.then(function([file_url, img]) {
+			img.file = file_url
+			return img
+		})
+}
+
 function image_file_input_changed() {
-	let thumb_size = image_thumb_size
-	let max_size = image_max_size
-	let on_image = on_image_picked
 	for (let file of this.files)
-		Promise.all([createImageBitmap(file),
-				file.slice(0, 64 * 1024).arrayBuffer()]) // EXIF is at the start
-			.then(function([bmp, buf]) {
-				let is_kept = kept_image_types[file.type]
-					&& max(bmp.width, bmp.height) <= max_size
-				let file_url = is_kept ? file_data_url(file)
-					: image_data_url(bmp, max_size)
-				// a kept file is at most max_size, so this is its size too.
-				let [w, h] = image_fit_wh(bmp, max_size)
-				let img = {
-					thumb: image_data_url(bmp, thumb_size),
-					mime: is_kept ? file.type : 'image/jpeg',
-					w: w,
-					h: h,
-					time: image_file_time(file, buf),
-					name: file.name,
-				}
-				bmp.close()
-				return Promise.all([file_url, img])
-			})
-			.then(function([file_url, img]) {
-				img.file = file_url
-				on_image(img)
-			})
+		on_image_file_picked(file)
 	this.value = '' // so that picking the same file again fires change
 }
 
@@ -11405,10 +11416,44 @@ ui.pick_images = function(multiple, thumb_size, max_size, on_image) {
 		image_file_input.addEventListener('change', image_file_input_changed)
 	}
 	image_file_input.multiple = multiple
-	image_thumb_size = thumb_size
-	image_max_size = max_size
-	on_image_picked = on_image
+	on_image_file_picked = file =>
+		ui.image_from_file(file, thumb_size, max_size).then(on_image)
 	image_file_input.click()
+}
+
+// ui.copy_image (data_url_promise, text)
+//
+// put an image into the clipboard as a PNG, the only image type browsers
+// accept there, with text as its text. Call it on a key press: the browser
+// allows the write only then, so a slow load is passed as a promise.
+ui.copy_image = function(data_url_promise, text) {
+	let png_promise = data_url_promise
+		.then(data_url => fetch(data_url))
+		.then(res => res.blob())
+		.then(blob => createImageBitmap(blob))
+		.then(function(bmp) {
+			let canvas = document.createElement('canvas')
+			canvas.width  = bmp.width
+			canvas.height = bmp.height
+			canvas.getContext('2d').drawImage(bmp, 0, 0)
+			bmp.close()
+			return new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+		})
+	navigator.clipboard.write([new ClipboardItem({
+		'image/png': png_promise,
+		'text/plain': new Blob([text], {type: 'text/plain'}),
+	})])
+}
+
+ui.set_image_input_value = function(id, img) {
+	// like a text box's DOM handler: state_of() runs the update for
+	// the next frame now, so the value is not cleared before the
+	// frame reads it.
+	let s = ui.state_of(id)
+	if (!s)
+		return
+	set_interaction_value(id, s, img)
+	animate()
 }
 
 function image_input_update(id, s) {
@@ -11418,16 +11463,7 @@ function image_input_update(id, s) {
 		return
 	if (ui.button_clicked(id+'.upload'))
 		ui.pick_images(false, s.field.thumbnail_size, s.field.max_image_size,
-				function(img) {
-			// like a text box's DOM handler: state_of() runs the update for
-			// the next frame now, so the value is not cleared before the
-			// frame reads it.
-			let s1 = ui.state_of(id)
-			if (!s1)
-				return
-			set_interaction_value(id, s1, img)
-			animate()
-		})
+			img => ui.set_image_input_value(id, img))
 	if (ui.focused(id) && ui.keydown('delete'))
 		interaction_value = null
 	set_interaction_value(id, s, interaction_value)
@@ -11453,7 +11489,7 @@ ui.image_input = function(id, value, field, fr, align, valign, no_box,
 			ui.shadow('input')
 			ui.bb('input', state, 1, 'intense', state)
 		}
-		let img_i = value != null ? ui.img(value.thumb, 1, 'c', 'c') : null
+		let img_i = value?.thumb ? ui.img(value.thumb, 1, 'c', 'c') : null
 		if (!readonly) {
 			// the image's rect is known only after layout, so the button is
 			// anchored to it with a popup.
@@ -12153,7 +12189,10 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 			value = field.build_input(id, value, opt, control, readonly)
 		}
 		if (ri != null) {
-			field.set_cell_val_from_input(nav, ri, id, {input: nav})
+			let input_value = ui.interaction_value(id)
+			if (input_value !== undefined)
+				nav.set_cell_val(ri, field.fi, input_value, {input: nav})
+			field.clipboard_from_input(nav, ri, id)
 			value = nav.cell_input_val(ri, field.fi)
 		}
 		ui.end_focus_group()
@@ -12263,8 +12302,10 @@ function nav_editor_update(id, s) {
 		&& ui.focus_inside(id) && ui.keydown('ctrl s')
 	if (save)
 		def.update_value?.(input_id)
-	nav.all_fields_map[def.value_col].set_cell_val_from_input(nav, ri,
-		input_id, {input: nav})
+	let value = ui.interaction_value(input_id)
+	if (value !== undefined)
+		nav.set_cell_val(ri, nav.all_fields_map[def.value_col].fi, value,
+			{input: nav})
 	if (save)
 		nav.save()
 }

@@ -403,15 +403,12 @@ function init(id, e) {
 	// insert a row for each picked image file after the focused row, with the
 	// picked image in field's column.
 	function insert_image_rows(field) {
-		let time_fi = field.time_col ? e.all_fields_map[field.time_col].fi : null
 		ui.pick_images(true, field.thumbnail_size, field.max_image_size,
 				function(img) {
-			let row = [] // [fi -> val]
-			row[field.fi] = img
-			if (time_fi != null)
-				row[time_fi] = img.time
-			e.insert_rows([row], e.focused_ri,
+			let ris = e.insert_rows([null], e.focused_ri,
 				{input: e, focus_it: true, after: true})
+			if (ris.length)
+				e.set_cell_val(ris[0], field.fi, img, {input: e})
 			ui.animate()
 		})
 	}
@@ -904,7 +901,9 @@ function init(id, e) {
 					e.revert_cell(ri, field.fi)
 					ui.capture_keys()
 				}
-				field.set_cell_val_from_input(e, ri, input.id, {input: e})
+				let value = ui.interaction_value(input.id)
+				if (value !== undefined)
+					e.set_cell_val(ri, field.fi, value, {input: e})
 				ui.p(ui.sp4())
 				ui.v(1, ui.sp05(), 's', 's')
 					ui.h(0, ui.sp2(), 's', 'c')
@@ -2338,9 +2337,12 @@ function init(id, e) {
 
 		/// editor value
 
-		if (is_edit_built())
-			edit_field.set_cell_val_from_input(e, edit_ri, editor_id,
-				{input: e})
+		if (is_edit_built()) {
+			let value = ui.interaction_value(editor_id)
+			if (value !== undefined)
+				e.set_cell_val(edit_ri, edit_field.fi, value, {input: e})
+			edit_field.clipboard_from_input(e, edit_ri, editor_id)
+		}
 
 		if (e.load_error || e.needs_reload) {
 			e.exit_edit()
@@ -2750,7 +2752,8 @@ function init(id, e) {
 			if (ctrl && keydown('x')) {
 				return false
 			} else if (!e.is_picker && keydown('paste')) {
-				e.paste_cells(ui.clipboard_text, ui.clipboard_data)
+				e.paste_cells(ui.clipboard_text, ui.clipboard_data,
+					ui.clipboard_files, e.focused_ri, e.focused_fi)
 				return false
 			}
 		}
@@ -2773,6 +2776,8 @@ function init(id, e) {
 		if (e.is_picker && has_input)
 			s.interaction_value = e.focused_ri
 
+		// disabled: the file open dialog of an image input unfocuses the window,
+		// and exiting the edit would remove the input before the file is picked.
 		//if (!ui.window_focused() || ui.window_focusing)
 		//	e.exit_edit()
 

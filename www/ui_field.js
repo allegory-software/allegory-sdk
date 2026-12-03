@@ -732,6 +732,7 @@ let field_config_checks = {
 	min_w: optional_num,
 	max_w: optional_num,
 	h: optional_num,
+	metadata_cols: optional_obj,
 }
 
 let field_types      = ui.field_types      = obj() // {TYPE->{K: V}}
@@ -770,12 +771,9 @@ all_field_types.check_config = function(nav_id) {
 	return check_field_options(this, this.config_checks ?? empty, nav_id)
 }
 
-// write what the user entered in input_id to this field's cell.
-all_field_types.set_cell_val_from_input = function(nav, ri, input_id, ev) {
-	let value = ui.interaction_value(input_id)
-	if (value !== undefined)
-		nav.set_cell_val(ri, this.fi, value, ev)
-}
+// copy this field's cell to the clipboard on ctrl+c in input_id, and paste
+// into it on paste.
+all_field_types.clipboard_from_input = noop
 
 all_field_types.col_storage = array_storage
 
@@ -1272,8 +1270,8 @@ ui.add_validation_rule({
 
 //// IMAGE -------------------------------------------------------------------
 
-// image vals are {thumb, mime, w, h, time, name}, plus file until the row is
-// saved: see ui.pick_images().
+// image vals are {thumb, mime, w, h, time, name}, plus file_name once saved,
+// and file while picked: see ui.pick_images(), nav.load_image_file().
 let image = {
 	control: 'image_input', builds_text: false, thumbnail_size: 256, h: 10,
 	max_image_size: 2560,
@@ -1281,7 +1279,6 @@ let image = {
 field_types.image = image
 
 image.config_checks = {
-	time_col: optional_str,
 	max_image_size: v => check_integer(v, 1, 1/0),
 }
 
@@ -1289,13 +1286,31 @@ image.to_text = function(v) {
 	return v.name
 }
 
-// also write the picked image's time to time_col.
-image.set_cell_val_from_input = function(nav, ri, input_id, ev) {
-	all_field_types.set_cell_val_from_input.call(this, nav, ri, input_id, ev)
-	let v = ui.interaction_value(input_id)
-	if (this.time_col && v !== undefined)
-		nav.set_cell_val(ri, nav.all_fields_map[this.time_col].fi,
-			v ? v.time : null, ev)
+ui.add_validation_rule({
+	name     : 'image',
+	applies  : (e) => e.type == 'image',
+	validate : (e, v) => isobj(v) && isstr(v.thumb) && isstr(v.mime),
+	error    : (e, v) => S('validation_image_error',
+		'{0} is not an image', e.label),
+	rule     : (e) => S('validation_image_rule',
+		'{0} must be an image', e.label),
+})
+
+image.clipboard_from_input = function(nav, ri, input_id) {
+	if (!ui.focused(input_id))
+		return
+	if (ui.keydown('ctrl c') && nav.cell_input_val(ri, this.fi) != null)
+		nav.copy_cells(null, ri, this.fi)
+	if (!ui.keydown('paste'))
+		return
+	// the image file is set as the input's value, like a picked one, so that it
+	// is written to the input's row when it is ready.
+	let files = ui.clipboard_files
+	if (!nav.clipboard_cells(ui.clipboard_text, ui.clipboard_data) && files?.length)
+		ui.image_from_file(files[0], this.thumbnail_size, this.max_image_size)
+			.then(img => ui.set_image_input_value(input_id, img))
+	else
+		nav.paste_cells(ui.clipboard_text, ui.clipboard_data, null, ri, this.fi)
 }
 
 //// PERCENT -----------------------------------------------------------------
@@ -1424,7 +1439,7 @@ color.build = function(v, opt) {
 }
 
 image.build = function(v, opt) {
-	if (!opt)
+	if (!opt || !v.thumb)
 		return
 	ui.img(v.thumb, 1, 'c', 'c')
 }

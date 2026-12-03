@@ -187,7 +187,7 @@ Very rare. Example: shift handoffs.
 		zone_photo_log , idpk,
 		zone     , id, not_null, child_fk,
 		pos      , pos, not_null,
-		photo    , image, not_null, {time_col = 'time'},
+		photo    , image, not_null, {metadata_cols = {time = 'time'}},
 		time     , time,
 		note     , note,
 	}

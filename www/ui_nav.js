@@ -3372,6 +3372,16 @@ ui.nav = function(id, opt) {
 
 		// Keep the edited row visible until the next filter.
 		e.expand_to_view_row(ri)
+
+		// Copy the value's metadata to its columns, or null when the value is
+		// cleared. These writes are made without ev, so policy options like
+		// readonly don't apply to them.
+		let metadata_cols = field.metadata_cols
+		if (metadata_cols)
+			for (let key in metadata_cols)
+				set_cell_val_only(ri, e.all_fields_map[metadata_cols[key]].fi,
+					v?.[key] ?? null)
+
 		return true
 	}
 
@@ -3559,42 +3569,50 @@ ui.nav = function(id, opt) {
 		return keys_by_fi
 	}
 
-	e.copy_cells = function(ev) {
-		let fields = e.visible_fields
+	// copy the selected cells, or only the cell at cell_ri, cell_fi.
+	e.copy_cells = function(ev, cell_ri, cell_fi) {
+		// a single cell can be of a hidden field: its offset is 0 anyway.
+		let fields = cell_ri != null ? [e.all_fields[cell_fi]] : e.visible_fields
 		let selected_cols = []
 		let rows = []
 		let vri0
 		let vfi0 = fields.length
-		e.each_selected_row(ri => {
+		function add_row(ri) {
 			if (e.is_group_row(ri))
 				return
 			let vri = e.visible_i[ri]
 			let cells
-			for (let field of fields) {
-				if (!e.is_cell_selected(ri, field.fi))
+			for (let i = 0; i < fields.length; i++) {
+				let field = fields[i]
+				if (cell_ri == null && !e.is_cell_selected(ri, field.fi))
 					continue
 				vri0 ??= vri
-				vfi0 = min(vfi0, field.vfi)
+				vfi0 = min(vfi0, i)
 				let v = e.cell_input_val(ri, field.fi)
 				if (v !== undefined) {
 					cells ??= obj()
-					selected_cols[field.vfi] = field
+					selected_cols[i] = field
 					cells[field.name] = v
 				}
 			}
 			if (cells)
 				rows.push([vri - vri0, cells])
-		})
+		}
+		if (cell_ri != null)
+			add_row(cell_ri)
+		else
+			e.each_selected_row(add_row)
 		if (!rows.length)
 			return
 		let lookup_keys = clipboard_lookup_keys()
 		let cols = []
-		for (let field of selected_cols) {
+		for (let i = 0; i < selected_cols.length; i++) {
+			let field = selected_cols[i]
 			if (!field)
 				continue
 			cols.push({
 				name: field.name,
-				offset: field.vfi - vfi0,
+				offset: i - vfi0,
 				type: field.type,
 				scale: field.scale,
 				enum_values: field.enum_values,
@@ -3622,6 +3640,17 @@ ui.nav = function(id, opt) {
 
 		let text = lines.join('\r\n')
 		let data = json({format: cells_format, cols: cols, rows: rows})
+
+		// one image: put the image itself in the clipboard for other apps. the
+		// async write can't carry cells_type, so the cells go in as the text.
+		let is_single_image = rows.length == 1 && cols.length == 1
+			&& cols[0].type == 'image'
+		let image_v = is_single_image ? rows[0][1][cols[0].name] : null
+		if (image_v != null) {
+			ui.copy_image(e.load_image_file(image_v), data)
+			return
+		}
+
 		let has_copied_cells = false
 		function on_copy(ev) {
 			ev.clipboardData.setData('text/plain', text)
@@ -3669,14 +3698,14 @@ ui.nav = function(id, opt) {
 		return rows
 	}
 
-	function grid_paste_rows(data, vfi0) {
+	function grid_paste_rows(data, vfi0, field0) {
 		let lookup_keys = clipboard_lookup_keys()
 		let cols = obj()
 		for (let col of data.cols) {
 			if (!isstr(col?.name)
 				|| !Number.isInteger(col.offset) || col.offset < 0)
 				continue
-			let field = e.visible_fields[vfi0 + col.offset]
+			let field = col.offset == 0 ? field0 : e.visible_fields[vfi0 + col.offset]
 			if (!field)
 				continue
 			let keys = lookup_keys[field.fi]
@@ -3710,22 +3739,75 @@ ui.nav = function(id, opt) {
 		return rows
 	}
 
-	e.paste_cells = function(text, clipboard_data) {
+	// paste an image file into the image cell at ri, or of every selected row,
+	// like paste_cells() pastes one row. the cells get a pending value now, which
+	// is invalid so the rows are not saved, and the image when it is ready, if
+	// they still have that value: freeing a row, reloading, reverting, editing
+	// the cell or pasting into it again while the image decodes replaces it.
+	function paste_image_file(ri, fi, file) {
+		let field = e.all_fields[fi]
+		let ris = []
+		e.each_selected_row(ri => {
+			if (!e.is_group_row(ri))
+				ris.push(ri)
+		})
+		if (ris.length <= 1)
+			ris = [ri]
+		let ev = {input: e}
+		let pending_v = {name: file.name} // image value until the image is ready
+		let pending_ris = [] // rows that got pending_v
+		for (let ri of ris)
+			if (set_cell_val_only(ri, fi, pending_v, ev)) {
+				e.validate_row(ri)
+				pending_ris.push(ri)
+			}
+		let image_promise = ui.image_from_file(file, field.thumbnail_size,
+			field.max_image_size)
+		image_promise.then(function(img) {
+			if (!e.ready)
+				return
+			for (let ri of pending_ris) {
+				if (e.cell_input_val(ri, fi) !== pending_v)
+					continue
+				if (set_cell_val_only(ri, fi, img, ev))
+					e.validate_row(ri)
+			}
+			ui.animate()
+		})
+	}
+
+	// -> the cells put in the clipboard by copy_cells(), or null.
+	e.clipboard_cells = function(text, clipboard_data) {
+		let data = try_json_arg(clipboard_data?.[cells_type] || text)
+		return data?.format === cells_format ? data : null
+	}
+
+	// paste at the cell at ri, fi: the grid's focused cell, or the cell of an
+	// input. the cell's field can be hidden in the grid.
+	e.paste_cells = function(text, clipboard_data, clipboard_files, ri, fi) {
+		let data = e.clipboard_cells(text, clipboard_data)
 		text = clipboard_data?.[cells_type] || text
-		let data = try_json_arg(text)
-		let is_grid_cells = data?.format === cells_format
+		let is_grid_cells = data != null
 		if (is_grid_cells) {
 			if (!isarray(data.cols) || !isarray(data.rows))
 				return
-		} else if (!isstr(text) || !text) {
+		}
+		if (ri == null || fi == null)
+			return
+		let field = e.all_fields[fi]
+		let vfi0 = field.vfi
+		let vri0 = e.visible_i[ri]
+		if (vri0 == NONE)
+			return
+		if (!is_grid_cells && field.type == 'image' && clipboard_files?.length) {
+			e.exit_edit()
+			paste_image_file(ri, field.fi, clipboard_files[0])
 			return
 		}
-		let vfi0 = e.focused_vfi()
-		let vri0 = e.focused_vri()
-		if (vfi0 == null || vri0 == null || vri0 == NONE)
+		if (!is_grid_cells && (!isstr(text) || !text))
 			return
 		e.exit_edit()
-		let rows = is_grid_cells ? grid_paste_rows(data, vfi0)
+		let rows = is_grid_cells ? grid_paste_rows(data, vfi0, field)
 			: text_paste_rows(text, vfi0)
 		let ev = {input: e}
 		function paste_row(ri, vals) {
@@ -4943,6 +5025,30 @@ ui.nav = function(id, opt) {
 		}, function() {
 			if (action.reload)
 				want_reload = true
+		})
+	}
+
+	/// image files -----------------------------------------------------------
+
+	// -> Promise(data URL): the full image of an image value. A saved image's
+	// file is loaded from the server and not kept in the image value: a file in
+	// an image value is uploaded when the row is saved.
+	// This request is not the live request: it changes no rows.
+	e.load_image_file = function(v) {
+		if (v.file)
+			return Promise.resolve(v.file)
+		return new Promise(function(resolve, reject) {
+			ajax({
+				url: href('/rowset.file/' + encodeURIComponent(v.file_name)),
+				response_type: 'blob',
+				success: function(blob) {
+					let reader = new FileReader()
+					reader.onload = () => resolve(reader.result)
+					reader.onerror = () => reject(reader.error)
+					reader.readAsDataURL(blob)
+				},
+				fail: reject,
+			})
 		})
 	}
 
