@@ -11473,7 +11473,10 @@ function file_input_update(id, s) {
 	}
 	if (s.readonly)
 		return
-	if (ui.button_clicked(id+'.upload'))
+	let enter = ui.focused(id) && ui.keydown('enter')
+	if (enter)
+		ui.capture_keys()
+	if (ui.button_clicked(id+'.upload') || enter)
 		ui.pick_files(false, s.field.accept, function(file) {
 			s.field.value_from_file(file).then(v => ui.set_file_input_value(id, v))
 		})
@@ -11497,6 +11500,8 @@ ui.file_input = function(id, value, field, fr, align, valign, no_box,
 	value = set_value(id, s, value, field)
 
 	ui.focusable(id)
+	if (!readonly)
+		ui.capture_enter(id)
 	ui.default_min_h(no_box || field.h == null ? ui.input_h() : ui.em(field.h))
 	ui.stack(id, fr ?? 1, align ?? 's', valign ?? 'c')
 		if (!no_box) {
