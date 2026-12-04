@@ -6254,7 +6254,13 @@ function lookup_input_update(id, s) {
 	let ln = s.lookup_nav
 	let disabled = s.readonly || !can_pick_lookup_val(field, ln)
 
-	ui.dropdown_update(id, s, disabled)
+	let clear = !disabled && !field.not_null && ui.clicked(id+'.clear')
+	ui.dropdown_update(id, s, disabled, clear)
+
+	if (clear) {
+		ui.set_interaction_value(id, s, null)
+		return
+	}
 
 	if (s.closed && !s.picked) {
 		interaction_value = s.revert_value
@@ -6343,8 +6349,10 @@ ui.lookup_input = function(id, value, field, fr, align, valign, no_box,
 	if (text != null && ui.focused(id) && ui.keydown('ctrl c'))
 		copy_to_clipboard(text)
 
-		ui.color('text', state)
-		ui.draw_value_row(text, null, s.pad_r, ui.em(1), null, 'l')
+	let clear_id = !disabled && !field.not_null && s.input_value != null
+		? id+'.clear' : null
+		ui.draw_value_row(text, null, s.pad_r, ui.em(1), null, 'l',
+			null, clear_id, open, 'text', state)
 
 	ui.dropdown_picker(id, 'b', null, ui.sp05())
 

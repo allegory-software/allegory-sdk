@@ -10464,7 +10464,7 @@ STATE
 	ui.dropdown_closed   (id) -> ?        check whether the picker just closed
 	ui.dropdown_picked   (id) -> ?        check whether the user picked a value
 	ui.dropdown_canceled (id) -> ?        check whether the picker was canceled
-	ui.dropdown_update   (id, s, disabled=)   update dropdown state
+	ui.dropdown_update   (id, s, disabled=, picked=)   update dropdown state
 	ui.focus_inside      (id+'.picker')
 
 */
@@ -10511,7 +10511,7 @@ ui.dropdown_canceled = function(id) {
 // which the dropdown opened or closed. responds to ui.set_dropdown_open() and
 // to a click on the picker's id+'.pick' and id+'.cancel' buttons. sets
 // ui.state(id).open.
-ui.dropdown_update = function(id, s, disabled) {
+ui.dropdown_update = function(id, s, disabled, picked) {
 
 	s.picked = false
 
@@ -10531,8 +10531,8 @@ ui.dropdown_update = function(id, s, disabled) {
 
 	let click = clicked(id)
 	// id is the dropbox or the grid cell
-	let picked = ui.dropdown_picked(picker_id)
-		|| ui.button_clicked(pick_button_id)
+	picked = ui.dropdown_picked(picker_id)
+		|| ui.button_clicked(pick_button_id) || picked
 	let cancel = ui.button_clicked(cancel_button_id)
 
 	let enter = ui.focused(id) && ui.keydown('enter')
@@ -10627,38 +10627,56 @@ ui.end_dropdown = function(id) {
 	ui.list_dropdown        (id, items, value=, field=, fr=1, align='s', valign='c', text_align='l', max_w=, no_box=, readonly=, want_open=, opt=) -> value
 	ui.list_dropdown_inline (id, items, value=, field=, fr=0, align='l', valign='c', text_align='l', max_w=) -> value
 
-	ui.draw_value_row       (value, field=, edge_inset, chevron_w, max_w=, align='l', build_value=)
+	ui.draw_value_row       (value, field=, edge_inset, chevron_w, max_w=, align='l',
+	                         build_value=, clear_id=, open=, color=, state=)
 
 */
 
-const chevron_points = [0.5,0.5, 5.5,5.5,  10.5,0.5]
 let chevron_margin_em = 0.55 // chevron <-> box edge distance
-let chevron_gap_em = 0.5 // value text <-> chevron distance
+let chevron_gap_em = 0.3 // value text <-> chevron distance
 
-function draw_chevron(chevron_w, side, chevron_mx) {
+function draw_chevron(chevron_w, side, chevron_mx, open) {
 	if (side == 'r')
 		ui.mr(chevron_mx)
 	else
 		ui.ml(chevron_mx)
 	ui.min_w(chevron_w)
 	ui.stack('', 0)
-		ui.stack('', 0, side, 'c')
-			ui.polyline('', chevron_points, false, null, null, 'label')
-		ui.end_stack()
+		ui.repeat_color()
+		ui.icon('', open ? 'chevron-up' : 'chevron-down', 0, side, 'c')
 	ui.end_stack()
 }
+
+function draw_dropdown_clear(id, color, state) {
+	let hovered = hit(id)
+	if (hovered)
+		ui.set_cursor('pointer')
+	ui.color(color, hovered ? 'hover' : state)
+	ui.icon(id, 'x', 0, 'c', 'c')
+}
+
 function draw_value_row(
-	value, field, edge_inset, chevron_w, max_w, align, build_value
+	value, field, edge_inset, chevron_w, max_w, align, build_value, clear_id, open,
+	color, state
 ) {
 	let chevron_mx = ui.em(chevron_margin_em) - edge_inset
 	ui.h(0, ui.em(chevron_gap_em))
-		if (align == 'r')
-			draw_chevron(chevron_w, 'l', chevron_mx)
+		ui.color(color, state)
+		if (align == 'r') {
+			draw_chevron(chevron_w, 'l', chevron_mx, open)
+			if (clear_id)
+				draw_dropdown_clear(clear_id, color, state)
+			ui.color(color, state)
+		}
 		let build = value == null ? build_list_value : build_value ?? build_list_value
 		build(value, value == null ? null : field, 1, align, 'c',
 			max_w ?? ui.em(ui.input_max_w_em))
-		if (align == 'l')
-			draw_chevron(chevron_w, 'r', chevron_mx)
+		if (align == 'l') {
+			if (clear_id)
+				draw_dropdown_clear(clear_id, color, state)
+			ui.color(color, state)
+			draw_chevron(chevron_w, 'r', chevron_mx, open)
+		}
 	ui.end_h()
 }
 ui.draw_value_row = draw_value_row
@@ -10675,7 +10693,13 @@ function list_dropdown_update(id, s) {
 	let items = s.items
 	let is_multi = s.field?.is_values
 
-	ui.dropdown_update(id, s, readonly)
+	let clear = !readonly && !s.field?.not_null && clicked(id+'.clear')
+	ui.dropdown_update(id, s, readonly, clear)
+
+	if (clear) {
+		set_interaction_value(id, s, null)
+		return
+	}
 
 	if (s.closed) {
 		if (!is_multi)
@@ -10741,10 +10765,12 @@ ui.list_dropdown = function(
 	if (!open && ui.focus_inside(picker_id))
 		ui.focus(id)
 
-		ui.color(thin ? 'toggle-text' : 'text', state)
+	let clear_id = !readonly && !field?.not_null && s.input_value != null
+		? id+'.clear' : null
 		draw_value_row(value, field, text_align == 'l' ? s.pad_r : s.pad_l,
 			chevron_w, max_w ?? ui.em(ui.input_max_w_em), text_align,
-			opt?.build_value ?? field?.build_value)
+			opt?.build_value ?? field?.build_value, clear_id, open,
+			thin ? 'toggle-text' : 'text', state)
 
 	ui.dropdown_picker(id, 'b', text_align == 'r' ? ']s' : 's', ui.sp05())
 
