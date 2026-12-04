@@ -3813,49 +3813,46 @@ ui.nav = function(id, opt) {
 	// -> [ris, at_ri, insert_n]: the rows whose file cell upload_files() puts
 	// file_n files into, in file order, and the number of rows that it inserts
 	// after at_ri for the remaining files.
-	e.upload_ris = function(ri, fi, file_n) {
-		let ris
-		if (file_n == 1) {
-			ris = selected_data_ris(ri)
-			if (ris.length > 1) {
-				let file_ris = [] // selected rows that the user may change
-				for (let ri of ris)
-					if (e.can_change_val(ri, fi))
-						file_ris.push(ri)
-				return [file_ris, null, 0]
-			}
-		} else {
-			ris = [] // ri and the visible rows below it with the same parent
-			if (ri != null) {
-				let depth = e.depth[ri]
-				for (let vri = e.visible_i[ri]; vri < e.visible_n; vri++) {
-					let sibling_ri = e.visible_ris[vri]
-					if (e.depth[sibling_ri] < depth)
-						break
-					if (e.depth[sibling_ri] == depth)
-						ris.push(sibling_ri)
-				}
-			}
-		}
+	e.upload_ris = function(ri, fi, file_n, to_selection) {
 		let file_ris = [] // rows that get a file, in file order
-		for (let ri of ris) {
-			if (file_ris.length == file_n)
-				break
-			if (!e.can_change_val(ri, fi))
-				continue
-			file_ris.push(ri)
+		if (file_n == 1 && ri != null) {
+			let ris = to_selection ? selected_data_ris(ri) : [ri]
+			for (let ri of ris)
+				if (e.can_change_val(ri, fi))
+					file_ris.push(ri)
+			if (ris.length > 1)
+				return [file_ris, null, 0]
+			return [file_ris, ri, 1 - file_ris.length]
 		}
-		let at_ri = ris.length ? ris[ris.length - 1] : null
+		// scan ri and the visible rows below it with the same parent.
+		let at_ri = null // the last of those rows scanned
+		if (ri != null) {
+			let depth = e.depth[ri]
+			for (let vri = e.visible_i[ri]; vri < e.visible_n; vri++) {
+				if (file_ris.length == file_n)
+					break
+				let sibling_ri = e.visible_ris[vri]
+				if (e.depth[sibling_ri] < depth)
+					break
+				if (e.depth[sibling_ri] > depth)
+					continue
+				at_ri = sibling_ri
+				if (e.can_change_val(sibling_ri, fi))
+					file_ris.push(sibling_ri)
+			}
+		}
 		return [file_ris, at_ri, file_n - file_ris.length]
 	}
 
-	// put a single file into the file cell of every row of selected_data_ris(ri),
-	// like paste_cells() pastes one row. put more files each into the file cell
-	// of the next row that the user may change among ri and the visible rows
-	// below it with the same parent, and insert a row for each remaining file
-	// after the last of those rows, with that row's values copied.
-	e.upload_files = function(ri, fi, files) {
-		let [ris, at_ri, insert_n] = e.upload_ris(ri, fi, files.length)
+	// put a single file into the file cell of ri, or with to_selection, of every
+	// row of selected_data_ris(ri), like paste_cells() pastes one row. put more
+	// files each into the file cell of the next row that the user may change
+	// among ri and the visible rows below it with the same parent, and insert a
+	// row for each remaining file after the last of those rows, with that row's
+	// values copied.
+	e.upload_files = function(ri, fi, files, to_selection) {
+		e.exit_edit()
+		let [ris, at_ri, insert_n] = e.upload_ris(ri, fi, files.length, to_selection)
 		if (files.length == 1 && ris.length > 1) {
 			set_file_cells(ris, fi, files[0])
 		} else {
@@ -3907,7 +3904,8 @@ ui.nav = function(id, opt) {
 	}
 
 	// paste at the cell at ri, fi: the grid's focused cell, or the cell of an
-	// input. the cell's field can be hidden in the grid.
+	// input. the cell's field can be hidden in the grid. with no ri, only files
+	// are pasted, into new rows.
 	e.paste_cells = function(text, clipboard_data, clipboard_files, ri, fi) {
 		let data = e.clipboard_cells(text, clipboard_data)
 		text = clipboard_data?.[cells_type] || text
@@ -3916,19 +3914,20 @@ ui.nav = function(id, opt) {
 			if (!isarray(data.cols) || !isarray(data.rows))
 				return
 		}
-		if (ri == null || fi == null)
+		if (fi == null)
 			return
 		let field = e.all_fields[fi]
 		let vfi0 = field.vfi
-		let vri0 = e.visible_i[ri]
+		let vri0 = ri != null ? e.visible_i[ri] : null
 		if (vri0 == NONE)
 			return
 		let files = field.has_file && field.accepted_files(clipboard_files)
 		if (!is_grid_cells && files && files.length) {
-			e.exit_edit()
-			e.upload_files(ri, field.fi, files)
+			e.upload_files(ri, field.fi, files, true)
 			return
 		}
+		if (ri == null)
+			return
 		if (!is_grid_cells && (!isstr(text) || !text))
 			return
 		e.exit_edit()

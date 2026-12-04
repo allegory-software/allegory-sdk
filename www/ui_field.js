@@ -1339,7 +1339,7 @@ file.update_nav_input = function(nav, ri, input_id) {
 	if (enter)
 		ui.capture_keys()
 	if (ui.button_clicked(input_id+'.upload') || enter)
-		ui.pick_files(this.accept, files => nav.upload_files(ri, fi, files))
+		ui.pick_files(this.accept, files => nav.upload_files(ri, fi, files, true))
 	if (!ui.focused(input_id))
 		return
 	if (ui.keydown('ctrl c') && nav.cell_input_val(ri, this.fi) != null)

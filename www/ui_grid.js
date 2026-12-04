@@ -287,7 +287,6 @@ function init(id, e) {
 	let sp1
 	let sp2
 	let font_size
-	let line_height
 	let cells_w
 	let cells_h
 	let viewport_w
@@ -421,7 +420,7 @@ function init(id, e) {
 	// upload the picked files into field's column: see e.upload_files().
 	function upload_files(field) {
 		let ri = e.focused_ri
-		ui.pick_files(field.accept, files => e.upload_files(ri, field.fi, files))
+		ui.pick_files(field.accept, files => e.upload_files(ri, field.fi, files, true))
 	}
 
 	/// context menu ----------------------------------------------------------
@@ -1382,6 +1381,8 @@ function init(id, e) {
 				if (ps) {
 					hit_zone = 'gcol'
 					hit_gcol = col
+					if (ui.dblclicked(col_id))
+						e.ungroup_col(gcol.field, null, {input: e})
 					break
 				}
 			}
@@ -1393,7 +1394,8 @@ function init(id, e) {
 		// move group-bar column OR drag header column over the group-bar
 		if (hit_zone == 'gcol' || drag_op == 'col_group') {
 
-			let gcol_move_start = hit_zone == 'gcol' && ps.drag
+			let gcol_move_start = hit_zone == 'gcol' && ps.moved
+				&& !ps.mover && !ps.drop
 			let start = gcol_move_start || col_group_start
 			let mover
 
@@ -1478,7 +1480,7 @@ function init(id, e) {
 				mover = gcol_mover
 			}
 
-			if (ps.dragging) {
+			if (mover) {
 
 				// drag column over the group-by header or over the grid's column header.
 				mover.move_element_update(mover.x0 + ps.dx)
@@ -1604,7 +1606,8 @@ function init(id, e) {
 						}
 					}
 
-					if (mover && col == hit_gcol) {
+					let moving = mover && col == hit_gcol
+					if (moving) {
 						ui.popup(id+'.moving_gcol_popup', 'drag', group_bar_i, 'il', '[')
 						ui.nohit()
 					}
@@ -1613,17 +1616,22 @@ function init(id, e) {
 					let field = gcol.field
 					ui.m(sp2 + x, sp2 + y, 0, 0)
 					ui.min_wh(w, h)
-					ui.stack(col_id, 1, 'l', 't')
+					ui.stack(col_id, 1, 'l', 't', false, true)
 						let bgs = hit_gcol == col && (
 							!ps.dragging || ps.drop ? 'hover'
 							: hit_zone != 'sort_icon' ? 'active' : 'hover'
 							) || null
-						ui.bb('bg1', bgs, 1, 'intense')
+						ui.bb(moving ? 'smoke' : 'bg1', bgs, 1, 'intense')
 						ui.p(sp2, ui.sp075())
-						ui.h(1, sp1)
+						ui.h(1, sp1, 's', 'c')
 
-							build_header_label(field, 'l', 0)
 							let dir = sort_icon(field)
+							let label_w = w - 2 * sp2
+							if (field.icon)
+								label_w -= sp1
+							if (dir)
+								label_w -= font_size + sp1
+							build_header_label(field, 'l', max(0, label_w))
 							if (dir) {
 								ui.color('label')
 								ui.icon(id+'.sort_icon.'+col, dir, 0)
@@ -1631,7 +1639,7 @@ function init(id, e) {
 						ui.end_h()
 					ui.end_stack()
 
-					if (mover && col == hit_gcol)
+					if (moving)
 						ui.end_popup()
 
 				}
@@ -1828,6 +1836,48 @@ function init(id, e) {
 
 	function has_fill_handle() {
 		return focused && !e.editing && !e.is_picker && e.sel_rect() != null
+	}
+
+	// -> the only visible file field, or null. files dropped on the empty
+	// space or pasted with no focused cell go into it, in new rows.
+	function single_file_field() {
+		if (e.is_picker || e.is_grouped || !(e.can_add_rows && e.rowset_can_add_rows))
+			return null
+		let file_field = null
+		for (let field of e.visible_fields) {
+			if (!field.has_file)
+				continue
+			if (file_field)
+				return null
+			file_field = field
+		}
+		return file_field
+	}
+
+	// -> [ri, field, accepted_files] for the files dragged over or dropped at
+	// the mouse: the hit file cell, or no row and single_file_field() on the
+	// empty space. -> nothing when no field there takes any of the files.
+	function files_target(files) {
+		let ri = null
+		let field
+		if (hit_zone == 'cell') {
+			if (e.is_picker)
+				return
+			ri = e.visible_ris[hit_vri]
+			field = e.visible_fields[hit_vfi]
+			if (!field.has_file)
+				return
+		} else if (ui.hit(id+'.cells_scrollbox')) {
+			field = single_file_field()
+			if (!field)
+				return
+		} else {
+			return
+		}
+		let accepted_files = field.accepted_files(files)
+		if (!accepted_files.length)
+			return
+		return [ri, field, accepted_files]
 	}
 
 	function cell_state(ri, field, vri, build_stage) {
@@ -2082,6 +2132,14 @@ function init(id, e) {
 		ui.end_stack()
 	}
 
+	function build_dashed_rect(x, y, w, h) {
+		ui.m(x, y, 0, 0)
+		ui.min_wh(w, h)
+		ui.stack('', 0, 'l', 't')
+			ui.border(1, 'marker', null, 0, 'dashes')
+		ui.end_stack()
+	}
+
 	function build_cells_range(a, x0, y0, ris, vri1, vri2, vfi1, vfi2,
 		build_stage
 	) {
@@ -2236,11 +2294,7 @@ function init(id, e) {
 			let [x1, y1] = cell_rect(vri1, vfi1)
 			if (hit_zone == 'fill_handle' && hit_vri != null) {
 				let [x2, y2, w2, h2] = cell_rect(hit_vri, vfi2)
-				ui.m(x1, y1, 0, 0)
-				ui.min_wh(x2 + w2 - x1, y2 + h2 - y1)
-				ui.stack('', 0, 'l', 't')
-					ui.border(1, 'marker', null, 0, 'dashes')
-				ui.end_stack()
+				build_dashed_rect(x1, y1, x2 + w2 - x1, y2 + h2 - y1)
 			}
 			let [x, y, w, h] = cell_rect(vri2, vfi2)
 			let fh_w = round(fill_handle_w * devicePixelRatio)
@@ -2255,24 +2309,29 @@ function init(id, e) {
 			ui.end_stack()
 		}
 
-		// outline of the cells that get the files dragged over a file cell.
-		if (!build_stage && hit_cell && ui.dragging_files && !e.is_picker) {
-			let field = e.visible_fields[hit_vfi]
-			let file_n = field.has_file
-				? field.accepted_files(ui.dragging_files).length : 0
-			if (file_n) {
-				let [file_ris] = e.upload_ris(e.visible_ris[hit_vri], field.fi, file_n)
-				for (let ri of file_ris) {
-					let vri = e.visible_i[ri]
-					if (vri < vri1 || vri >= vri2)
-						continue
-					let [x, y, w, h] = cell_rect(vri, hit_vfi)
-					ui.m(x, y, 0, 0)
-					ui.min_wh(w, h)
-					ui.stack('', 0, 'l', 't')
-						ui.border(1, 'marker', null, 0, 'dashes')
-					ui.end_stack()
-				}
+		// outline of the cells that get the files dragged over the grid.
+		let drag_target = !build_stage && ui.dragging_files
+			? files_target(ui.dragging_files) : null
+		if (drag_target) {
+			let [ri, field, files] = drag_target
+			let [file_ris, at_ri, insert_n] = e.upload_ris(ri, field.fi, files.length)
+			for (let file_ri of file_ris) {
+				let vri = e.visible_i[file_ri]
+				if (vri < vri1 || vri >= vri2)
+					continue
+				let [x, y, w, h] = cell_rect(vri, field.vfi)
+				build_dashed_rect(x, y, w, h)
+			}
+			// new rows are outlined only when they go after the last row: with
+			// no at_ri, or after at_ri's parent ending at the last row.
+			let is_at_end = insert_n
+				&& (at_ri == null || e.last_vri_in_parent(at_ri) == e.visible_n - 1)
+			if (is_at_end) {
+				let [x, y, w, h] = cell_rect(e.visible_n, field.vfi)
+				if (horiz)
+					build_dashed_rect(x, y, w, h * insert_n)
+				else
+					build_dashed_rect(x, y, w * insert_n, h)
 			}
 		}
 
@@ -2333,7 +2392,9 @@ function init(id, e) {
 
 		// build cells
 
-		ui.stack(id+'.cells')
+		// fixed: outlines past the last row must not grow the box, or they take
+		// the hit from the empty space below the rows.
+		ui.stack(id+'.cells', 1, 's', 's', false, true)
 		ui.measure(id+'.cells')
 
 		x = bx + sx
@@ -2570,14 +2631,11 @@ function init(id, e) {
 			ui.set_cursor('crosshair')
 		}
 
-		// put the files dropped on a file cell into its column.
-		if (hit_zone == 'cell' && ui.dropped_files && !e.is_picker) {
-			let field = e.visible_fields[hit_vfi]
-			if (field.has_file) {
-				let files = field.accepted_files(ui.dropped_files)
-				if (files.length)
-					e.upload_files(e.visible_ris[hit_vri], field.fi, files)
-			}
+		// put the files dropped on the grid into their file cells.
+		let drop_target = ui.dropped_files ? files_target(ui.dropped_files) : null
+		if (drop_target) {
+			let [ri, field, files] = drop_target
+			e.upload_files(ri, field.fi, files)
 		}
 
 		if (hit_zone == 'cell' && ps.drag) {
@@ -2868,8 +2926,9 @@ function init(id, e) {
 			if (ctrl && keydown('x')) {
 				return false
 			} else if (!e.is_picker && keydown('paste')) {
+				let fi = e.focused_ri != null ? e.focused_fi : single_file_field()?.fi
 				e.paste_cells(ui.clipboard_text, ui.clipboard_data,
-					ui.clipboard_files, e.focused_ri, e.focused_fi)
+					ui.clipboard_files, e.focused_ri, fi)
 				return false
 			}
 		}
@@ -2965,13 +3024,12 @@ function init(id, e) {
 		sp1 = ui.sp1()
 		sp2 = ui.sp2()
 		font_size = ui.em(1)
-		line_height = font_size * 1
 		cell_h = ui.input_h()
 		row_w    = clamp_vertical_w(e.row_w    * font_size) + 2 * sp2
 		header_w = clamp_vertical_w(e.header_w * font_size) + 2 * sp2
 		header_h = cell_h
 		gcol_w = ui.em(6) // group-bar column width
-		gcol_h = round(line_height + sp1)
+		gcol_h = ui.line_h() + 2 * ui.sp075()
 		gcol_gap = 1
 
 		ui.focusable(id)
@@ -3125,6 +3183,18 @@ function init(id, e) {
 						ui.stack('', 1 - bar_fr)
 						ui.end_stack()
 					ui.end_h()
+				}
+				// message for an empty grid that takes files.
+				let empty_file_field = !e.visible_n ? single_file_field() : null
+				if (empty_file_field) {
+					let msg = empty_file_field.type == 'image'
+						? S('drag_images_here',
+							'Drag images here or click here and paste them with Ctrl+V')
+						: S('drag_files_here',
+							'Drag files here or click here and paste them with Ctrl+V')
+					ui.text_wrapped(id+'.empty_msg', msg, 0, 'sc', 'c')
+					// files dropped on the message go to the empty space under it.
+					ui.nohit(ui.last_i())
 				}
 			ui.end_stack()
 
