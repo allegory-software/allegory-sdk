@@ -1948,6 +1948,7 @@ let tenc = new TextEncoder()
 		opt.timeout (browser default)
 		opt.method ('POST' or 'GET' based on req.upload)
 		opt.slow_timeout (4)
+		opt.progress_after (1): seconds before the first progress event
 		opt.headers: {h->v}
 		opt.response_mime_type // needed for loading CSS files non-async in Firefox
 		opt.response_type ('' | 'text' | 'blob' | 'arraybuffer' | 'document' | 'json')
@@ -1964,9 +1965,12 @@ let tenc = new TextEncoder()
 	req.send()
 	req.abort()
 
+	req.progress_p   fraction of the current upload or download, null if the size
+	                 is unknown, undefined before opt.progress_after
+	req.is_slow      true after slow(true), false after slow(false)
+
 	^slow(show|hide)
-	^progress(p, loaded, [total])
-	^upload_progress(p, loaded, [total])
+	^progress(p, [loaded], [total])
 	^success(res)
 	^fail(error, 'timeout'|'network'|'abort')
 	^fail(error, 'http', status, message, content)
@@ -1979,7 +1983,7 @@ let tenc = new TextEncoder()
 
 function ajax(req) {
 
-	req = assign_opt(new EventTarget(), {slow_timeout: 4}, req)
+	req = assign_opt(new EventTarget(), {slow_timeout: 4, progress_after: 1}, req)
 
 	let xhr
 
@@ -2036,19 +2040,30 @@ function ajax(req) {
 			slow_watch = null
 		}
 		if (slow_watch === false) {
+			req.is_slow = false
 			fire('slow', false)
 			slow_watch = null
 		}
 	}
 
 	function slow_expired() {
+		req.is_slow = true
 		fire('slow', true)
 		slow_watch = false
+	}
+
+	let progress_watch
+	let last_progress_p = 0 // fraction received before progress_after
+
+	function progress_expired() {
+		req.progress_p = last_progress_p
+		fire('progress', last_progress_p)
 	}
 
 	req.send = function() {
 		fire('start')
 		slow_watch = runafter(req.slow_timeout, slow_expired)
+		progress_watch = runafter(req.progress_after, progress_expired)
 		try { // non-async requests raise errors, catch and call our callbacks.
 			xhr.send(upload)
 			if (!async)
@@ -2071,19 +2086,19 @@ function ajax(req) {
 	}
 
 	// NOTE: only Firefox fires progress events on non-200 responses.
-	xhr.onprogress = function(ev) {
+	function on_progress(ev) {
 		if (ev.loaded > 0)
 			stop_slow_watch()
-		let p = ev.lengthComputable ? ev.loaded / ev.total : .5
+		let p = ev.lengthComputable ? ev.loaded / ev.total : null
+		if (req.progress_p === undefined) {
+			last_progress_p = p
+			return
+		}
+		req.progress_p = p
 		fire('progress', p, ev.loaded, ev.total)
 	}
-
-	xhr.upload.onprogress = function(ev) {
-		if (ev.loaded > 0)
-			stop_slow_watch()
-		let p = ev.lengthComputable ? ev.loaded / ev.total : .5
-		fire('upload_progress', p, ev.loaded, ev.total)
-	}
+	xhr.onprogress = on_progress
+	xhr.upload.onprogress = on_progress
 
 	xhr.ontimeout = function() {
 		req.failtype = 'timeout'
@@ -2149,8 +2164,11 @@ function ajax(req) {
 
 	function fire(name, arg1, ...rest) {
 
-		if (name == 'done')
+		if (name == 'done') {
+			clearTimeout(progress_watch)
+			stop_slow_watch()
 			fire(arg1, ...rest)
+		}
 
 		if (req.dispatchEvent(custom_event(name, arg1, ...rest))) {
 			if (name == 'fail' && arg1)

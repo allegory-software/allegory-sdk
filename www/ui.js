@@ -57,6 +57,7 @@ CONTENT
   SHADOW        ui.shadow  ui.shadow_def  ui.set_shadow  ui.reset_shadow
   TOOLTIP BB    ui.bb_tooltip
   POINTER TOOLTIP ui.pointer_tooltip
+  TOASTER       ui.toast  ui.toaster
   POLYLINE      ui.polyline
   DOTS          ui.bg_dots
 
@@ -182,7 +183,6 @@ INTEGRATION
 
 
 NYI
-	toaster         side  align  timeout  spacing
 	checklist
 	action-band
 	dialog
@@ -688,6 +688,7 @@ ui.color_def('light', 'bg3'   , 'readonly',   0, 0.00, 0.85)
 ui.color_def('light', 'alt'   , 'normal'  ,   0, 0.00, 0.98) // grid cell alternate
 ui.color_def('light', 'alt'   , 'readonly',   0, 0.00, 0.94)
 ui.color_def('light', 'smoke' , 'normal'  ,   0, 0.00, 1.00, 0.80)
+ui.color_def('light', 'progress', 'normal',  120, 0.59, 0.45)
 ui.color_def('light', 'input' , 'normal'  ,   0, 0.00, 0.98)
 ui.color_def('light', 'input' , 'focused' ,   0, 0.00, 1.00)
 ui.color_def('light', 'input' , 'hover'   ,   0, 0.00, 0.94)
@@ -711,6 +712,7 @@ ui.color_def('dark' , 'bg3'   , 'readonly', 216, 0.15, 0.25)
 ui.color_def('dark' , 'alt'   , 'normal'  , 260, 0.28, 0.13)
 ui.color_def('dark' , 'alt'   , 'readonly', 260, 0.12, 0.14)
 ui.color_def('dark' , 'smoke' , 'normal'  ,   0, 0.00, 0.00, 0.70)
+ui.color_def('dark' , 'progress', 'normal',  120, 0.59, 0.45)
 ui.color_def('dark' , 'input' , 'normal'  , 216, 0.28, 0.17)
 ui.color_def('dark' , 'input' , 'focused' , 216, 0.28, 0.08)
 ui.color_def('dark' , 'input' , 'hover'   , 216, 0.28, 0.21)
@@ -5564,6 +5566,70 @@ ui.pointer_tooltip = function(text, delay) {
 	ui.end_popup()
 }
 
+//// TOASTER -----------------------------------------------------------------
+
+/*
+
+	ui.toast   (text, kind='error')  add a message; kind: 'error', 'warn', 'info'
+	ui.toaster ()                    show the messages; call it on every frame
+
+	Messages are stacked at the bottom-right of the screen. Each message is
+	removed after 3 to 10 seconds depending on its length, unless the user
+	clicks it, in which case only its close button removes it.
+
+*/
+
+let toasts = [] // [{id, text, kind, expire_time}]; expire_time null: clicked
+let toast_id_n = 0 // last message number, for message ids
+let toast_after = timer(animate) // frame for the earliest expiry
+
+ui.toast = function(text, kind) {
+	toasts.push({
+		id: 'toast.' + ++toast_id_n,
+		text: text,
+		kind: kind ?? 'error',
+		expire_time: clock() + clamp(text.length * .07, 3, 10),
+	})
+	animate()
+}
+
+ui.toaster = function() {
+	let t = clock()
+	let next_expire_time = 1/0
+	let j = 0
+	for (let toast of toasts) {
+		if (ui.button_clicked(toast.id+'.close'))
+			continue
+		if (toast.expire_time != null && t >= toast.expire_time)
+			continue
+		if (ui.click && ui.hovers(toast.id))
+			toast.expire_time = null
+		if (toast.expire_time != null)
+			next_expire_time = min(next_expire_time, toast.expire_time)
+		toasts[j++] = toast
+	}
+	toasts.length = j
+	toast_after(next_expire_time < 1/0 ? next_expire_time - t : null)
+	if (!j)
+		return
+	ui.m(ui.sp2())
+	ui.popup('', 'tooltip', 'screen', 'it', 'c')
+		ui.v(0, ui.sp())
+		for (let toast of toasts) {
+			ui.stack(toast.id)
+				ui.shadow('tooltip')
+				ui.bb(toast.kind, null, 1, 'light', null, ui.sp1())
+				ui.p(ui.sp2())
+				ui.h(1, ui.sp())
+					ui.text_wrapped(toast.id+'.text', toast.text, 1, 'l', 'c', ui.em(30))
+					ui.bare_button(toast.id+'.close', 'x', null, 0, 'r', 't')
+				ui.end_h()
+			ui.end_stack()
+		}
+		ui.end_v()
+	ui.end_popup()
+}
+
 //// BOX SHADOW --------------------------------------------------------------
 
 /*
@@ -6525,10 +6591,12 @@ function create_word_wrapper() {
 			i1 = i2
 		}
 		ww.min_w = 0
+		ww.line_w = (words.length - 1) * sp_w // width of the text on one line
 		for (let s of words) {
 			let m = measure_text(s)
 			widths.push(m.width)
 			ww.min_w = max(ww.min_w, m.width)
+			ww.line_w += m.width
 		}
 	}
 
@@ -6604,7 +6672,7 @@ measure[CMD_TEXT] = function(a, i, axis) {
 			let w = a[i+0]
 			let max_w = a[i+TEXT_W]
 			if (w == -1)
-				w = ww.min_w
+				w = max_w != -1 ? ceil(ww.line_w) : ww.min_w
 			if (max_w != -1)
 				w = min(max_w, w)
 			a[i+2] = w // min_w = w
@@ -6658,7 +6726,7 @@ measure[CMD_TEXT] = function(a, i, axis) {
 		if (h == -1)
 			h = ww.h
 		a[i+3] = h // min_h = h
-		a[i+TEXT_H] = ww.h
+		a[i+TEXT_H] = ww.h + spacings(a, i, 1)
 	}
 	a[i+2+axis] += spacings(a, i, axis)
 	let w = a[i+2+axis]
@@ -6671,8 +6739,12 @@ position[CMD_TEXT] = function(a, i, axis, sx, sw) {
 		if (flags & TEXT_WRAP_WORD) {
 			read_text_args(a, i, flags)
 			let ww = a[i+TEXT_S]
-			ww.wrap(sw, cur_line_gap * cur_font_size)
-			a[i+2] = ww.w
+			let max_w = a[i+TEXT_W]
+			let wrap_w = sw - spacings(a, i, 0)
+			if (max_w != -1)
+				wrap_w = min(wrap_w, max_w)
+			ww.wrap(wrap_w, cur_line_gap * cur_font_size)
+			a[i+2] = ww.w + spacings(a, i, 0)
 		} else {
 			a[i+2] = a[i+TEXT_W] // we're positioning text_w, not w!
 		}
@@ -9305,10 +9377,16 @@ ui.error_label = function(for_id, mode, fr, align, valign, results) {
 	ui.end_v()
 }
 
-ui.error_popup = function(id, anchor_i) {
+ui.error_popup = function(id, anchor_i, dropdown_id) {
+	let side = 'b'
+	// keep off the open picker, which is placed below the anchor when there's room.
+	if (dropdown_id != null && ui.dropdown_open(dropdown_id)) {
+		let picker_side = ui.state_of(dropdown_id+'.popup', 'side')
+		side = picker_side == POPUP_SIDE_TOP ? 'b' : 't'
+	}
 	ui.mv(ui.sp())
 	ui.p(ui.sp2(), ui.sp())
-	ui.popup(id, 'tooltip', anchor_i, 'b', '[', 'change_side constrain')
+	ui.popup(id, 'tooltip', anchor_i, side, '[', 'change_side constrain')
 	ui.bb_tooltip('bg1', null, 'intense', 'focused', ui.sp05())
 }
 
@@ -12222,7 +12300,7 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 		let status_id = id+'.status'
 		if (has_error && (opt.errors ?? 'tooltip') == 'tooltip'
 			&& (ui.focus_inside(focus_id) || hovers(status_id))) {
-			ui.error_popup(id+'.error', box_i)
+			ui.error_popup(id+'.error', box_i, id)
 				ui.error_label(id, opt.error_mode ?? 'all_errors')
 			ui.end_popup()
 		}

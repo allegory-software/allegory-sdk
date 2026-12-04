@@ -73,7 +73,7 @@ ui.login_window = function() {
 				ui.pb(ui.sp2())
 				ui.text_wrapped('login_hint',
 					"Same for new and returning users: we'll find your "+
-					"account or create one.", 0, '[', 't', 1/0)
+					"account or create one.", 0, '[', 't')
 				ui.mt(ui.sp2())
 				ui.default_button('login_send_button')
 				if (ui.primary_button('login_send_button', 'mail-fast',

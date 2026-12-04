@@ -202,7 +202,7 @@ function make_help_lines(horiz) {
 		horiz
 			? '\u2193 on last row: Add row'
 			: '\u2192 on last row: Add row',
-		'Ctrl+Insert: Insert a copy of the focused row',
+		'Insert, Ctrl+Insert: Insert a copy of the focused row',
 		'Shift+Delete: Delete/undelete selected rows',
 		'',
 		'Copy & Paste',
@@ -403,6 +403,21 @@ function init(id, e) {
 		return true
 	}
 
+	// -> true if the row has an editable visible cell and every editable
+	// visible cell is selected and null.
+	function is_empty_selected_row(ri) {
+		let has_editable = false
+		for (let field of e.visible_fields) {
+			let fi = field.fi
+			if (!e.can_change_val(ri, fi))
+				continue
+			if (!e.is_cell_selected(ri, fi) || e.cell_input_val(ri, fi) != null)
+				return false
+			has_editable = true
+		}
+		return has_editable
+	}
+
 	// upload the picked files into field's column: see e.upload_files().
 	function upload_files(field) {
 		let ri = e.focused_ri
@@ -420,9 +435,11 @@ function init(id, e) {
 		let has_removed = false // a selected row marked for deletion
 		let can_clear = false // a selected cell can be changed
 		let can_revert = false // a selected cell has an edit
+		let has_blank_new = false // a selected new row holds no edited values
 		e.each_selected_row(ri => {
 			can_remove ||= e.can_remove_row(ri)
 			has_removed ||= e.is_removed(ri)
+			has_blank_new ||= e.is_blank_new_row(ri)
 			if (!e.is_picker && (!can_clear || !can_revert)) {
 				for (let field of e.visible_fields) {
 					if (!e.is_cell_selected(ri, field.fi))
@@ -527,7 +544,8 @@ function init(id, e) {
 				{id: 'select_all', label: 'Select all', icon: 'select-all',
 					disabled: !e.visible_n},
 				{id: 'revert_selected', label: 'Revert selected cells',
-					icon: 'arrow-back-up', disabled: !can_revert},
+					icon: 'arrow-back-up',
+					disabled: !can_revert && !has_removed && !has_blank_new},
 				{id: 'set_null', label: 'Set selected cells to null',
 					icon: 'eraser', disabled: !can_clear},
 				null)
@@ -638,7 +656,7 @@ function init(id, e) {
 				e.select_all_cells()
 				break
 			case 'revert_selected':
-				e.revert_selected_cells()
+				e.revert_selected_cells({input: e, refocus: true})
 				break
 			case 'set_null':
 				e.set_null_selected_cells({input: e})
@@ -1006,7 +1024,7 @@ function init(id, e) {
 							'copy-plus', S('copy', 'Copy'),
 							null, null, null, null,
 							!(e.can_add_rows && e.rowset_can_add_rows),
-							'Ctrl+Shift+Insert') || copy
+							'Insert') || copy
 						ui.box(1)
 						ui.default_button(row_form_id+'.save')
 						ui.cancel_button(row_form_id+'.cancel')
@@ -2024,11 +2042,14 @@ function init(id, e) {
 				ui.grid_cell_dot(dot_state)
 			if (full_width)
 				ui.end_stack()
-			if (!build_stage && focused && row_focused && field_focused) {
+			if (
+				!build_stage && (focused || is_editor_focused())
+				&& row_focused && field_focused
+			) {
 				let cell_errors = e.cell_errors[field.fi]?.[ri]
 				let row_errors = e.row_errors[ri]
 				if (cell_errors || row_errors) {
-					ui.error_popup(id+'.error', cell_i)
+					ui.error_popup(id+'.error', cell_i, editor_id)
 						if (cell_errors)
 							ui.error_label(null, 'all_errors', 0, null, null, cell_errors)
 						if (row_errors)
@@ -2733,11 +2754,11 @@ function init(id, e) {
 				return false
 		}
 
-		// Shift+Insert: insert row. Ctrl+Insert: insert a copy of the row.
-		if (keydown('insert') && (shift || ctrl)) {
+		// Shift+Insert: insert row. Insert, Ctrl+Insert: insert a copy of the row.
+		if (keydown('insert')) {
 			let vals = null // add an empty row
 
-			if (ctrl && ri != null) // copy the row without its primary key
+			if (!shift && ri != null) // copy the row without its primary key
 				vals = e.copy_row_vals(ri)
 
 			if (e.insert_rows([vals], ri, {input: e, focus_it: true}).length)
@@ -2760,7 +2781,15 @@ function init(id, e) {
 					if (delete_rows(selected_ris()))
 						return false
 				} else {
+					// rows emptied by this press are removed on the next press.
+					let empty_ris = [] // fully selected rows with no values
+					e.each_selected_row(ri => {
+						if (is_empty_selected_row(ri))
+							empty_ris.push(ri)
+					})
 					e.set_null_selected_cells({input: e})
+					if (empty_ris.length)
+						delete_rows(empty_ris)
 					return false
 				}
 			}
@@ -2781,7 +2810,7 @@ function init(id, e) {
 		}
 
 		if (!e.editing && !e.is_picker && keydown('ctrl z')) {
-			e.revert_selected_cells()
+			e.revert_selected_cells({input: e, refocus: true})
 			return false
 		}
 
@@ -3053,6 +3082,19 @@ function init(id, e) {
 				}
 				if (opt.resizable)
 					ui.resizer(resizer_id, null, opt.max_w, opt.max_h)
+				// request progress bar over the top of the cells.
+				let progress_p = e.request_progress()
+				if (progress_p !== undefined) {
+					let bar_fr = progress_p ?? .25 // size unknown: fixed width
+					ui.min_h(4)
+					ui.h(1, 0, 's', 't')
+						ui.stack('', bar_fr)
+							ui.bb('progress')
+						ui.end_stack()
+						ui.stack('', 1 - bar_fr)
+						ui.end_stack()
+					ui.end_h()
+				}
 			ui.end_stack()
 
 			ui.end_focus_group()
@@ -3062,9 +3104,20 @@ function init(id, e) {
 		ui.end_hv()
 		ui.end_v()
 
-		/// smoke screen: a failed request or rows that need a reload
+		/// smoke screen: a slow or failed request or rows that need a reload
 
-		if (e.load_error || e.needs_reload) {
+		if (e.request_is_slow()) {
+			ui.stack(id+'.slow_smoke', 1, 's', 's')
+				ui.bb('smoke')
+				ui.v(0, ui.sp2(), 'c', 'c')
+					ui.text('', S('might_be_offline', 'I think we might be offline.'),
+						0, 'c', 'c', null, 'line')
+					if (ui.button(id+'.abort_request', 'wifi-off',
+							S('cancel', 'Cancel'), 0, 'c'))
+						e.abort_request()
+				ui.end_v()
+			ui.end_stack()
+		} else if (e.load_error || e.needs_reload) {
 			let smoke_id = id+'.smoke'
 			if (ui.clicked(smoke_id))
 				e.reload()

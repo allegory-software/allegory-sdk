@@ -6,6 +6,11 @@ listen('ajax_error', function(...args) {
 		user.signed_in = false
 		animate()
 	}
+	toast(message, 'error')
+})
+
+listen('ajax_notify', function(message, kind) {
+	toast(message, kind)
 })
 
 let profile_menu_items = [ // [{id, label}]
@@ -366,4 +371,5 @@ main = function() {
 	set_screen_theme(saved_state.globals?.theme)
 	dock('app_dock', {tabs: []}, app_dock_tab, app_dock_tab_opt)
 	impersonate_modal('table_user')
+	toaster()
 }

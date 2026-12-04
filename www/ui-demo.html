@@ -1829,6 +1829,25 @@ ui.end_sb()
 }
 
 {
+demos.toaster = function() {
+ui.m(ui.sp2())
+ui.h(1, ui.sp2(), 's', 't')
+	if (ui.button('toast_error_btn', 'alert-circle', 'Error'))
+		ui.toast('Could not save the row: the server is not responding.', 'error')
+	if (ui.button('toast_warn_btn', 'alert-triangle', 'Warning'))
+		ui.toast('Unsaved changes.', 'warn')
+	if (ui.button('toast_info_btn', 'info-circle', 'Info'))
+		ui.toast('Saved.', 'info')
+	if (ui.button('toast_long_btn', 'text-wrap', 'Long'))
+		ui.toast('The import finished with errors: 3 rows were skipped because'
+			+ ' their keys already exist, and 2 rows were skipped because a required'
+			+ ' column was empty. Fix the source file and import it again.', 'error')
+ui.end_h()
+ui.toaster()
+}
+}
+
+{
 demos.scrollbox = function() {
 
 ui.v(0, 30, 'c', 'c')

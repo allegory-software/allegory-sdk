@@ -3557,12 +3557,20 @@ ui.nav = function(id, opt) {
 		}
 	}
 
-	// Revert selected edited cells. Revert only visible fields, even in
-	// row-select mode.
-	e.revert_selected_cells = function() {
+	// Undelete selected rows marked for deletion, remove selected blank new
+	// rows with remove_rows(), and revert selected edited cells of the other
+	// rows. Revert only visible fields, even in row-select mode.
+	e.revert_selected_cells = function(ev) {
 		e.exit_edit()
+		let blank_ris = [] // new rows with no values in their edits
 		let moved_ris = [] // rows whose pos or parent_id was reverted
 		e.each_selected_row(ri => {
+			// a new row marked for deletion while its save is pending is only
+			// undeleted below, not removed again.
+			if (!e.is_removed(ri) && e.is_blank_new_row(ri)) {
+				blank_ris.push(ri)
+				return
+			}
 			let is_reverted = false
 			let is_moved = false
 			for (let field of e.visible_fields) {
@@ -3584,6 +3592,9 @@ ui.nav = function(id, opt) {
 			update_row_places(moved_ris)
 			update_tree_and_visible_ris()
 		}
+		e.undelete_selected_rows(ev)
+		if (blank_ris.length)
+			e.remove_rows(blank_ris, 'delete', ev)
 	}
 
 	/// clipboard -------------------------------------------------------------
@@ -3799,15 +3810,30 @@ ui.nav = function(id, opt) {
 
 	// put a single file into the file cell of every row of selected_data_ris(ri),
 	// like paste_cells() pastes one row. put more files each into the file cell
-	// of the next row of selected_data_ris(ri) that the user may change, and
-	// insert a row for each remaining file after the last row of
-	// selected_data_ris(ri), with that row's values copied.
+	// of the next row that the user may change among ri and the visible rows
+	// below it with the same parent, and insert a row for each remaining file
+	// after the last of those rows, with that row's values copied.
 	e.upload_files = function(ri, fi, files) {
-		let ris = selected_data_ris(ri)
-		if (files.length == 1 && ris.length > 1) {
-			set_file_cells(ris, fi, files[0])
-			ui.animate()
-			return
+		let ris
+		if (files.length == 1) {
+			ris = selected_data_ris(ri)
+			if (ris.length > 1) {
+				set_file_cells(ris, fi, files[0])
+				ui.animate()
+				return
+			}
+		} else {
+			ris = [] // ri and the visible rows below it with the same parent
+			if (ri != null) {
+				let depth = e.depth[ri]
+				for (let vri = e.visible_i[ri]; vri < e.visible_n; vri++) {
+					let sibling_ri = e.visible_ris[vri]
+					if (e.depth[sibling_ri] < depth)
+						break
+					if (e.depth[sibling_ri] == depth)
+						ris.push(sibling_ri)
+				}
+			}
 		}
 		let file_i = 0
 		for (let ri of ris) {
@@ -4009,6 +4035,16 @@ ui.nav = function(id, opt) {
 				if (e.cell_errors[fi]?.[ri])
 					return true
 		return false
+	}
+
+	// -> true if the row is new and none of its edited cells holds a value.
+	e.is_blank_new_row = function(ri) {
+		if (!(e.row_flags[ri] & ROW_NEW))
+			return false
+		for (let fi = 0; fi < e.all_fields.length; fi++)
+			if (cell_bit(e.modified_mask, ri, fi) && e.input_vals[fi][ri] != null)
+				return false
+		return true
 	}
 
 	/// cell state ------------------------------------------------------------
@@ -5032,7 +5068,9 @@ ui.nav = function(id, opt) {
 			url: rowset_url(),
 			upload: upload,
 			is_children: !!is_children,
-			done: function(status, res) {
+			progress: ui.animate,
+			slow: ui.animate,
+			done: function(status, res, failtype) {
 				// Ignore a request canceled by load() or free().
 				if (this != active_req)
 					return
@@ -5040,10 +5078,13 @@ ui.nav = function(id, opt) {
 				let exec = this.upload.exec
 				let is_read = exec == 'load' || exec == 'load_changed_rows'
 				let is_rowset_read = is_read && !this.is_children
+				// an aborted request has no error message: the grid shows the load
+				// error with a reload prompt, so give it one.
 				if (status == 'success')
 					on_success(res)
 				else if (is_rowset_read)
-					e.load_error = res
+					e.load_error = failtype == 'abort'
+						? S('canceled', 'Canceled.') : res
 				if (!is_read) {
 					// failed save: the server may have saved it anyway. fetch the
 					// changes before the next save.
@@ -5155,6 +5196,20 @@ ui.nav = function(id, opt) {
 
 	e.has_pending_request = function() {
 		return active_req != null
+	}
+
+	// -> fraction, null: size unknown, undefined: no request or none to show.
+	e.request_progress = function() {
+		return active_req?.progress_p
+	}
+
+	e.request_is_slow = function() {
+		return !!active_req?.is_slow
+	}
+
+	// abort the pending request: it finishes as a failed request.
+	e.abort_request = function() {
+		active_req.abort()
 	}
 
 	/// merging ---------------------------------------------------------------
