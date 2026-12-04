@@ -1832,9 +1832,6 @@ function init(id, e) {
 		if (editing) {
 			bg = 'input'
 			bgs = 'focused'
-		} else if (cell_invalid) {
-			bg = 'item'
-			bgs = grid_focused && cell_focused ? 'item-error item-focused' : 'item-error'
 		} else if (cell_focused) {
 			bg = 'item'
 			if (selected)
@@ -1872,6 +1869,8 @@ function init(id, e) {
 		let fg
 		if (build_stage == 'col_group')
 			fg = 'faint'
+		else if (cell_invalid)
+			fg = 'error-text'
 		else if (is_null || is_empty || disabled)
 			fg = 'label'
 		else if (field.text_color)
@@ -1882,8 +1881,8 @@ function init(id, e) {
 		CS.input_val = input_val
 		CS.bg = bg
 		CS.bgs = bgs
-		CS.dot_state = is_new
-			? (modified ? 'new modified' : 'new')
+		CS.dot_state = cell_invalid ? 'item-error'
+			: is_new ? (modified ? 'new modified' : 'new')
 			: modified ? 'modified' : null
 		CS.fg = fg
 		CS.editing = editing

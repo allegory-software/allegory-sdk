@@ -747,7 +747,6 @@ ui.color_def('light', 'item', 'item-focused item-selected focused' , 139 / 239 *
 ui.color_def('light', 'item', 'item-selected focused !item-focused',
 	139 / 239 * 360, 150 / 240, 217 / 240)
 ui.color_def('light', 'item', 'item-error'                         ,   0, 0.54, 0.43)
-ui.color_def('light', 'item', 'item-error item-focused'            ,   0, 1.00, 0.60)
 
 ui.color_def('light', 'item', 'readonly'                           ,   0, 0.00, 0.93)
 // must come after the plain readonly rule above, which would override it.
@@ -758,7 +757,6 @@ ui.color_def('*'    , 'row' , 'item-focused'                       , 'bg')
 ui.color_def('*'    , 'row' , 'item-focused readonly'              , 'bg', 'readonly')
 ui.color_def('light', 'row' , 'item-focused focused'               , 139 / 239 * 360, 150 / 240, 231 / 240)
 ui.color_def('light', 'row' , 'item-focused focused readonly'      , 139 / 239 * 360, 0.35, 231 / 240)
-ui.color_def('light', 'row' , 'item-error item-focused'            ,   0, 1.00, 0.60)
 
 ui.color_def('dark' , 'item', 'item-focused'                       , 195, 0.06, 0.12)
 ui.color_def('dark' , 'item', 'item-selected'                      ,   0, 0.00, 0.20)
@@ -770,11 +768,9 @@ ui.color_def('dark' , 'item', 'item-selected focused !item-focused',
 ui.color_def('dark' , 'item', 'item-selected focused readonly !item-focused',
 	211, 0.35, 0.19)
 ui.color_def('dark' , 'item', 'item-error'                         ,   0, 0.54, 0.43)
-ui.color_def('dark' , 'item', 'item-error item-focused'            ,   0, 1.00, 0.60)
 
 ui.color_def('dark' , 'row' , 'item-focused focused'               , 212, 0.61, 0.13)
 ui.color_def('dark' , 'row' , 'item-focused focused readonly'      , 212, 0.35, 0.13)
-ui.color_def('dark' , 'row' , 'item-error item-focused'            ,   0, 1.00, 0.60)
 
 // toggle, checkbox, radio, slider, enum_toggle
 ui.color_def('*'    , 'toggle', '*'                     , 'bg2')
