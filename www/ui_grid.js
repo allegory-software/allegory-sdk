@@ -400,16 +400,17 @@ function init(id, e) {
 		return true
 	}
 
-	// insert a row for each picked image file after the focused row, with the
-	// picked image in field's column.
-	function insert_image_rows(field) {
-		ui.pick_images(true, field.thumbnail_size, field.max_image_size,
-				function(img) {
-			let ris = e.insert_rows([null], e.focused_ri,
-				{input: e, focus_it: true, after: true})
-			if (ris.length)
-				e.set_cell_val(ris[0], field.fi, img, {input: e})
-			ui.animate()
+	// insert a row for each picked file after the focused row, with the
+	// picked file in field's column.
+	function insert_file_rows(field) {
+		ui.pick_files(true, field.accept, function(file) {
+			field.value_from_file(file).then(function(v) {
+				let ris = e.insert_rows([null], e.focused_ri,
+					{input: e, focus_it: true, after: true})
+				if (ris.length)
+					e.set_cell_val(ris[0], field.fi, v, {input: e})
+				ui.animate()
+			})
 		})
 	}
 
@@ -469,9 +470,11 @@ function init(id, e) {
 						icon: 'layers-off'})
 				items.push(null)
 
-				if (menu_field.type == 'image' && !e.is_picker)
-					items.push({id: 'insert_image_rows',
-						label: 'Insert rows from images', icon: 'photo-plus',
+				if (menu_field.has_file && !e.is_picker)
+					items.push({id: 'insert_file_rows',
+						label: menu_field.type == 'image'
+							? 'Insert rows from images' : 'Insert rows from files',
+						icon: 'file-plus',
 						disabled: !(e.can_add_rows && e.rowset_can_add_rows)},
 						null)
 
@@ -553,9 +556,11 @@ function init(id, e) {
 					{id: 'insert_row_below', label: 'Insert row below',
 						icon: 'row-insert-bottom',
 						disabled: !(e.can_add_rows && e.rowset_can_add_rows)})
-				if (field && field.type == 'image')
-					items.push({id: 'insert_image_rows',
-						label: 'Insert rows from images', icon: 'photo-plus',
+				if (field && field.has_file)
+					items.push({id: 'insert_file_rows',
+						label: field.type == 'image'
+							? 'Insert rows from images' : 'Insert rows from files',
+						icon: 'file-plus',
 						disabled: !(e.can_add_rows && e.rowset_can_add_rows)})
 				items.push(
 					{id: 'delete_rows', label: 'Delete selected rows',
@@ -646,8 +651,8 @@ function init(id, e) {
 				e.insert_rows([null], ri,
 					{input: e, focus_it: true, after: true})
 				break
-			case 'insert_image_rows':
-				insert_image_rows(menu_field || field)
+			case 'insert_file_rows':
+				insert_file_rows(menu_field || field)
 				break
 			case 'delete_rows':
 				delete_rows(selected_ris())
@@ -2776,7 +2781,7 @@ function init(id, e) {
 		if (e.is_picker && has_input)
 			s.interaction_value = e.focused_ri
 
-		// disabled: the file open dialog of an image input unfocuses the window,
+		// disabled: the file open dialog of a file input unfocuses the window,
 		// and exiting the edit would remove the input before the file is picked.
 		//if (!ui.window_focused() || ui.window_focusing)
 		//	e.exit_edit()

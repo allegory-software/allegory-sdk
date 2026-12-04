@@ -3647,7 +3647,8 @@ ui.nav = function(id, opt) {
 			&& cols[0].type == 'image'
 		let image_v = is_single_image ? rows[0][1][cols[0].name] : null
 		if (image_v != null) {
-			ui.copy_image(e.load_image_file(image_v), data)
+			let image_field = fields[vfi0 + cols[0].offset]
+			ui.copy_image(e.load_file(image_field, image_v), data)
 			return
 		}
 
@@ -3739,12 +3740,12 @@ ui.nav = function(id, opt) {
 		return rows
 	}
 
-	// paste an image file into the image cell at ri, or of every selected row,
+	// paste a file into the file cell at ri, or of every selected row,
 	// like paste_cells() pastes one row. the cells get a pending value now, which
-	// is invalid so the rows are not saved, and the image when it is ready, if
-	// they still have that value: freeing a row, reloading, reverting, editing
-	// the cell or pasting into it again while the image decodes replaces it.
-	function paste_image_file(ri, fi, file) {
+	// is invalid so the rows are not saved, and the file's value when it is
+	// ready, if they still have that value: freeing a row, reloading, reverting,
+	// editing the cell or pasting into it again while the file is read replaces it.
+	function paste_file(ri, fi, file) {
 		let field = e.all_fields[fi]
 		let ris = []
 		e.each_selected_row(ri => {
@@ -3754,22 +3755,20 @@ ui.nav = function(id, opt) {
 		if (ris.length <= 1)
 			ris = [ri]
 		let ev = {input: e}
-		let pending_v = {name: file.name} // image value until the image is ready
+		let pending_v = {name: file.name} // file value until the file is read
 		let pending_ris = [] // rows that got pending_v
 		for (let ri of ris)
 			if (set_cell_val_only(ri, fi, pending_v, ev)) {
 				e.validate_row(ri)
 				pending_ris.push(ri)
 			}
-		let image_promise = ui.image_from_file(file, field.thumbnail_size,
-			field.max_image_size)
-		image_promise.then(function(img) {
+		field.value_from_file(file).then(function(v) {
 			if (!e.ready)
 				return
 			for (let ri of pending_ris) {
 				if (e.cell_input_val(ri, fi) !== pending_v)
 					continue
-				if (set_cell_val_only(ri, fi, img, ev))
+				if (set_cell_val_only(ri, fi, v, ev))
 					e.validate_row(ri)
 			}
 			ui.animate()
@@ -3799,9 +3798,10 @@ ui.nav = function(id, opt) {
 		let vri0 = e.visible_i[ri]
 		if (vri0 == NONE)
 			return
-		if (!is_grid_cells && field.type == 'image' && clipboard_files?.length) {
+		let file = field.has_file && field.accepted_file(clipboard_files)
+		if (!is_grid_cells && file) {
 			e.exit_edit()
-			paste_image_file(ri, field.fi, clipboard_files[0])
+			paste_file(ri, field.fi, file)
 			return
 		}
 		if (!is_grid_cells && (!isstr(text) || !text))
@@ -5028,18 +5028,18 @@ ui.nav = function(id, opt) {
 		})
 	}
 
-	/// image files -----------------------------------------------------------
+	/// files -----------------------------------------------------------------
 
-	// -> Promise(data URL): the full image of an image value. A saved image's
-	// file is loaded from the server and not kept in the image value: a file in
-	// an image value is uploaded when the row is saved.
+	// -> Promise(data URL): the file of field's value v. A saved file is
+	// loaded from the server and not kept in the value: a file in a value is
+	// uploaded when the row is saved.
 	// This request is not the live request: it changes no rows.
-	e.load_image_file = function(v) {
+	e.load_file = function(field, v) {
 		if (v.file)
 			return Promise.resolve(v.file)
 		return new Promise(function(resolve, reject) {
 			ajax({
-				url: href('/rowset.file/' + encodeURIComponent(v.file_name)),
+				url: field.file_url(v),
 				response_type: 'blob',
 				success: function(blob) {
 					let reader = new FileReader()

@@ -1268,22 +1268,94 @@ ui.add_validation_rule({
 		'{0} must be #rrggbb', e.label),
 })
 
+//// FILE --------------------------------------------------------------------
+
+// file vals are {mime, name, time}, plus file_name once saved, and file while
+// picked: see file.value_from_file(), file.file_url().
+let file = {
+	control: 'file_input', builds_text: false, has_file: true,
+}
+field_types.file = file
+
+// -> Promise(v): the value of a picked or pasted file.
+file.value_from_file = function(f) {
+	return ui.file_data_url(f).then(file_url => ({
+		file: file_url,
+		mime: f.type,
+		name: f.name,
+		time: f.lastModified / 1000,
+	}))
+}
+
+// -> the URL of a value's file: the file itself while picked, else the
+// uploaded file.
+file.file_url = function(v) {
+	return v.file ?? href('/rowset.file/' + encodeURIComponent(v.file_name))
+}
+
+// -> the first of files with a MIME type in this.accept, or nothing.
+file.accepted_file = function(files) {
+	if (!files)
+		return
+	let patterns = this.accept?.split(',')
+	for (let f of files) {
+		if (!patterns)
+			return f
+		for (let pattern of patterns) {
+			pattern = pattern.trim()
+			let is_match = pattern.endsWith('/*')
+				? f.type.startsWith(pattern.slice(0, -1))
+				: f.type == pattern
+			if (is_match)
+				return f
+		}
+	}
+}
+
+file.to_text = function(v) {
+	return v.name
+}
+
+ui.add_validation_rule({
+	name     : 'file',
+	applies  : (e) => e.type == 'file',
+	validate : (e, v) => isobj(v) && isstr(v.name) && isstr(v.mime),
+	error    : (e, v) => S('validation_file_error',
+		'{0} is not a file', e.label),
+	rule     : (e) => S('validation_file_rule',
+		'{0} must be a file', e.label),
+})
+
+file.clipboard_from_input = function(nav, ri, input_id) {
+	if (!ui.focused(input_id))
+		return
+	if (ui.keydown('ctrl c') && nav.cell_input_val(ri, this.fi) != null)
+		nav.copy_cells(null, ri, this.fi)
+	if (!ui.keydown('paste'))
+		return
+	// the file is set as the input's value, like a picked one, so that it
+	// is written to the input's row when it is ready.
+	let f = this.accepted_file(ui.clipboard_files)
+	if (!nav.clipboard_cells(ui.clipboard_text, ui.clipboard_data) && f)
+		this.value_from_file(f).then(v => ui.set_file_input_value(input_id, v))
+	else
+		nav.paste_cells(ui.clipboard_text, ui.clipboard_data, null, ri, this.fi)
+}
+
 //// IMAGE -------------------------------------------------------------------
 
-// image vals are {thumb, mime, w, h, time, name}, plus file_name once saved,
-// and file while picked: see ui.pick_images(), nav.load_image_file().
-let image = {
-	control: 'image_input', builds_text: false, thumbnail_size: 256, h: 10,
-	max_image_size: 2560,
-}
+// image vals are file vals plus {thumb, w, h}: see ui.image_from_file().
+let image = assign({}, file, {
+	thumbnail_size: 256, h: 10, max_image_size: 2560, accept: 'image/*',
+})
 field_types.image = image
 
 image.config_checks = {
 	max_image_size: v => check_integer(v, 1, 1/0),
 }
 
-image.to_text = function(v) {
-	return v.name
+image.value_from_file = function(f) {
+	return ui.image_from_file(f, this.thumbnail_size, this.max_image_size)
 }
 
 ui.add_validation_rule({
@@ -1295,23 +1367,6 @@ ui.add_validation_rule({
 	rule     : (e) => S('validation_image_rule',
 		'{0} must be an image', e.label),
 })
-
-image.clipboard_from_input = function(nav, ri, input_id) {
-	if (!ui.focused(input_id))
-		return
-	if (ui.keydown('ctrl c') && nav.cell_input_val(ri, this.fi) != null)
-		nav.copy_cells(null, ri, this.fi)
-	if (!ui.keydown('paste'))
-		return
-	// the image file is set as the input's value, like a picked one, so that it
-	// is written to the input's row when it is ready.
-	let files = ui.clipboard_files
-	if (!nav.clipboard_cells(ui.clipboard_text, ui.clipboard_data) && files?.length)
-		ui.image_from_file(files[0], this.thumbnail_size, this.max_image_size)
-			.then(img => ui.set_image_input_value(input_id, img))
-	else
-		nav.paste_cells(ui.clipboard_text, ui.clipboard_data, null, ri, this.fi)
-}
 
 //// PERCENT -----------------------------------------------------------------
 
@@ -1436,6 +1491,16 @@ color.build = function(v, opt) {
 			ui.bb(':' + v)
 		ui.end_stack()
 	ui.end_stack()
+}
+
+file.build = function(v, opt) {
+	if (!opt)
+		return this.to_text(v)
+	ui.h(0, ui.sp05())
+		ui.color(opt.fg)
+		ui.icon('', 'file', 0, opt.align, 'c')
+		this.build_text(this.to_text(v), opt)
+	ui.end_h()
 }
 
 image.build = function(v, opt) {

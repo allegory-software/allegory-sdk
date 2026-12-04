@@ -1344,7 +1344,7 @@ function apply_tooltip() {
 
 	ui.clipboard_text -> text read from the clipboard
 	ui.clipboard_data -> {type -> text} from the current paste event
-	ui.clipboard_files -> [file1, ...] image files from the current paste event
+	ui.clipboard_files -> [file1, ...] files from the current paste event
 
 	ui.capture_keys    ()     remove current keydown() and keyup() events
 	ui.capture_keydown (key, target=)  stop the browser from acting on a keydown
@@ -1452,8 +1452,7 @@ document.addEventListener('paste', function(ev) {
 	ui.clipboard_text = data['text/plain'] ?? ''
 	let files = []
 	for (let file of ev.clipboardData.files)
-		if (file.type.startsWith('image/'))
-			files.push(file)
+		files.push(file)
 	ui.clipboard_files = files
 	process_key('down', 'paste')
 	// because nobody is there to depress this key.
@@ -11257,22 +11256,29 @@ img.draw = function(a, i) {
 
 ui.box_widget('img', img)
 
-//// IMAGE INPUT -------------------------------------------------------------
+//// FILE INPUT --------------------------------------------------------------
 
-// ui.image_input (id, v=, field=, fr=1, align='s', valign='c', no_box=,
+// ui.file_input (id, v=, field=, fr=1, align='s', valign='c', no_box=,
 //   readonly=) -> v
 //
-// v is an image made by ui.pick_images() from the picked file.
+// v is made by field.value_from_file() from the picked file, and drawn by
+// field.build(). The upload and download buttons show on hover.
 //
-// ui.set_image_input_value (id, img)
+// ui.set_file_input_value (id, v)
 //
-// set img as the value of the image input id, as if it was picked.
+// set v as the value of the file input id, as if it was picked.
 
-// ui.pick_images (multiple, thumb_size, max_size, on_image(img))
+// ui.pick_files (multiple, accept, on_file(file))
+//
+// open the file dialog for files of the MIME types in accept, the same as
+// the accept attribute of <input type=file>, and call on_file() for each
+// picked file.
+
+// ui.file_data_url (file) -> Promise(data URL)
+
 // ui.image_from_file (file, thumb_size, max_size) -> Promise(img)
 //
-// open the file dialog and call on_image() with an image {file, thumb, mime,
-// w, h, time, name} for each picked file, or make that image from a file:
+// make an image {file, thumb, mime, w, h, time, name} from a file:
 //   file  : the image as a data URL: the picked file if it's a JPEG, PNG, WebP
 //           or GIF at most max_size pixels on its longest side, or else
 //           a JPEG made from it at most max_size pixels on its longest side
@@ -11283,8 +11289,8 @@ ui.box_widget('img', img)
 //   time  : the time the photo was taken, or the file's modified time
 //   name  : the picked file's name
 
-let image_file_input // hidden <input type=file> shared by all image pickers
-let on_image_file_picked // fn(file) made by the last pick_images() call
+let hidden_file_input // hidden <input type=file> shared by all file pickers
+let on_file_picked // fn(file) given to the last pick_files() call
 
 // MIME types of the files that are uploaded as they are.
 let kept_image_types = {
@@ -11316,6 +11322,7 @@ function file_data_url(file) {
 		reader.readAsDataURL(file)
 	})
 }
+ui.file_data_url = file_data_url
 
 // find the entry of a tag in a TIFF IFD.
 function tiff_ifd_entry(dv, ifd, tag, le) {
@@ -11402,23 +11409,22 @@ ui.image_from_file = function(file, thumb_size, max_size) {
 		})
 }
 
-function image_file_input_changed() {
+function hidden_file_input_changed() {
 	for (let file of this.files)
-		on_image_file_picked(file)
+		on_file_picked(file)
 	this.value = '' // so that picking the same file again fires change
 }
 
-ui.pick_images = function(multiple, thumb_size, max_size, on_image) {
-	if (!image_file_input) {
-		image_file_input = document.createElement('input')
-		image_file_input.setAttribute('type', 'file')
-		image_file_input.setAttribute('accept', 'image/*')
-		image_file_input.addEventListener('change', image_file_input_changed)
+ui.pick_files = function(multiple, accept, on_file) {
+	if (!hidden_file_input) {
+		hidden_file_input = document.createElement('input')
+		hidden_file_input.setAttribute('type', 'file')
+		hidden_file_input.addEventListener('change', hidden_file_input_changed)
 	}
-	image_file_input.multiple = multiple
-	on_image_file_picked = file =>
-		ui.image_from_file(file, thumb_size, max_size).then(on_image)
-	image_file_input.click()
+	hidden_file_input.multiple = multiple
+	hidden_file_input.accept = accept ?? ''
+	on_file_picked = on_file
+	hidden_file_input.click()
 }
 
 // ui.copy_image (data_url_promise, text)
@@ -11445,42 +11451,53 @@ ui.copy_image = function(data_url_promise, text) {
 	})])
 }
 
-ui.set_image_input_value = function(id, img) {
+ui.set_file_input_value = function(id, v) {
 	// like a text box's DOM handler: state_of() runs the update for
 	// the next frame now, so the value is not cleared before the
 	// frame reads it.
 	let s = ui.state_of(id)
 	if (!s)
 		return
-	set_interaction_value(id, s, img)
+	set_interaction_value(id, s, v)
 	animate()
 }
 
-function image_input_update(id, s) {
+function file_input_update(id, s) {
 	s.interaction_value = undefined
 	let interaction_value
+	if (ui.button_clicked(id+'.download')) {
+		let a = document.createElement('a')
+		a.href = s.field.file_url(s.input_value)
+		a.download = s.input_value.name
+		a.click()
+	}
 	if (s.readonly)
 		return
 	if (ui.button_clicked(id+'.upload'))
-		ui.pick_images(false, s.field.thumbnail_size, s.field.max_image_size,
-			img => ui.set_image_input_value(id, img))
+		ui.pick_files(false, s.field.accept, function(file) {
+			s.field.value_from_file(file).then(v => ui.set_file_input_value(id, v))
+		})
 	if (ui.focused(id) && ui.keydown('delete'))
 		interaction_value = null
 	set_interaction_value(id, s, interaction_value)
 }
 
-ui.image_input = function(id, value, field, fr, align, valign, no_box,
+// field.build() options of file inputs.
+let file_input_build_opt = {fg: null, align: 'center', full_width: false,
+	readonly: false}
+
+ui.file_input = function(id, value, field, fr, align, valign, no_box,
 	readonly) {
 	let s = ui.state(id)
-	field ??= input_field(id) ?? ui.create_field({type: 'image'})
+	field ??= input_field(id) ?? ui.create_field({type: 'file'})
 	readonly ??= field.readonly
 	s.readonly = readonly
-	s = ui.state(id, image_input_update)
+	s = ui.state(id, file_input_update)
 
 	value = set_value(id, s, value, field)
 
 	ui.focusable(id)
-	ui.default_min_h(no_box ? ui.input_h() : ui.em(10))
+	ui.default_min_h(no_box || field.h == null ? ui.input_h() : ui.em(field.h))
 	ui.stack(id, fr ?? 1, align ?? 's', valign ?? 'c')
 		if (!no_box) {
 			let state =
@@ -11489,16 +11506,21 @@ ui.image_input = function(id, value, field, fr, align, valign, no_box,
 			ui.shadow('input')
 			ui.bb('input', state, 1, 'intense', state)
 		}
-		let img_i = value?.thumb ? ui.img(value.thumb, 1, 'c', 'c') : null
-		if (!readonly) {
-			// the image's rect is known only after layout, so the button is
-			// anchored to it with a popup.
-			if (!no_box)
-				ui.m(ui.sp05())
-			let side  = no_box ? 'ic' : 'ib'
-			let align = no_box ? 'c'  : ']'
-			ui.popup(id+'.upload_popup', null, img_i, side, align)
-				ui.button(id+'.upload', 'photo-up', '', 0, null, null, 'smoke')
+		if (value != null) {
+			file_input_build_opt.readonly = readonly
+			field.build(value, file_input_build_opt)
+		}
+		let can_download = value?.file != null || value?.file_name != null
+		if (ui.hovers(id) && (!readonly || can_download)) {
+			// hovering the buttons keeps the input hovered.
+			ui.popup(id+'.popup', null, null, 'ic', 'c', 'hover_parent')
+				ui.h(0, ui.sp05())
+					if (!readonly)
+						ui.button(id+'.upload', 'upload', '', 0, null, null, 'smoke')
+					if (can_download)
+						ui.button(id+'.download', 'download', '', 0, null, null,
+							'smoke')
+				ui.end_h()
 			ui.end_popup()
 		}
 	ui.end_stack()
@@ -12075,8 +12097,8 @@ ui.build_input = function(id, value, opt, control, readonly) {
 	} else if (control == 'color_input') {
 		value = ui.color_input(id, value, this, null, null, null, opt.no_box,
 			readonly, opt.open)
-	} else if (control == 'image_input') {
-		value = ui.image_input(id, value, this, null, null, null, opt.no_box,
+	} else if (control == 'file_input') {
+		value = ui.file_input(id, value, this, null, null, null, opt.no_box,
 			readonly)
 	} else if (control == 'lookup_input') {
 		value = ui.lookup_input(id, value, this, null, null, null, opt.no_box,
