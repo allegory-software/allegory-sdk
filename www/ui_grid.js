@@ -256,6 +256,8 @@ function build_help(id, target_i, help_lines) {
 
 //// GRID --------------------------------------------------------------------
 
+const fill_handle_w = 6 // side of the selection's fill handle square
+
 function init(id, e) {
 
 	/// config ----------------------------------------------------------------
@@ -302,7 +304,8 @@ function init(id, e) {
 	// mouse state
 	let ps
 	let gcol_mover
-	let hit_zone // col_divider, header_divider, row_divider, col, gcol, cell
+	let hit_zone // col_divider, header_divider, row_divider, col, gcol, cell,
+		// fill_handle
 	let drag_op  // col_move, col_group, row_move
 	let hit_vri // index in visible_ris
 	let hit_vfi // index in visible_fields
@@ -1805,6 +1808,10 @@ function init(id, e) {
 	}
 	}
 
+	function has_fill_handle() {
+		return focused && !e.editing && !e.is_picker && e.sel_rect() != null
+	}
+
 	function cell_state(ri, field, vri, build_stage) {
 		let fi = field.fi
 		let input_val = e.cell_input_val(ri, fi)
@@ -2201,6 +2208,32 @@ function init(id, e) {
 				build_row_strike_line(vri * row_w, y0, row_w, cells_h)
 		}
 
+		// fill handle and the outline of the cells that the drag fills,
+		// over all cells.
+		if (!build_stage && has_fill_handle()) {
+			let [vri1, vri2, vfi1, vfi2] = e.sel_rect()
+			let [x1, y1] = cell_rect(vri1, vfi1)
+			if (hit_zone == 'fill_handle' && hit_vri != null) {
+				let [x2, y2, w2, h2] = cell_rect(hit_vri, vfi2)
+				ui.m(x1, y1, 0, 0)
+				ui.min_wh(x2 + w2 - x1, y2 + h2 - y1)
+				ui.stack('', 0, 'l', 't')
+					ui.border(1, 'marker', null, 0, 'dashes')
+				ui.end_stack()
+			}
+			let [x, y, w, h] = cell_rect(vri2, vfi2)
+			let fh_w = round(fill_handle_w * devicePixelRatio)
+			// the hit box is twice the square, to make the square easier to hit.
+			ui.m(x + w - fh_w, y + h - fh_w, 0, 0)
+			ui.min_wh(2 * fh_w, 2 * fh_w)
+			ui.stack(id+'.fill_handle', 0, 'l', 't')
+				ui.min_wh(fh_w, fh_w)
+				ui.stack('', 0, 'c', 'c')
+					ui.bb('toggle', 'item-selected', 1, 'light')
+				ui.end_stack()
+			ui.end_stack()
+		}
+
 	}
 
 	function on_cellview_frame(a, _i, x, y, w, h, vx, vy, vw, vh) {
@@ -2383,6 +2416,12 @@ function init(id, e) {
 		else if (drag_op == 'col_move')
 			ui.set_cursor('grabbing')
 
+		if (!hit_zone) {
+			ps = ui.drag_or_hit(id+'.fill_handle')
+			if (ps)
+				hit_zone = 'fill_handle'
+		}
+
 		// check hover/drag on cell view
 
 		if (!hit_zone) {
@@ -2468,6 +2507,25 @@ function init(id, e) {
 			if (ps.drop)
 				ui.save_state(id, 'row_w', e.row_w)
 			ui.set_cursor('col-resize')
+		} else if (hit_zone == 'fill_handle') {
+			if (ps.dragging && !ps.cancel && has_fill_handle()) {
+				let [, vri2, , vfi2] = e.sel_rect()
+				let fill_vri = vri2 // last row to fill
+				if (ps.moved) {
+					let s = ui.state(id+'.cells')
+					let mouse_vri = horiz
+						? floor((ui.my - s.y) / cell_h)
+						: floor((ui.mx - s.x) / row_w)
+					fill_vri = clamp(mouse_vri, vri2, e.visible_n - 1)
+					e.scroll_to_cell(fill_vri, vfi2)
+				}
+				if (ps.drop) {
+					e.fill_cells(fill_vri, {input: e})
+				} else {
+					hit_vri = fill_vri
+				}
+			}
+			ui.set_cursor('crosshair')
 		}
 
 		if (hit_zone == 'cell' && ps.drag) {
@@ -2519,6 +2577,13 @@ function init(id, e) {
 		if (ui.dblclicked(id+'.cells') && hit_zone == 'cell'
 			&& !clicked_indent && focused_field()?.has_editor)
 			e.enter_edit()
+
+		// fill down to the end of the last row's parent or group.
+		if (ui.dblclicked(id+'.fill_handle') && has_fill_handle()) {
+			let [, vri2] = e.sel_rect()
+			let to_vri = e.last_vri_in_parent(e.visible_ris[vri2])
+			e.fill_cells(to_vri, {input: e})
+		}
 
 		/// keyboard input -----------------------------------------------------
 

@@ -1428,6 +1428,32 @@ ui.nav = function(id, opt) {
 		return false
 	}
 
+	// -> [vri1, vri2, vfi1, vfi2]: the visible rows and fields of the selection
+	// rectangle, inclusive, or of the focused cell when the selection has no
+	// rectangle; null in row-select mode or with no focused cell. The array is
+	// reused.
+	let sel_rect_bounds = [0, 0, 0, 0] // [vri1, vri2, vfi1, vfi2]
+	e.sel_rect = function() {
+		if (!e.cell_select_mode)
+			return null
+		let has_rect = sel_anchor_ri != null
+		if (!has_rect && (e.focused_ri == null || e.focused_fi == null))
+			return null
+		let ri1 = has_rect ? sel_anchor_ri : e.focused_ri
+		let ri2 = has_rect ? sel_end_ri    : e.focused_ri
+		let fi1 = has_rect ? sel_anchor_fi : e.focused_fi
+		let fi2 = has_rect ? sel_end_fi    : e.focused_fi
+		let vri1 = e.visible_i[ri1]
+		let vri2 = e.visible_i[ri2]
+		let vfi1 = e.all_fields[fi1].vfi
+		let vfi2 = e.all_fields[fi2].vfi
+		sel_rect_bounds[0] = min(vri1, vri2)
+		sel_rect_bounds[1] = max(vri1, vri2)
+		sel_rect_bounds[2] = min(vfi1, vfi2)
+		sel_rect_bounds[3] = max(vfi1, vfi2)
+		return sel_rect_bounds
+	}
+
 	// call fn(ri) for each row with a selected cell, in display order.
 	// check only visible rows because hidden rows cannot be selected.
 	e.each_selected_row = function(fn) {
@@ -3513,6 +3539,24 @@ ui.nav = function(id, opt) {
 		})
 	}
 
+	// Copy the cells of the last row of e.sel_rect() into the visible rows
+	// after it, through to_vri, with set_cell_val().
+	e.fill_cells = function(to_vri, ev) {
+		e.exit_edit()
+		let [, vri2, vfi1, vfi2] = e.sel_rect()
+		let src_ri = e.visible_ris[vri2]
+		for (let vri = vri2 + 1; vri <= to_vri; vri++) {
+			let ri = e.visible_ris[vri]
+			for (let vfi = vfi1; vfi <= vfi2; vfi++) {
+				let field = e.visible_fields[vfi]
+				if (!is_rect_field(field))
+					continue
+				let v = e.cell_input_val(src_ri, field.fi)
+				e.set_cell_val(ri, field.fi, v, ev)
+			}
+		}
+	}
+
 	// Revert selected edited cells. Revert only visible fields, even in
 	// row-select mode.
 	e.revert_selected_cells = function() {
@@ -3938,6 +3982,19 @@ ui.nav = function(id, opt) {
 	e.is_collapsed = function(ri) { return !!(e.row_flags[ri] & ROW_COLLAPSED) }
 	e.has_children = function(ri) {
 		return e.desc_count[ri] > 0 || (e.is_tree && has_unloaded_children(ri))
+	}
+
+	// -> index in visible_ris of the last visible row under ri's parent or
+	// group, or of the last visible row when ri has none.
+	e.last_vri_in_parent = function(ri) {
+		let p = e.is_tree || e.is_grouped ? e.parent_ri[ri] : NONE
+		if (p == NONE)
+			return e.visible_n - 1
+		let i2 = e.tree_i[p] + e.desc_count[p] // last index of p's subtree
+		let vri = e.visible_i[ri]
+		while (vri + 1 < e.visible_n && e.tree_i[e.visible_ris[vri + 1]] <= i2)
+			vri++
+		return vri
 	}
 
 	// -> true if the row has an edited cell.
