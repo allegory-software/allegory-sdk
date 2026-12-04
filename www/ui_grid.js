@@ -2255,6 +2255,27 @@ function init(id, e) {
 			ui.end_stack()
 		}
 
+		// outline of the cells that get the files dragged over a file cell.
+		if (!build_stage && hit_cell && ui.dragging_files && !e.is_picker) {
+			let field = e.visible_fields[hit_vfi]
+			let file_n = field.has_file
+				? field.accepted_files(ui.dragging_files).length : 0
+			if (file_n) {
+				let [file_ris] = e.upload_ris(e.visible_ris[hit_vri], field.fi, file_n)
+				for (let ri of file_ris) {
+					let vri = e.visible_i[ri]
+					if (vri < vri1 || vri >= vri2)
+						continue
+					let [x, y, w, h] = cell_rect(vri, hit_vfi)
+					ui.m(x, y, 0, 0)
+					ui.min_wh(w, h)
+					ui.stack('', 0, 'l', 't')
+						ui.border(1, 'marker', null, 0, 'dashes')
+					ui.end_stack()
+				}
+			}
+		}
+
 	}
 
 	function on_cellview_frame(a, _i, x, y, w, h, vx, vy, vw, vh) {
@@ -2547,6 +2568,16 @@ function init(id, e) {
 				}
 			}
 			ui.set_cursor('crosshair')
+		}
+
+		// put the files dropped on a file cell into its column.
+		if (hit_zone == 'cell' && ui.dropped_files && !e.is_picker) {
+			let field = e.visible_fields[hit_vfi]
+			if (field.has_file) {
+				let files = field.accepted_files(ui.dropped_files)
+				if (files.length)
+					e.upload_files(e.visible_ris[hit_vri], field.fi, files)
+			}
 		}
 
 		if (hit_zone == 'cell' && ps.drag) {

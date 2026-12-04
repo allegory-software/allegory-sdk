@@ -2229,6 +2229,8 @@ ui.nav = function(id, opt) {
 	e.set_order_by = function(order_by) {
 		e.exit_edit()
 		sort_ris(order_by)
+		if (e.is_grouped)
+			regroup()
 		update_tree_and_visible_ris()
 	}
 
@@ -3017,7 +3019,7 @@ ui.nav = function(id, opt) {
 					}
 					vals = bucket_vals
 				}
-				key_fields.push({field: field, vals: vals, desc: false})
+				key_fields.push({field: field, vals: vals, desc: !!field.sort_desc})
 			}
 			level_ends.push(key_fields.length)
 		}
@@ -3808,19 +3810,19 @@ ui.nav = function(id, opt) {
 		return ris
 	}
 
-	// put a single file into the file cell of every row of selected_data_ris(ri),
-	// like paste_cells() pastes one row. put more files each into the file cell
-	// of the next row that the user may change among ri and the visible rows
-	// below it with the same parent, and insert a row for each remaining file
-	// after the last of those rows, with that row's values copied.
-	e.upload_files = function(ri, fi, files) {
+	// -> [ris, at_ri, insert_n]: the rows whose file cell upload_files() puts
+	// file_n files into, in file order, and the number of rows that it inserts
+	// after at_ri for the remaining files.
+	e.upload_ris = function(ri, fi, file_n) {
 		let ris
-		if (files.length == 1) {
+		if (file_n == 1) {
 			ris = selected_data_ris(ri)
 			if (ris.length > 1) {
-				set_file_cells(ris, fi, files[0])
-				ui.animate()
-				return
+				let file_ris = [] // selected rows that the user may change
+				for (let ri of ris)
+					if (e.can_change_val(ri, fi))
+						file_ris.push(ri)
+				return [file_ris, null, 0]
 			}
 		} else {
 			ris = [] // ri and the visible rows below it with the same parent
@@ -3835,22 +3837,37 @@ ui.nav = function(id, opt) {
 				}
 			}
 		}
-		let file_i = 0
+		let file_ris = [] // rows that get a file, in file order
 		for (let ri of ris) {
-			if (file_i == files.length)
+			if (file_ris.length == file_n)
 				break
 			if (!e.can_change_val(ri, fi))
 				continue
-			set_file_cells([ri], fi, files[file_i++])
+			file_ris.push(ri)
 		}
-		let insert_n = files.length - file_i
+		let at_ri = ris.length ? ris[ris.length - 1] : null
+		return [file_ris, at_ri, file_n - file_ris.length]
+	}
+
+	// put a single file into the file cell of every row of selected_data_ris(ri),
+	// like paste_cells() pastes one row. put more files each into the file cell
+	// of the next row that the user may change among ri and the visible rows
+	// below it with the same parent, and insert a row for each remaining file
+	// after the last of those rows, with that row's values copied.
+	e.upload_files = function(ri, fi, files) {
+		let [ris, at_ri, insert_n] = e.upload_ris(ri, fi, files.length)
+		if (files.length == 1 && ris.length > 1) {
+			set_file_cells(ris, fi, files[0])
+		} else {
+			for (let i = 0; i < ris.length; i++)
+				set_file_cells([ris[i]], fi, files[i])
+		}
 		if (insert_n) {
-			let at_ri = ris.length ? ris[ris.length - 1] : null
 			let vals = at_ri != null ? e.copy_row_vals(at_ri) : null
 			let new_ris = e.insert_rows(new Array(insert_n).fill(vals), at_ri,
 				{input: e, after: true})
 			for (let i = 0; i < new_ris.length; i++)
-				set_file_cells([new_ris[i]], fi, files[file_i + i])
+				set_file_cells([new_ris[i]], fi, files[ris.length + i])
 		}
 		ui.animate()
 	}
