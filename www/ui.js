@@ -113,6 +113,7 @@ MOUSE INPUT
                 ui.tripleclick
                 ui.clicked  ui.rightclicked  ui.dblclicked  ui.tripleclicked
   WHEEL         ui.wheel_dy  ui.trackpad
+  FILE DROP     ui.dragging_files  ui.dropped_files
   ENTER/LEAVE   ui.mouseenter  ui.mouseleave
   HIT CONTROL   ui.nohit
   HIT TESTING   ui.hit  ui.hovers  ui.hit_match
@@ -1005,6 +1006,11 @@ MOUSE WHEEL STATE
 	ui.wheel_dy        active pointer wheel delta
 	ui.trackpad        wheel input is from a trackpad
 
+DRAGGING FILES FROM THE OS
+
+	ui.dragging_files  [{type}, ...] files dragged over the screen, or null
+	ui.dropped_files   [file1, ...] files dropped this frame, or null
+
 HIT HELPERS
 
 	ui.hit_rect        (x, y, w, h) -> ?
@@ -1197,6 +1203,54 @@ screen.addEventListener('wheel', function(ev) {
 	if (!ui.local_pointer.wheel_dy)
 		return
 	ui.local_pointer.trackpad = ev.wheelDeltaY === -ev.deltaY * 3
+	update_mouse(ev)
+	ui.local_pointer.activate()
+	animate()
+})
+
+// dragging files from the OS. drags without files are left to the browser.
+
+ui.dragging_files = null // [{type}, ...] while files are dragged over the screen
+ui.dropped_files = null // [file1, ...] on the frame the files are dropped
+
+screen.addEventListener('dragover', function(ev) {
+	if (!ev.dataTransfer.types.includes('Files'))
+		return
+	ev.preventDefault()
+	ev.dataTransfer.dropEffect = 'copy'
+	// only the MIME types can be read before the drop.
+	let files = []
+	for (let item of ev.dataTransfer.items)
+		if (item.kind == 'file')
+			files.push({type: item.type})
+	ui.dragging_files = files
+	update_mouse(ev)
+	ui.local_pointer.activate()
+	animate()
+})
+
+screen.addEventListener('dragleave', function(ev) {
+	if (!ev.dataTransfer.types.includes('Files'))
+		return
+	// dragleave fires also when moving between the screen's child elements.
+	if (screen.contains(ev.relatedTarget))
+		return
+	ui.dragging_files = null
+	ui.local_pointer.mx = null
+	ui.local_pointer.my = null
+	ui.local_pointer.activate()
+	animate()
+})
+
+screen.addEventListener('drop', function(ev) {
+	if (!ev.dataTransfer.types.includes('Files'))
+		return
+	ev.preventDefault()
+	let files = []
+	for (let file of ev.dataTransfer.files)
+		files.push(file)
+	ui.dragging_files = null
+	ui.dropped_files = files
 	update_mouse(ev)
 	ui.local_pointer.activate()
 	animate()
@@ -3100,6 +3154,7 @@ function clear_frame_input() {
 	clicked_button_id = null
 	ui.clipboard_data = null
 	ui.clipboard_files = null
+	ui.dropped_files = null
 	requested_action = null
 	requested_target_id = null
 	requested_enabled = null
