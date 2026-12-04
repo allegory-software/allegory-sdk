@@ -4719,10 +4719,11 @@ ui.nav = function(id, opt) {
 	}
 
 	// Write vals[fi] into column storage, leaving cells unchanged for
-	// undefined. Mark the row saved and keep only edits differing from the
-	// server values. Set is_modified_col[fi] for each modified column. Return
-	// true if pos or parent_id changed.
-	function set_server_vals(ri, vals, is_modified_col) {
+	// undefined. Mark the row saved and keep only edits differing from both
+	// the server values and sent_values, the {col -> val} values of an
+	// accepted save. Set is_modified_col[fi] for each modified column.
+	// Return true if pos or parent_id changed.
+	function set_server_vals(ri, vals, is_modified_col, sent_values) {
 		// Mark the row saved and clear its unset cells.
 		let was_modified = is_row_modified(ri)
 		set_bits(e.row_flags, ri, ROW_NEW, false)
@@ -4738,25 +4739,29 @@ ui.nav = function(id, opt) {
 			if (v === undefined)
 				continue
 			let field = e.all_fields[fi]
+			let sent_v = sent_values?.[field.name]
 			if (v !== col_val(ri, fi)) {
 				field.col_storage.set(e.col_vals[fi], ri, v)
 				is_modified_col[fi] = 1
-				update_server_cell(ri, fi)
+				update_server_cell(ri, fi, sent_v)
 				if (fi == e.pos_field?.fi || fi == e.parent_field?.fi)
 					is_moved = true
 			} else {
 				// Clear the edit even if the server value equals the stored value
 				// of a previously unset cell.
-				clear_edit_if_same(ri, fi)
+				clear_edit_if_same(ri, fi, sent_v)
 			}
 		}
 		return is_moved
 	}
 
-	// Clear an edit equal to the cell's server value.
-	function clear_edit_if_same(ri, fi) {
+	// Clear an edit equal to the cell's server value, or still equal to the
+	// value sent in an accepted save, sent_v: the server can store a sent
+	// value as a different one, like a file value with its file_name.
+	function clear_edit_if_same(ri, fi, sent_v) {
 		if (cell_bit(e.modified_mask, ri, fi)
-			&& e.input_vals[fi][ri] === col_val(ri, fi)
+			&& (e.input_vals[fi][ri] === col_val(ri, fi)
+				|| sent_v !== undefined && e.input_vals[fi][ri] === sent_v)
 		) {
 			let was_modified = is_row_modified(ri)
 			set_cell_bit(e.modified_mask, ri, fi, false)
@@ -4767,12 +4772,12 @@ ui.nav = function(id, opt) {
 
 	// Update the edit and quicksearch after writing a server value into the
 	// cell.
-	function update_server_cell(ri, fi) {
+	function update_server_cell(ri, fi, sent_v) {
 		// End quicksearch only for an unedited cell, since the nav displays the
 		// pending value of an edited cell.
 		if (!cell_bit(e.modified_mask, ri, fi))
 			end_quicksearch_at(ri, fi)
-		clear_edit_if_same(ri, fi)
+		clear_edit_if_same(ri, fi, sent_v)
 	}
 
 	function invalidate_changed_cols(is_modified_col) {
@@ -4800,16 +4805,39 @@ ui.nav = function(id, opt) {
 		update_invalid(ri)
 	}
 
-	// Write server values into rows and drop rows that the server removed.
-	// vals_list[k] holds the values of set_ris[k] by fi, undefined for cells
-	// that the server didn't send.
-	// -> true if rows were placed: the caller must run stages 3-5.
-	function apply_server_rows(set_ris, vals_list, drop_ris) {
+	// Apply rowset update result, with one result per sent row.
+	e.apply_result = function(batch, result) {
+		let drop_ris = [] // rows the server removed
 		let moved_ris = [] // rows whose pos or parent_id changed
 		let is_modified_col = new Uint8Array(e.all_fields.length) // by fi
-		for (let k = 0; k < set_ris.length; k++)
-			if (set_server_vals(set_ris[k], vals_list[k], is_modified_col))
-				moved_ris.push(set_ris[k])
+
+		// end the batch before dropping rows: free_slot() refuses a row of
+		// the batch.
+		end_save()
+
+		// For each sent row, store its errors, write its server values, or
+		// collect it to remove.
+		let k = 0 // index of the sent row and its result
+		for (let ri of batch.ris) {
+			let rt = result.rows[k]
+			let t = batch.rows[k]
+			if (rt.remove) {
+				drop_ris.push(ri)
+			} else if (rt.error || rt.field_errors) {
+				// new row marked for deletion while in flight, insert failed:
+				// the server never had it.
+				if ((e.row_flags[ri] & (ROW_NEW | ROW_REMOVED)) == (ROW_NEW | ROW_REMOVED))
+					drop_ris.push(ri)
+				else
+					set_server_errors(ri, rt)
+			} else {
+				// Use the sent values if the server did not return row values.
+				let vals = rt.values ?? sent_vals(t)
+				if (set_server_vals(ri, vals, is_modified_col, t.values))
+					moved_ris.push(ri)
+			}
+			k++
+		}
 
 		// update the indexes, put moved rows back in place and drop the
 		// removed rows.
@@ -4824,41 +4852,7 @@ ui.nav = function(id, opt) {
 			e.input_vals = [] // edited values by fi, then ri
 			e.cell_errors = [] // cell errors by fi, then ri
 		}
-		return drop_ris.length > 0 || moved_ris.length > 0
-	}
-
-	// Apply rowset update result, with one result per sent row.
-	e.apply_result = function(batch, result) {
-		let set_ris = [] // rows the server saved
-		let vals_list = [] // their server values, by fi
-		let drop_ris = [] // rows the server removed
-
-		// For each sent row, store its errors, or collect it to remove or to
-		// mark saved.
-		let k = 0 // index of the sent row and its result
-		for (let ri of batch.ris) {
-			let rt = result.rows[k]
-			if (rt.remove) {
-				drop_ris.push(ri)
-			} else if (rt.error || rt.field_errors) {
-				// new row marked for deletion while in flight, insert failed:
-				// the server never had it.
-				if ((e.row_flags[ri] & (ROW_NEW | ROW_REMOVED)) == (ROW_NEW | ROW_REMOVED))
-					drop_ris.push(ri)
-				else
-					set_server_errors(ri, rt)
-			} else {
-				// Use the sent values if the server did not return row values.
-				set_ris.push(ri)
-				vals_list.push(rt.values ?? sent_vals(batch.rows[k]))
-			}
-			k++
-		}
-
-		// end the batch before dropping rows: free_slot() refuses a row of
-		// the batch.
-		end_save()
-		if (apply_server_rows(set_ris, vals_list, drop_ris))
+		if (drop_ris.length || moved_ris.length)
 			update_tree_and_visible_ris(false)
 	}
 
