@@ -771,9 +771,9 @@ all_field_types.check_config = function(nav_id) {
 	return check_field_options(this, this.config_checks ?? empty, nav_id)
 }
 
-// copy this field's cell to the clipboard on ctrl+c in input_id, and paste
-// into it on paste.
-all_field_types.clipboard_from_input = noop
+// copy this field's cell to the clipboard on ctrl+c in input_id, paste
+// into it on paste, and upload files into it from input_id.
+all_field_types.update_nav_input = noop
 
 all_field_types.col_storage = array_storage
 
@@ -1293,23 +1293,29 @@ file.file_url = function(v) {
 	return v.file ?? href('/rowset.file/' + encodeURIComponent(v.file_name))
 }
 
-// -> the first of files with a MIME type in this.accept, or nothing.
-file.accepted_file = function(files) {
+// -> [file1, ...]: the files with a MIME type in this.accept, in files order.
+file.accepted_files = function(files) {
+	let accepted_files = []
 	if (!files)
-		return
+		return accepted_files
 	let patterns = this.accept?.split(',')
 	for (let f of files) {
-		if (!patterns)
-			return f
+		if (!patterns) {
+			accepted_files.push(f)
+			continue
+		}
 		for (let pattern of patterns) {
 			pattern = pattern.trim()
 			let is_match = pattern.endsWith('/*')
 				? f.type.startsWith(pattern.slice(0, -1))
 				: f.type == pattern
-			if (is_match)
-				return f
+			if (is_match) {
+				accepted_files.push(f)
+				break
+			}
 		}
 	}
+	return accepted_files
 }
 
 file.to_text = function(v) {
@@ -1326,20 +1332,22 @@ ui.add_validation_rule({
 		'{0} must be a file', e.label),
 })
 
-file.clipboard_from_input = function(nav, ri, input_id) {
+file.update_nav_input = function(nav, ri, input_id) {
+	let fi = this.fi
+	let enter = ui.focused(input_id) && ui.keydown('enter')
+		&& nav.can_change_val(ri, fi)
+	if (enter)
+		ui.capture_keys()
+	if (ui.button_clicked(input_id+'.upload') || enter)
+		ui.pick_files(this.accept, files => nav.upload_files(ri, fi, files))
 	if (!ui.focused(input_id))
 		return
 	if (ui.keydown('ctrl c') && nav.cell_input_val(ri, this.fi) != null)
 		nav.copy_cells(null, ri, this.fi)
 	if (!ui.keydown('paste'))
 		return
-	// the file is set as the input's value, like a picked one, so that it
-	// is written to the input's row when it is ready.
-	let f = this.accepted_file(ui.clipboard_files)
-	if (!nav.clipboard_cells(ui.clipboard_text, ui.clipboard_data) && f)
-		this.value_from_file(f).then(v => ui.set_file_input_value(input_id, v))
-	else
-		nav.paste_cells(ui.clipboard_text, ui.clipboard_data, null, ri, this.fi)
+	nav.paste_cells(ui.clipboard_text, ui.clipboard_data, ui.clipboard_files,
+		ri, this.fi)
 }
 
 //// IMAGE -------------------------------------------------------------------

@@ -3740,20 +3740,58 @@ ui.nav = function(id, opt) {
 		return rows
 	}
 
-	// paste a file into the file cell at ri, or of every selected row,
-	// like paste_cells() pastes one row. the cells get a pending value now, which
-	// is invalid so the rows are not saved, and the file's value when it is
-	// ready, if they still have that value: freeing a row, reloading, reverting,
-	// editing the cell or pasting into it again while the file is read replaces it.
-	function paste_file(ri, fi, file) {
-		let field = e.all_fields[fi]
+	// -> the selected non-group rows, or [ri] if at most one row is selected,
+	// or nothing if there's no ri either.
+	function selected_data_ris(ri) {
 		let ris = []
 		e.each_selected_row(ri => {
 			if (!e.is_group_row(ri))
 				ris.push(ri)
 		})
 		if (ris.length <= 1)
-			ris = [ri]
+			ris = ri != null ? [ri] : []
+		return ris
+	}
+
+	// put a single file into the file cell of every row of selected_data_ris(ri),
+	// like paste_cells() pastes one row. put more files each into the file cell
+	// of the next row of selected_data_ris(ri) that the user may change, and
+	// insert a row for each remaining file after the last row of
+	// selected_data_ris(ri), with that row's values copied.
+	e.upload_files = function(ri, fi, files) {
+		let ris = selected_data_ris(ri)
+		if (files.length == 1 && ris.length > 1) {
+			set_file_cells(ris, fi, files[0])
+			ui.animate()
+			return
+		}
+		let file_i = 0
+		for (let ri of ris) {
+			if (file_i == files.length)
+				break
+			if (!e.can_change_val(ri, fi))
+				continue
+			set_file_cells([ri], fi, files[file_i++])
+		}
+		let insert_n = files.length - file_i
+		if (insert_n) {
+			let at_ri = ris.length ? ris[ris.length - 1] : null
+			let vals = at_ri != null ? e.copy_row_vals(at_ri) : null
+			let new_ris = e.insert_rows(new Array(insert_n).fill(vals), at_ri,
+				{input: e, after: true})
+			for (let i = 0; i < new_ris.length; i++)
+				set_file_cells([new_ris[i]], fi, files[file_i + i])
+		}
+		ui.animate()
+	}
+
+	// put file into the file cells of ris. the cells get a pending value now,
+	// which is invalid so the rows are not saved, and the file's value when it
+	// is ready, if they still have that value: freeing a row, reloading,
+	// reverting, editing the cell or pasting into it again while the file is
+	// read replaces it.
+	function set_file_cells(ris, fi, file) {
+		let field = e.all_fields[fi]
 		let ev = {input: e}
 		let pending_v = {name: file.name} // file value until the file is read
 		let pending_ris = [] // rows that got pending_v
@@ -3798,10 +3836,10 @@ ui.nav = function(id, opt) {
 		let vri0 = e.visible_i[ri]
 		if (vri0 == NONE)
 			return
-		let file = field.has_file && field.accepted_file(clipboard_files)
-		if (!is_grid_cells && file) {
+		let files = field.has_file && field.accepted_files(clipboard_files)
+		if (!is_grid_cells && files && files.length) {
 			e.exit_edit()
-			paste_file(ri, field.fi, file)
+			e.upload_files(ri, field.fi, files)
 			return
 		}
 		if (!is_grid_cells && (!isstr(text) || !text))
@@ -4116,6 +4154,18 @@ ui.nav = function(id, opt) {
 		}
 		e.row_errors[ri] = undefined
 		free_ris.push(ri)
+	}
+
+	// -> [v1, ...] in fi order: ri's values for insert_rows(), without the
+	// readonly and pk fields.
+	e.copy_row_vals = function(ri) {
+		let vals = []
+		for (let fi = 0; fi < e.all_fields.length; fi++)
+			if (!e.all_fields[fi].readonly)
+				vals[fi] = e.cell_input_val(ri, fi)
+		for (let pk_field of e.pk_fields)
+			vals[pk_field.fi] = undefined
+		return vals
 	}
 
 	// Accept rows as [[v1, ...] | null, ...], with cells in fi order. Use the

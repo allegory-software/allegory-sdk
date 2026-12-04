@@ -11261,18 +11261,20 @@ ui.box_widget('img', img)
 // ui.file_input (id, v=, field=, fr=1, align='s', valign='c', no_box=,
 //   readonly=) -> v
 //
-// v is made by field.value_from_file() from the picked file, and drawn by
-// field.build(). The upload and download buttons show on hover.
+// v is made by field.value_from_file() from a picked file, and drawn by
+// field.build(). The upload and download buttons show on hover. The upload
+// button and Enter are handled by field.update_nav_input(), which puts the
+// picked files into the input's nav.
 //
 // ui.set_file_input_value (id, v)
 //
 // set v as the value of the file input id, as if it was picked.
 
-// ui.pick_files (multiple, accept, on_file(file))
+// ui.pick_files (accept, on_files(files))
 //
-// open the file dialog for files of the MIME types in accept, the same as
-// the accept attribute of <input type=file>, and call on_file() for each
-// picked file.
+// open the file dialog for one or more files of the MIME types in accept,
+// the same as the accept attribute of <input type=file>, and call
+// on_files() with the picked files, in the dialog's order.
 
 // ui.file_data_url (file) -> Promise(data URL)
 
@@ -11290,7 +11292,7 @@ ui.box_widget('img', img)
 //   name  : the picked file's name
 
 let hidden_file_input // hidden <input type=file> shared by all file pickers
-let on_file_picked // fn(file) given to the last pick_files() call
+let on_files_picked // fn(files) given to the last pick_files() call
 
 // MIME types of the files that are uploaded as they are.
 let kept_image_types = {
@@ -11410,20 +11412,20 @@ ui.image_from_file = function(file, thumb_size, max_size) {
 }
 
 function hidden_file_input_changed() {
-	for (let file of this.files)
-		on_file_picked(file)
+	let files = Array.from(this.files)
 	this.value = '' // so that picking the same file again fires change
+	on_files_picked(files)
 }
 
-ui.pick_files = function(multiple, accept, on_file) {
+ui.pick_files = function(accept, on_files) {
 	if (!hidden_file_input) {
 		hidden_file_input = document.createElement('input')
 		hidden_file_input.setAttribute('type', 'file')
+		hidden_file_input.multiple = true
 		hidden_file_input.addEventListener('change', hidden_file_input_changed)
 	}
-	hidden_file_input.multiple = multiple
 	hidden_file_input.accept = accept ?? ''
-	on_file_picked = on_file
+	on_files_picked = on_files
 	hidden_file_input.click()
 }
 
@@ -11473,13 +11475,6 @@ function file_input_update(id, s) {
 	}
 	if (s.readonly)
 		return
-	let enter = ui.focused(id) && ui.keydown('enter')
-	if (enter)
-		ui.capture_keys()
-	if (ui.button_clicked(id+'.upload') || enter)
-		ui.pick_files(false, s.field.accept, function(file) {
-			s.field.value_from_file(file).then(v => ui.set_file_input_value(id, v))
-		})
 	if (ui.focused(id) && ui.keydown('delete'))
 		interaction_value = null
 	set_interaction_value(id, s, interaction_value)
@@ -12219,7 +12214,7 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 			let input_value = ui.interaction_value(id)
 			if (input_value !== undefined)
 				nav.set_cell_val(ri, field.fi, input_value, {input: nav})
-			field.clipboard_from_input(nav, ri, id)
+			field.update_nav_input(nav, ri, id)
 			value = nav.cell_input_val(ri, field.fi)
 		}
 		ui.end_focus_group()

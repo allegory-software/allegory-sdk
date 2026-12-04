@@ -400,18 +400,10 @@ function init(id, e) {
 		return true
 	}
 
-	// insert a row for each picked file after the focused row, with the
-	// picked file in field's column.
-	function insert_file_rows(field) {
-		ui.pick_files(true, field.accept, function(file) {
-			field.value_from_file(file).then(function(v) {
-				let ris = e.insert_rows([null], e.focused_ri,
-					{input: e, focus_it: true, after: true})
-				if (ris.length)
-					e.set_cell_val(ris[0], field.fi, v, {input: e})
-				ui.animate()
-			})
-		})
+	// upload the picked files into field's column: see e.upload_files().
+	function upload_files(field) {
+		let ri = e.focused_ri
+		ui.pick_files(field.accept, files => e.upload_files(ri, field.fi, files))
 	}
 
 	/// context menu ----------------------------------------------------------
@@ -471,11 +463,13 @@ function init(id, e) {
 				items.push(null)
 
 				if (menu_field.has_file && !e.is_picker)
-					items.push({id: 'insert_file_rows',
-						label: menu_field.type == 'image'
-							? 'Insert rows from images' : 'Insert rows from files',
+					items.push({id: 'upload_files',
+						label: (menu_field.type == 'image'
+							? 'Upload images to ' : 'Upload files to ')
+							+ menu_field.label + ' column',
 						icon: 'file-plus',
-						disabled: !(e.can_add_rows && e.rowset_can_add_rows)},
+						disabled: !(e.can_add_rows && e.rowset_can_add_rows)
+							&& menu_field.readonly},
 						null)
 
 				let column_items = [] // column visibility menu items
@@ -557,11 +551,13 @@ function init(id, e) {
 						icon: 'row-insert-bottom',
 						disabled: !(e.can_add_rows && e.rowset_can_add_rows)})
 				if (field && field.has_file)
-					items.push({id: 'insert_file_rows',
-						label: field.type == 'image'
-							? 'Insert rows from images' : 'Insert rows from files',
+					items.push({id: 'upload_files',
+						label: (field.type == 'image'
+							? 'Upload images to ' : 'Upload files to ')
+							+ field.label + ' column',
 						icon: 'file-plus',
-						disabled: !(e.can_add_rows && e.rowset_can_add_rows)})
+						disabled: !(e.can_add_rows && e.rowset_can_add_rows)
+							&& field.readonly})
 				items.push(
 					{id: 'delete_rows', label: 'Delete selected rows',
 						icon: 'trash', disabled: !can_remove},
@@ -651,8 +647,8 @@ function init(id, e) {
 				e.insert_rows([null], ri,
 					{input: e, focus_it: true, after: true})
 				break
-			case 'insert_file_rows':
-				insert_file_rows(menu_field || field)
+			case 'upload_files':
+				upload_files(menu_field || field)
 				break
 			case 'delete_rows':
 				delete_rows(selected_ris())
@@ -845,15 +841,6 @@ function init(id, e) {
 		return ordered_groups
 	}
 
-	function copy_row_vals(ri) {
-		let vals = []
-		for (let fi = 0; fi < e.all_fields.length; fi++)
-			vals[fi] = e.cell_input_val(ri, fi)
-		for (let pk_field of e.pk_fields)
-			vals[pk_field.fi] = undefined
-		return vals
-	}
-
 	function open_row_form() {
 		let fields = e.all_fields.filter(field =>
 			!field.internal && !field.is_group_field
@@ -1035,7 +1022,7 @@ function init(id, e) {
 				{input: e, must_move: true})
 
 		if (copy)
-			e.insert_rows([copy_row_vals(e.focused_ri)], e.focused_ri,
+			e.insert_rows([e.copy_row_vals(e.focused_ri)], e.focused_ri,
 				{input: e, focus_it: true})
 
 		if (save || cancel) {
@@ -2346,7 +2333,7 @@ function init(id, e) {
 			let value = ui.interaction_value(editor_id)
 			if (value !== undefined)
 				e.set_cell_val(edit_ri, edit_field.fi, value, {input: e})
-			edit_field.clipboard_from_input(e, edit_ri, editor_id)
+			edit_field.update_nav_input(e, edit_ri, editor_id)
 		}
 
 		if (e.load_error || e.needs_reload) {
@@ -2687,7 +2674,7 @@ function init(id, e) {
 			let vals = null // add an empty row
 
 			if (ctrl && ri != null) // copy the row without its primary key
-				vals = copy_row_vals(ri)
+				vals = e.copy_row_vals(ri)
 
 			if (e.insert_rows([vals], ri, {input: e, focus_it: true}).length)
 				return false
