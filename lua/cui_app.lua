@@ -23,6 +23,9 @@ API
 	query('TABLE [ALIAS]'|rel, [alias]) -> rel   db():from()
 	table_action(tbl_name, def)            add a table action to db_schema
 	rowset_action(rowset_name, def)        add an action to a rowset
+	app:backup([mode[, base_timestamp]]) -> backup_dir
+	                                     mode: 'full' | 'incremental'
+	app:restore(timestamp|'latest')       restore both with the app stopped
 
 ACTIONS
 
@@ -68,11 +71,14 @@ require'rowset'
 require'rowset_mdbx'
 
 local app_db
+local function db_file()
+	return config('db_file', varpath(scriptname..'.mdbx'))
+end
+
 function db()
 	if not app_db then
 		require'mdbx_query'
-		app_db = mdbx_open(config('db_file',
-			varpath(scriptname..'.mdbx')), {owner = mainthread()})
+		app_db = mdbx_open(db_file(), {owner = mainthread()})
 		app_db:open_changes_file(config('db_changes_size', 16 * 1024^2))
 		app_db.schema = db_schema
 	end
@@ -92,6 +98,8 @@ end
 cmd('install', 'Install application', function()
 	app:install()
 end)
+
+local cui_backup = require'cui_backup'
 
 local fontfiles = {}
 function fontfile(name, path, desc)
@@ -323,6 +331,12 @@ local function cui_app(...)
 		db:track_row_changes(false)
 		db:sync_schema()
 		db:track_row_changes(true)
+	end
+	function app:backup(mode, base_timestamp)
+		return cui_backup.backup(db_file, app_db, mode, base_timestamp)
+	end
+	function app:restore(timestamp)
+		cui_backup.restore(db_file, app_db, timestamp)
 	end
 	app:before('run_server', function()
 		prepare_table_rowsets()

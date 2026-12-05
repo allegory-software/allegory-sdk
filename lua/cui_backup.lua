@@ -1,0 +1,260 @@
+--cui_backup: MDBX and upload backups for CUI apps.
+--Written by Cosmin Apreutesei. Public Domain.
+
+local backup_timestamp = '^%d%d%d%d%-%d%d%-%d%d%-%d%d%-%d%d%-%d%d$'
+local lock_backups
+
+local function backup_dirs(dir)
+	local next_dir, dirs = try_ls(dir)
+	return function()
+		for name, d in next_dir, dirs do
+			if name:match(backup_timestamp) and d:is('dir', false) then
+				return name, d
+			end
+		end
+	end
+end
+
+local function latest_backup(dir, find_full)
+	local latest, latest_full
+	for name, d in backup_dirs(dir) do
+		if not latest or name > latest then latest = name end
+		if find_full and (not latest_full or name > latest_full)
+			and exists(indir(d:path(), 'db.mdbx'), 'file', false)
+		then
+			latest_full = name
+		end
+	end
+	return latest, latest_full
+end
+
+rowset.backups = virtual_rowset(function(rs)
+	rs.label = 'Backups'
+	rs.allow = 'dev'
+	rs.pk = 'backup_time'
+	rs.fields = {
+		{name = 'backup_time', label = 'Backup time (UTC)'},
+		{name = 'mdbx_base_size', label = 'MDBX base file size', type = 'filesize'},
+		{name = 'mdbx_delta_size', label = 'MDBX delta file size', type = 'filesize'},
+		{name = 'uploads_size', label = 'Uploads size', type = 'filesize'},
+	}
+
+	function rs:load_rows(res)
+		local rows = {}
+		for name, d in backup_dirs(varpath'backups') do
+			local path = d:path()
+			local full_size = file_attr(indir(path, 'db.mdbx'), 'size')
+			local base_size = full_size or file_attr(indir(path, 'db.base.mdbx'), 'size')
+			if not base_size then goto continue end
+			local delta_size = not full_size
+				and file_attr(indir(path, 'db.delta'), 'size') or 0
+			local uploads_size = 0
+			for sc in scandir(indir(path, 'uploads')) do
+				if sc:is('file', false) then
+					uploads_size = uploads_size + (sc:size() or 0)
+				end
+			end
+			add(rows, {name, base_size, delta_size, uploads_size})
+			::continue::
+		end
+		res.rows = sort(rows, function(a, b) return a[1] > b[1] end)
+	end
+
+	function rs:delete_row(vals)
+		local timestamp = vals['backup_time:old']
+		check_for('row', self, 'delete',
+			timestamp and timestamp ~= null and timestamp:match(backup_timestamp),
+			'invalid backup timestamp')
+		with_owner(function()
+			local dir = varpath'backups'
+			lock_backups(dir)
+			local path = indir(dir, timestamp)
+			local stage = path..'~delete'
+			if exists(path, 'dir', false) then
+				rename(path, stage, false)
+			end
+			rm_rf(stage)
+		end)
+	end
+end)
+
+rowset_action('backups', {
+	name = 'backup', label = 'Backup', reload = true,
+	fn = function()
+		app:backup()
+	end,
+})
+
+local function copy_uploads(src, dst, opt)
+	local args = {'rsync', '-ac', '--', abspath(src)..'/', abspath(dst)..'/'}
+	if opt then insert(args, 3, opt) end
+	local p = exec{cmd = args, autokill = true}
+	local code, err = p:wait()
+	assertf(code == 0, 'rsync failed: %s', err or code)
+	p:forget()
+end
+
+function lock_backups(dir)
+	local lock = must_open(dir)
+	local _, err = lock:lock('w', true)
+	assertf(not err, 'another backup or restore is running')
+	return lock
+end
+
+local function make_stage(lock, stage, operation)
+	local _, err = mkdir(stage, false, '0700')
+	assertf(not err, '%s staging path already exists: %s', operation, stage)
+	lock:onclose(function() rm_rf(stage) end)
+	return stage
+end
+
+local function make_backup_full(timestamp)
+	assertf(timestamp and timestamp:match(backup_timestamp),
+		'expected backup timestamp (yyyy-mm-dd-hh-mm-ss)')
+	require'mdbx_backup'
+	with_owner(function()
+		local dir = varpath'backups'
+		local lock = lock_backups(dir)
+		local path = indir(dir, timestamp)
+		check_exists(path, 'dir', false)
+		local full = indir(path, 'db.mdbx')
+		local base = indir(path, 'db.base.mdbx')
+		local delta = indir(path, 'db.delta')
+		if not exists(full, 'file', false) then
+			local stage = make_stage(lock, indir(path, 'db.mdbx~full-'..getpid()), 'backup')
+			local stage_db = indir(stage, 'db.mdbx')
+			mdbx_restore(delta, stage_db, base)
+			rename(stage_db, full, false)
+		end
+		rmfile(delta)
+		rmfile(base)
+		rmfile(indir(path, 'base'))
+	end)
+end
+
+rowset_action('backups', {
+	name = 'make_backup_full', label = 'Make backup full', reload = true,
+	fn = function(_, pks)
+		checkarg(#pks == 1, 'select one backup')
+		make_backup_full(pks[1][1])
+	end,
+})
+
+local function backup(db_file, app_db, mode, base_timestamp)
+	assertf(not mode or mode == 'full' or mode == 'incremental',
+		'expected full or incremental backup mode')
+	if base_timestamp then
+		assertf(mode == 'incremental', 'only incremental backups take a base')
+		assertf(base_timestamp:match(backup_timestamp),
+			'expected base backup timestamp (yyyy-mm-dd-hh-mm-ss)')
+	end
+	require'mdbx_backup'
+	return with_owner(function()
+		local dir = varpath'backups'
+		mkdir(dir, true, '0700')
+		local lock = lock_backups(dir)
+
+		local find_full = mode ~= 'full' and not base_timestamp
+		local last, latest_full = latest_backup(dir, find_full)
+		local base
+		if mode ~= 'full' then
+			base_timestamp = base_timestamp or latest_full
+			assertf(base_timestamp or mode ~= 'incremental', 'no full backup found')
+			if base_timestamp then
+				local base_dir = indir(dir, base_timestamp)
+				base = indir(base_dir, 'db.mdbx')
+				assertf(exists(base_dir, 'dir', false) and exists(base, 'file', false),
+					'full backup not found: %s', base_timestamp)
+			end
+		end
+		local dest = indir(dir, os.date('!%Y-%m-%d-%H-%M-%S'))
+		assertf(not exists(dest, nil, false), 'backup already exists: %s', dest)
+		local stage = make_stage(lock, dest..'~'..getpid(), 'backup')
+
+		local db = app_db
+		if not db then
+			local err
+			db, err = mdbx_open(db_file(), {readonly = true})
+			assertf(db, 'cannot open database: %s', err)
+		end
+		if base then
+			local stage_base = indir(stage, 'db.base.mdbx')
+			hardlink(stage_base, base)
+			db:backup(indir(stage, 'db.delta'), stage_base)
+			symlink(indir(stage, 'base'), '../'..base_timestamp)
+		else
+			db:backup(indir(stage, 'db.mdbx'))
+		end
+
+		local uploads = varpath'uploads'
+		local stage_uploads = indir(stage, 'uploads')
+		local link_dest = last and '--link-dest='..abspath(indir(dir, last, 'uploads'))
+		mkdir(stage_uploads)
+		if exists(uploads) then copy_uploads(uploads, stage_uploads, link_dest) end
+		rename(stage, dest, false)
+		return dest
+	end)
+end
+
+local function restore(db_file, app_db, timestamp)
+	assertf(timestamp and (timestamp == 'latest' or timestamp:match(backup_timestamp)),
+		'expected latest or a backup timestamp (yyyy-mm-dd-hh-mm-ss)')
+	assertf(not app_db, 'stop the app before restoring')
+	require'mdbx_backup'
+	with_owner(function()
+		local dir = varpath'backups'
+		assertf(timestamp ~= 'latest' or exists(dir, 'dir'), 'no backups found')
+		local lock = lock_backups(dir)
+		if timestamp == 'latest' then
+			timestamp = assertf(latest_backup(dir), 'no backups found')
+		end
+		local src = indir(dir, timestamp)
+		local src_uploads = indir(src, 'uploads')
+		check_exists(src_uploads, 'dir', false)
+
+		local file = db_file()
+		local stage = file..'~restore-'..getpid()
+		mkdirs(file)
+		make_stage(lock, stage, 'restore')
+		local stage_db = indir(stage, 'db.mdbx')
+		local full = indir(src, 'db.mdbx')
+		if exists(full, 'file', false) then
+			mdbx_restore(full, stage_db)
+		else
+			mdbx_restore(indir(src, 'db.delta'), stage_db, indir(src, 'db.base.mdbx'))
+		end
+		chmod(stage_db, file_attr(file, 'perms') or '0660')
+
+		copy_uploads(src_uploads, varpath'uploads', '--delete')
+		rmfile(file..'.changes')
+		rename(stage_db, file, false)
+	end)
+end
+
+cmd('backup [full|incremental [BASE_TIMESTAMP]]', 'Back up the database and uploads',
+	function(_, mode, base_timestamp)
+		say('%s', app:backup(mode, base_timestamp))
+	end)
+
+cmd('make-backup-full TIMESTAMP', 'Convert an incremental backup to a full backup',
+	function(_, timestamp)
+		make_backup_full(timestamp)
+	end)
+
+cmd('restore [TIMESTAMP|latest]', 'List backups or restore with the app stopped',
+	function(_, timestamp)
+		if timestamp then
+			app:restore(timestamp)
+		else
+			local names = {}
+			for name in backup_dirs(varpath'backups') do add(names, name) end
+			if #names == 0 then
+				say'No backups found.'
+			else
+				sort(names, function(a, b) return a > b end)
+				for _, name in ipairs(names) do say('%s', name) end
+			end
+		end
+	end)
+
+return {backup = backup, restore = restore}
