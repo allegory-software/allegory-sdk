@@ -85,13 +85,24 @@ rowset_action('backups', {
 	end,
 })
 
+local function try_rsync(args)
+	local p = exec{cmd = args, stderr = true, autokill = true}
+	local err_s = pbuffer{f = p.stderr}:readall():tostring()
+	local code, err = p:wait()
+	p:forget()
+	if code ~= 0 then return false, err_s, code or err end
+	return true
+end
+
+local function run_rsync(args)
+	local ok, err_s, code = try_rsync(args)
+	assertf(ok, 'rsync failed (%s): %s', code, err_s)
+end
+
 local function copy_uploads(src, dst, opt)
 	local args = {'rsync', '-ac', '--', abspath(src)..'/', abspath(dst)..'/'}
 	if opt then insert(args, 3, opt) end
-	local p = exec{cmd = args, autokill = true}
-	local code, err = p:wait()
-	assertf(code == 0, 'rsync failed: %s', err or code)
-	p:forget()
+	run_rsync(args)
 end
 
 function lock_backups(dir)
@@ -231,6 +242,24 @@ local function restore(db_file, app_db, timestamp)
 	end)
 end
 
+local function try_upload_backup(timestamp, machine)
+	assertf(timestamp and timestamp:match(backup_timestamp),
+		'expected backup timestamp (yyyy-mm-dd-hh-mm-ss)')
+	return with_owner(function()
+		local dir = varpath'backups'
+		lock_backups(dir)
+		local path = indir(dir, timestamp)
+		check_exists(path, 'dir', false)
+		local ssh = 'ssh -F '..abspath(varpath'mm_backup/ssh_config')
+		local ok, err_s, code = try_rsync{'rsync', '-rltz', '-e', ssh, '--',
+			abspath(path)..'/', machine..':'..timestamp..'/'}
+		if ok then return true end
+		--the backup machine refuses backups that it already has.
+		if err_s:has'MM_BACKUP_EXISTS' then return false end
+		return nil, _('rsync failed (%s): %s', code, err_s)
+	end)
+end
+
 cmd('backup [full|incremental [BASE_TIMESTAMP]]', 'Back up the database and uploads',
 	function(_, mode, base_timestamp)
 		say('%s', app:backup(mode, base_timestamp))
@@ -253,6 +282,24 @@ cmd('restore [TIMESTAMP|latest]', 'List backups or restore with the app stopped'
 			else
 				sort(names, function(a, b) return a > b end)
 				for _, name in ipairs(names) do say('%s', name) end
+			end
+		end
+	end)
+
+cmd('upload-backup TIMESTAMP|all', 'Upload one or all backups to the backup machines',
+	function(_, timestamp)
+		local machines = assertf(config'backup_machines', 'no backup machines configured')
+		local names = {timestamp}
+		if timestamp == 'all' then
+			names = {}
+			for name in backup_dirs(varpath'backups') do add(names, name) end
+			sort(names)
+		end
+		for _, name in ipairs(names) do
+			for machine in words(machines) do
+				local ok, err = try_upload_backup(name, machine)
+				say('%s %s %s', name, machine,
+					ok and 'uploaded' or ok == false and 'already uploaded' or err)
 			end
 		end
 	end)
