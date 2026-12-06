@@ -3,23 +3,26 @@
 
 local backup_timestamp = '^%d%d%d%d%-%d%d%-%d%d%-%d%d%-%d%d%-%d%d$'
 local uploaded_to_file = 'uploaded_to'
+local encrypted_dir = '.encrypted'
 local lock_backups
 local backup_and_upload
 
-local function backup_dirs(dir)
+local function backup_dirs(dir, before)
 	local next_dir, dirs = try_ls(dir)
 	return function()
 		for name, d in next_dir, dirs do
-			if name:match(backup_timestamp) and d:is('dir', false) then
+			if name:match(backup_timestamp) and (not before or name < before)
+				and d:is('dir', false)
+			then
 				return name, d
 			end
 		end
 	end
 end
 
-local function latest_backup(dir, find_full)
+local function latest_backup(dir, find_full, before)
 	local latest, latest_full
-	for name, d in backup_dirs(dir) do
+	for name, d in backup_dirs(dir, before) do
 		if not latest or name > latest then latest = name end
 		if find_full and (not latest_full or name > latest_full)
 			and exists(indir(d:path(), 'db.mdbx'), 'file', false)
@@ -100,8 +103,9 @@ rowset_action('backups', {
 	end,
 })
 
-local function try_rsync(args)
-	local p = exec{cmd = args, stderr = true, autokill = true}
+local function try_backup_command(args)
+	local p, err = try_exec{cmd = args, stderr = true, autokill = true}
+	if not p then return nil, tostring(err) end
 	local err_s = pbuffer{f = p.stderr}:readall():tostring()
 	local code, err = p:wait()
 	p:forget()
@@ -110,7 +114,7 @@ local function try_rsync(args)
 end
 
 local function run_rsync(args)
-	local ok, err_s, code = try_rsync(args)
+	local ok, err_s, code = try_backup_command(args)
 	assertf(ok, 'rsync failed (%s): %s', code, err_s)
 end
 
@@ -155,6 +159,7 @@ local function make_backup_full(timestamp)
 		rmfile(delta)
 		rmfile(base)
 		rmfile(indir(path, 'base'))
+		rm_rf(indir(path, encrypted_dir))
 	end)
 end
 
@@ -257,43 +262,113 @@ local function restore(db_file, app_db, timestamp)
 	end)
 end
 
-local function try_upload_backup(timestamp, machine)
+local function encrypted_files(path, key)
+	local cache = indir(path, encrypted_dir)
+	if load(indir(cache, 'key')) == key then
+		return indir(cache, 'files')
+	end
+end
+
+local function shared_ciphertext(sc, path, files, rel)
+	local plain = indir(path, rel)
+	if file_attr(plain, 'inode', false) == sc:attr('inode', false)
+		and file_attr(plain, 'dev', false) == sc:attr('dev', false)
+	then
+		local cipher = indir(files, rel)
+		if exists(cipher, 'file', false) then return cipher end
+	end
+end
+
+local function try_encrypt_backup(lock, path, key)
+	local cache = indir(path, encrypted_dir)
+	local snapshot = encrypted_files(path, key)
+	if snapshot then return snapshot end
+	local stage = make_stage(lock, path..'~encrypt-'..getpid(), 'encryption')
+	local files = indir(stage, 'files')
+	mkdir(files, false, '0700', false)
+	local dir = dirname(path)
+	local prev = latest_backup(dir, false, basename(path))
+	local prev_path = prev and indir(dir, prev)
+	local prev_files = prev_path and encrypted_files(prev_path, key)
+	local base_path = readlink(indir(path, 'base'))
+	local base_files = base_path and encrypted_files(base_path, key)
+	for sc in scandir(path, function(d) return d:path() ~= cache end) do
+		local rel = sc:relpath()
+		if rel == encrypted_dir then goto continue end
+		local dst = indir(files, rel)
+		if sc:is('file', false) then
+			local cipher = prev_files and shared_ciphertext(sc, prev_path, prev_files, rel)
+			if not cipher and rel == 'db.base.mdbx' and base_files then
+				cipher = shared_ciphertext(sc, base_path, base_files, 'db.mdbx')
+			end
+			if cipher then
+				hardlink(dst, cipher, false)
+			else
+				local ok, err = try_backup_command{'age', '-r', key, '-o',
+					abspath(dst), abspath(sc:path())}
+				if not ok then return nil, err end
+			end
+		elseif sc:is('dir', false) then
+			mkdir(dst, false, '0700', false)
+		elseif sc:is('symlink', false) then
+			symlink(dst, readlink(sc:path(), 'raw'), false, false)
+		end
+		::continue::
+	end
+	save(indir(stage, 'key'), key)
+	rm_rf(cache)
+	rename(stage, cache, false)
+	return indir(cache, 'files')
+end
+
+local function try_upload_backup(path, src, machine, encrypted)
+	local ssh = 'ssh -F '..abspath(varpath'mm_backup/ssh_config')
+	local flags = encrypted and '-crltz' or '-rltz'
+	local ok, err_s, code = try_backup_command{'rsync', flags, '-e', ssh,
+		'--exclude=/'..encrypted_dir,
+		'--exclude=/'..uploaded_to_file, '--exclude=/'..uploaded_to_file..'~*',
+		'--', abspath(src)..'/', machine..':'..basename(path)..'/'}
+	--the backup machine refuses backups that it already has.
+	if not ok and not err_s:has'MM_BACKUP_EXISTS' then
+		return nil, _('rsync failed (%s): %s', code, err_s)
+	end
+	local file = indir(path, uploaded_to_file)
+	local uploaded_to = load(file) or ''
+	for uploaded_machine in words(uploaded_to) do
+		if uploaded_machine == machine then return ok or false end
+	end
+	local prefix = uploaded_to ~= '' and uploaded_to..' ' or ''
+	save(file, prefix..machine)
+	return ok or false
+end
+
+local function upload_backup(timestamp, machines)
 	assertf(timestamp and timestamp:match(backup_timestamp),
 		'expected backup timestamp (yyyy-mm-dd-hh-mm-ss)')
 	return with_owner(function()
 		local dir = varpath'backups'
-		lock_backups(dir)
+		local lock = lock_backups(dir)
 		local path = indir(dir, timestamp)
 		check_exists(path, 'dir', false)
-		local ssh = 'ssh -F '..abspath(varpath'mm_backup/ssh_config')
-		local ok, err_s, code = try_rsync{'rsync', '-rltz', '-e', ssh,
-			'--exclude=/'..uploaded_to_file, '--exclude=/'..uploaded_to_file..'~*',
-			'--', abspath(path)..'/', machine..':'..timestamp..'/'}
-		if ok then
-			local file = indir(path, uploaded_to_file)
-			local uploaded_to = load(file) or ''
-			for uploaded_machine in words(uploaded_to) do
-				if uploaded_machine == machine then return true end
+		local key = config'backup_encrypt_key'
+		local src = path
+		if key then
+			local err
+			src, err = try_encrypt_backup(lock, path, key)
+			if not src then
+				say('%s: backup encryption failed: %s', timestamp, err)
+				return true
 			end
-			local prefix = uploaded_to ~= '' and uploaded_to..' ' or ''
-			save(file, prefix..machine)
-			return true
 		end
-		--the backup machine refuses backups that it already has.
-		if err_s:has'MM_BACKUP_EXISTS' then return false end
-		return nil, _('rsync failed (%s): %s', code, err_s)
+		local failed = false
+		for machine in words(machines) do
+			local ok, err = try_upload_backup(path, src, machine, key)
+			if err then failed = true end
+			say('%s %s %s', timestamp, machine,
+				ok and 'uploaded' or ok == false and 'already uploaded' or err)
+		end
+		return failed
 	end)
-end
-
-local function upload_backup(timestamp, machines)
-	local failed = false
-	for machine in words(machines) do
-		local ok, err = try_upload_backup(timestamp, machine)
-		if err then failed = true end
-		say('%s %s %s', timestamp, machine,
-			ok and 'uploaded' or ok == false and 'already uploaded' or err)
-	end
-	return failed
 end
 
 rowset_action('backups', {
@@ -345,17 +420,28 @@ cmd('restore [TIMESTAMP|latest]', 'List backups or restore with the app stopped'
 		end
 	end)
 
-cmd('upload-backup TIMESTAMP|all', 'Upload one or all backups to the backup machines',
+cmd('upload-backup [TIMESTAMP|all]', 'List backups and upload destinations, or upload backups',
 	function(_, timestamp)
-		local machines = assertf(config'backup_machines', 'no backup machines configured')
-		local names = {timestamp}
-		if timestamp == 'all' then
+		local machines = timestamp
+			and assertf(config'backup_machines', 'no backup machines configured')
+		local dir = varpath'backups'
+		local names
+		if not timestamp or timestamp == 'all' then
 			names = {}
-			for name in backup_dirs(varpath'backups') do add(names, name) end
+			for name in backup_dirs(dir) do add(names, name) end
 			sort(names)
+		else
+			names = {timestamp}
 		end
-		for _, name in ipairs(names) do
-			upload_backup(name, machines)
+		if timestamp then
+			for _, name in ipairs(names) do upload_backup(name, machines) end
+		elseif #names == 0 then
+			say'No backups found.'
+		else
+			for _, name in ipairs(names) do
+				local uploaded_to = load(indir(indir(dir, name), uploaded_to_file))
+				say('%s %s', name, repl(uploaded_to, '', nil) or '-')
+			end
 		end
 	end)
 
