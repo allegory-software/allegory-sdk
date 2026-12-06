@@ -33,6 +33,14 @@ local function latest_backup(dir, find_full, before)
 	return latest, latest_full
 end
 
+local function delete_backup(path)
+	local stage = path..'~delete'
+	if exists(path, 'dir', false) then
+		rename(path, stage, false)
+	end
+	rm_rf(stage)
+end
+
 rowset.backups = virtual_rowset(function(rs)
 	rs.label = 'Backups'
 	rs.allow = 'dev'
@@ -76,12 +84,7 @@ rowset.backups = virtual_rowset(function(rs)
 		with_owner(function()
 			local dir = varpath'backups'
 			lock_backups(dir)
-			local path = indir(dir, timestamp)
-			local stage = path..'~delete'
-			if exists(path, 'dir', false) then
-				rename(path, stage, false)
-			end
-			rm_rf(stage)
+			delete_backup(indir(dir, timestamp))
 		end)
 	end
 end)
@@ -171,6 +174,32 @@ rowset_action('backups', {
 	end,
 })
 
+local function backup_disk_usage(dir)
+	local p = exec{cmd = {'du', '-sk', '--', dir}, stdout = true, autokill = true}
+	local s = pbuffer{f = p.stdout}:readall():tostring()
+	p.stdout:close()
+	local code, err = p:wait()
+	p:forget()
+	assertf(code == 0, 'du failed: %s', err or code)
+	return tonumber(s:match'^%d+')
+end
+
+local function clean_old_backups(dir)
+	local quota = config'backup_quota'
+	if not quota then return end
+	local quota_kb = quota * 1024^2
+	if backup_disk_usage(dir) <= quota_kb then return end
+
+	local days = config('backup_min_retention_days', 7)
+	local min_ts = os.date('!%Y-%m-%d-%H-%M-%S', os.time() - days * 86400)
+	local names = sort(collect(backup_dirs(dir, min_ts)))
+	for _, name in ipairs(names) do
+		delete_backup(indir(dir, name))
+		if backup_disk_usage(dir) <= quota_kb then return end
+	end
+	error'Backup quota exceeded.'
+end
+
 local function backup(db_file, app_db, mode, base_timestamp)
 	assertf(not mode or mode == 'full' or mode == 'incremental',
 		'expected full or incremental backup mode')
@@ -184,6 +213,7 @@ local function backup(db_file, app_db, mode, base_timestamp)
 		local dir = varpath'backups'
 		mkdir(dir, true)
 		local lock = lock_backups(dir)
+		clean_old_backups(dir)
 
 		local find_full = mode ~= 'full' and not base_timestamp
 		local last, latest_full = latest_backup(dir, find_full)
@@ -333,12 +363,11 @@ local function try_upload_backup(path, src, machine, encrypted)
 		return nil, _('rsync failed (%s): %s', code, err_s)
 	end
 	local file = indir(path, uploaded_to_file)
-	local uploaded_to = load(file) or ''
-	for uploaded_machine in words(uploaded_to) do
-		if uploaded_machine == machine then return ok or false end
-	end
-	local prefix = uploaded_to ~= '' and uploaded_to..' ' or ''
-	save(file, prefix..machine)
+	local uploaded_to0 = load(file) or ''
+	local machines = collect(words(uploaded_to0))
+	if not indexof(machine, machines) then add(machines, machine) end
+	local uploaded_to = cat(sort(machines), ' ')
+	if uploaded_to ~= uploaded_to0 then save(file, uploaded_to) end
 	return ok or false
 end
 
