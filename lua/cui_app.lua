@@ -333,7 +333,7 @@ local function cui_app(...)
 		db:track_row_changes(true)
 	end
 	function app:backup(mode, base_timestamp)
-		return cui_backup.backup(db_file, app_db, mode, base_timestamp)
+		return (cui_backup.backup(db_file, app_db, mode, base_timestamp))
 	end
 	function app:restore(timestamp)
 		cui_backup.restore(db_file, app_db, timestamp)
@@ -342,6 +342,7 @@ local function cui_app(...)
 		prepare_table_rowsets()
 		prepare_rowsets()
 		watch_row_changes(db())
+		cui_backup.start_timer(db_file, app_db)
 	end)
 	after(logging.rpc, 'close_all_sockets', function()
 		if app_db then

@@ -1,11 +1,13 @@
---cui_backup: MDBX and upload backups for CUI apps.
+
+--cui_backup: MDBX and upload backups for cui_app.
 --Written by Cosmin Apreutesei. Public Domain.
 
 local backup_timestamp = '^%d%d%d%d%-%d%d%-%d%d%-%d%d%-%d%d%-%d%d$'
+local backup_timestamp_format = '!%Y-%m-%d-%H-%M-%S'
 local uploaded_to_file = 'uploaded_to'
 local encrypted_dir = '.encrypted'
 local lock_backups
-local backup_and_upload
+local upload_created_backup
 
 local function backup_dirs(dir, before)
 	local next_dir, dirs = try_ls(dir)
@@ -33,6 +35,11 @@ local function latest_backup(dir, find_full, before)
 	return latest, latest_full
 end
 
+local function base_backup_name(path)
+	local target = readlink(indir(path, 'base'), 'raw')
+	return target and basename(target)
+end
+
 local function delete_backup(path)
 	local stage = path..'~delete'
 	if exists(path, 'dir', false) then
@@ -45,12 +52,14 @@ rowset.backups = virtual_rowset(function(rs)
 	rs.label = 'Backups'
 	rs.allow = 'dev'
 	rs.pk = 'backup_time'
+	rs.parent_col = 'parent'
 	rs.fields = {
-		{name = 'backup_time', label = 'Backup time (UTC)'},
+		{name = 'backup_time', label = 'Backup time (UTC)', readonly = true},
 		{name = 'mdbx_base_size', label = 'MDBX base file size', type = 'filesize'},
 		{name = 'mdbx_delta_size', label = 'MDBX delta file size', type = 'filesize'},
 		{name = 'uploads_size', label = 'Uploads size', type = 'filesize'},
 		{name = 'uploaded_to', label = 'Uploaded to'},
+		{name = 'parent', label = 'Base backup'},
 	}
 
 	function rs:load_rows(res)
@@ -69,8 +78,9 @@ rowset.backups = virtual_rowset(function(rs)
 				end
 			end
 			local uploaded_to = load(indir(path, uploaded_to_file))
+			local parent = not full_size and base_backup_name(path) or null
 			add(rows, {name, base_size, delta_size, uploads_size,
-				repl(uploaded_to, '', nil) or null})
+				repl(uploaded_to, '', nil) or null, parent})
 			::continue::
 		end
 		res.rows = sort(rows, function(a, b) return a[1] > b[1] end)
@@ -101,7 +111,7 @@ end
 rowset_action('backups', {
 	name = 'backup', label = 'Backup', reload = true,
 	fn = function()
-		local _, failed = backup_and_upload()
+		local failed = upload_created_backup(app:backup())
 		return upload_notification(failed)
 	end,
 })
@@ -185,22 +195,22 @@ local function backup_disk_usage(dir)
 end
 
 local function clean_old_backups(dir)
-	local quota = config'backup_quota'
+	local quota = config'backup_quota_gb'
 	if not quota then return end
 	local quota_kb = quota * 1024^2
 	if backup_disk_usage(dir) <= quota_kb then return end
 
 	local days = config('backup_min_retention_days', 7)
-	local min_ts = os.date('!%Y-%m-%d-%H-%M-%S', os.time() - days * 86400)
+	local min_ts = date(backup_timestamp_format, floor(time()) - days * 86400)
 	local names = sort(collect(backup_dirs(dir, min_ts)))
 	for _, name in ipairs(names) do
 		delete_backup(indir(dir, name))
-		if backup_disk_usage(dir) <= quota_kb then return end
+		if backup_disk_usage(dir) <= quota_kb then return true end
 	end
 	error'Backup quota exceeded.'
 end
 
-local function backup(db_file, app_db, mode, base_timestamp)
+local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 	assertf(not mode or mode == 'full' or mode == 'incremental',
 		'expected full or incremental backup mode')
 	if base_timestamp then
@@ -214,7 +224,6 @@ local function backup(db_file, app_db, mode, base_timestamp)
 		mkdir(dir, true)
 		local lock = lock_backups(dir)
 		clean_old_backups(dir)
-
 		local find_full = mode ~= 'full' and not base_timestamp
 		local last, latest_full = latest_backup(dir, find_full)
 		local base
@@ -228,7 +237,7 @@ local function backup(db_file, app_db, mode, base_timestamp)
 					'full backup not found: %s', base_timestamp)
 			end
 		end
-		local dest = indir(dir, os.date('!%Y-%m-%d-%H-%M-%S'))
+		local dest = indir(dir, date(backup_timestamp_format))
 		assertf(not exists(dest, nil, false), 'backup already exists: %s', dest)
 		local stage = make_stage(lock, dest..'~'..getpid(), 'backup')
 
@@ -240,12 +249,19 @@ local function backup(db_file, app_db, mode, base_timestamp)
 		end
 		if base then
 			local stage_base = indir(stage, 'db.base.mdbx')
+			local delta = indir(stage, 'db.delta')
 			hardlink(stage_base, base)
-			db:backup(indir(stage, 'db.delta'), stage_base)
-			symlink(indir(stage, 'base'), '../'..base_timestamp)
-		else
-			db:backup(indir(stage, 'db.mdbx'))
+			db:backup(delta, stage_base)
+			local limit = file_attr(stage_base, 'size') / (inc_count or 10)
+			if file_attr(delta, 'size') > limit then
+				rmfile(delta)
+				rmfile(stage_base)
+				base = nil
+			else
+				symlink(indir(stage, 'base'), '../'..base_timestamp)
+			end
 		end
+		if not base then db:backup(indir(stage, 'db.mdbx')) end
 
 		local uploads = varpath'uploads'
 		local stage_uploads = indir(stage, 'uploads')
@@ -253,7 +269,7 @@ local function backup(db_file, app_db, mode, base_timestamp)
 		mkdir(stage_uploads)
 		if exists(uploads) then copy_uploads(uploads, stage_uploads, link_dest) end
 		rename(stage, dest, false)
-		return dest
+		return dest, not base
 	end)
 end
 
@@ -414,17 +430,77 @@ rowset_action('backups', {
 	end,
 })
 
-function backup_and_upload(mode, base_timestamp)
-	local path = app:backup(mode, base_timestamp)
+function upload_created_backup(path)
 	local machines = config'backup_machines'
-	local failed = machines and upload_backup(basename(path), machines)
-	return path, failed
+	return machines and upload_backup(basename(path), machines)
 end
 
-cmd('backup [full|incremental [BASE_TIMESTAMP]]',
-	'Back up the database and uploads, then send the backup to the backup machines',
+local function backup_time(timestamp)
+	if timestamp then
+		return time(true, timestamp:match('(%d+)-(%d+)-(%d+)-(%d+)-(%d+)-(%d+)'))
+	end
+end
+
+local function start_timer(db_file, app_db)
+	if config'app_instance' ~= 1 then return end
+	local fh = config'backup_interval_full_hours'
+	local ih = config'backup_interval_incremental_hours'
+	if not fh and not ih then return end
+	local full_s = fh and fh * 3600 or 1/0
+	local inc_s = ih and ih * 3600 or full_s
+	assertf(full_s > 0 and inc_s > 0, 'backup intervals must be positive')
+
+	local function loop()
+		local last, last_full = latest_backup(varpath'backups', true)
+		local last_full_time = backup_time(last_full)
+		local delay = last and max(0, backup_time(last) + inc_s - time()) or 0
+		while true do
+			wait(delay)
+			local now = time()
+			local full_at = last_full_time and last_full_time + full_s
+			local full = not ih or not full_at or full_at < now
+			local n = fh and not full and max(1, ceil((full_at - now) / inc_s)) or nil
+			local ok, path, is_full = pcall(backup, db_file, app_db,
+				full and 'full' or nil, nil, n)
+			if ok then
+				local uploaded, ret = pcall(upload_created_backup, path)
+				if not uploaded and ret == CANCEL then return end
+				if not uploaded then
+					log('ERROR', 'backup', 'upload', '%s', ret)
+				elseif ret then
+					log('ERROR', 'backup', 'upload', 'backup upload failed: %s', path)
+				end
+				if is_full then last_full_time = time() end
+			else
+				if path == CANCEL then return end
+				log('ERROR', 'backup', 'run', '%s', path)
+			end
+			delay = inc_s
+		end
+	end
+	resume(thread(loop, 'scheduled backup'))
+end
+
+local function list_backups()
+	local dir = varpath'backups'
+	local names = sort(collect(backup_dirs(dir)))
+	if #names == 0 then return say'No backups found.' end
+	for _, name in ipairs(names) do
+		local path = indir(dir, name)
+		local uploaded_to = load(indir(path, uploaded_to_file))
+		say('%s %s %s', name, base_backup_name(path) or '-',
+			repl(uploaded_to, '', nil) or '-')
+	end
+end
+
+local backup_usage = 'backup list|full|incremental [BASE_TIMESTAMP]'
+cmd(backup_usage,
+	'List backups, or back up the database and uploads and send the backup',
 	function(_, mode, base_timestamp)
-		local path = backup_and_upload(mode, base_timestamp)
+		if not mode then return say('Usage: %s', backup_usage) end
+		if mode == 'list' then return list_backups() end
+		local path = app:backup(mode, base_timestamp)
+		upload_created_backup(path)
 		say('%s', path)
 	end)
 
@@ -449,29 +525,16 @@ cmd('restore [TIMESTAMP|latest]', 'List backups or restore with the app stopped'
 		end
 	end)
 
-cmd('upload-backup [TIMESTAMP|all]', 'List backups and upload destinations, or upload backups',
+local upload_backup_usage = 'upload-backup list|TIMESTAMP|all'
+cmd(upload_backup_usage, 'List backups and upload destinations, or upload backups',
 	function(_, timestamp)
-		local machines = timestamp
-			and assertf(config'backup_machines', 'no backup machines configured')
-		local dir = varpath'backups'
-		local names
-		if not timestamp or timestamp == 'all' then
-			names = {}
-			for name in backup_dirs(dir) do add(names, name) end
-			sort(names)
-		else
-			names = {timestamp}
-		end
-		if timestamp then
-			for _, name in ipairs(names) do upload_backup(name, machines) end
-		elseif #names == 0 then
-			say'No backups found.'
-		else
-			for _, name in ipairs(names) do
-				local uploaded_to = load(indir(indir(dir, name), uploaded_to_file))
-				say('%s %s', name, repl(uploaded_to, '', nil) or '-')
-			end
-		end
+		if not timestamp then return say('Usage: %s', upload_backup_usage) end
+		if timestamp == 'list' then return list_backups() end
+		local machines = assertf(config'backup_machines',
+			'no backup machines configured')
+		local names = timestamp == 'all'
+			and sort(collect(backup_dirs(varpath'backups'))) or {timestamp}
+		for _, name in ipairs(names) do upload_backup(name, machines) end
 	end)
 
-return {backup = backup, restore = restore}
+return {backup = backup, restore = restore, start_timer = start_timer}
