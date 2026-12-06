@@ -215,6 +215,11 @@ local function register_rowset_text(rs)
 	for name, def in pairs(rs.params or empty) do
 		register_field_texts(rs.name, def, name)
 	end
+	for _, action in ipairs(rs.actions or empty) do
+		if action.label then
+			S_ids_add_id('rowset', rs.name, action.name, action.label)
+		end
+	end
 end
 
 local rowset_mt = {}
@@ -631,9 +636,13 @@ function virtual_rowset(init, ...)
 		end
 		local client_actions = rs.actions and {}
 		for i, action in ipairs(rs.actions or empty) do
+			local label = action.label
+			if translate and label then
+				label = S_for('rowset', action.name, label)
+			end
 			client_actions[i] = {
 				name   = action.name,
-				label  = action.label,
+				label  = label,
 				reload = action.reload,
 			}
 		end
@@ -1109,8 +1118,7 @@ function virtual_rowset(init, ...)
 			if a.name == post.action then action = a end
 		end
 		checkfound(action, 'action not found')
-		action.fn(rs, checkarg(post.pks), params)
-		return {}
+		return action.fn(rs, checkarg(post.pks), params) or {}
 	end
 
 	init(rs, ...)

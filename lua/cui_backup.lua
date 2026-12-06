@@ -2,7 +2,9 @@
 --Written by Cosmin Apreutesei. Public Domain.
 
 local backup_timestamp = '^%d%d%d%d%-%d%d%-%d%d%-%d%d%-%d%d%-%d%d$'
+local uploaded_to_file = 'uploaded_to'
 local lock_backups
+local backup_and_upload
 
 local function backup_dirs(dir)
 	local next_dir, dirs = try_ls(dir)
@@ -37,6 +39,7 @@ rowset.backups = virtual_rowset(function(rs)
 		{name = 'mdbx_base_size', label = 'MDBX base file size', type = 'filesize'},
 		{name = 'mdbx_delta_size', label = 'MDBX delta file size', type = 'filesize'},
 		{name = 'uploads_size', label = 'Uploads size', type = 'filesize'},
+		{name = 'uploaded_to', label = 'Uploaded to'},
 	}
 
 	function rs:load_rows(res)
@@ -54,7 +57,9 @@ rowset.backups = virtual_rowset(function(rs)
 					uploads_size = uploads_size + (sc:size() or 0)
 				end
 			end
-			add(rows, {name, base_size, delta_size, uploads_size})
+			local uploaded_to = load(indir(path, uploaded_to_file))
+			add(rows, {name, base_size, delta_size, uploads_size,
+				repl(uploaded_to, '', nil) or null})
 			::continue::
 		end
 		res.rows = sort(rows, function(a, b) return a[1] > b[1] end)
@@ -64,7 +69,7 @@ rowset.backups = virtual_rowset(function(rs)
 		local timestamp = vals['backup_time:old']
 		check_for('row', self, 'delete',
 			timestamp and timestamp ~= null and timestamp:match(backup_timestamp),
-			'invalid backup timestamp')
+			S('invalid_backup_timestamp', 'invalid backup timestamp'))
 		with_owner(function()
 			local dir = varpath'backups'
 			lock_backups(dir)
@@ -78,10 +83,20 @@ rowset.backups = virtual_rowset(function(rs)
 	end
 end)
 
+local function upload_notification(failed)
+	if failed then
+		return {
+			notify = S('backup_upload_failed', 'Backup upload failed.'),
+			notify_kind = 'error',
+		}
+	end
+end
+
 rowset_action('backups', {
 	name = 'backup', label = 'Backup', reload = true,
 	fn = function()
-		app:backup()
+		local _, failed = backup_and_upload()
+		return upload_notification(failed)
 	end,
 })
 
@@ -146,7 +161,7 @@ end
 rowset_action('backups', {
 	name = 'make_backup_full', label = 'Make backup full', reload = true,
 	fn = function(_, pks)
-		checkarg(#pks == 1, 'select one backup')
+		checkarg(#pks == 1, S('select_one_backup', 'select one backup'))
 		make_backup_full(pks[1][1])
 	end,
 })
@@ -162,7 +177,7 @@ local function backup(db_file, app_db, mode, base_timestamp)
 	require'mdbx_backup'
 	return with_owner(function()
 		local dir = varpath'backups'
-		mkdir(dir, true, '0700')
+		mkdir(dir, true)
 		local lock = lock_backups(dir)
 
 		local find_full = mode ~= 'full' and not base_timestamp
@@ -251,18 +266,62 @@ local function try_upload_backup(timestamp, machine)
 		local path = indir(dir, timestamp)
 		check_exists(path, 'dir', false)
 		local ssh = 'ssh -F '..abspath(varpath'mm_backup/ssh_config')
-		local ok, err_s, code = try_rsync{'rsync', '-rltz', '-e', ssh, '--',
-			abspath(path)..'/', machine..':'..timestamp..'/'}
-		if ok then return true end
+		local ok, err_s, code = try_rsync{'rsync', '-rltz', '-e', ssh,
+			'--exclude=/'..uploaded_to_file, '--exclude=/'..uploaded_to_file..'~*',
+			'--', abspath(path)..'/', machine..':'..timestamp..'/'}
+		if ok then
+			local file = indir(path, uploaded_to_file)
+			local uploaded_to = load(file) or ''
+			for uploaded_machine in words(uploaded_to) do
+				if uploaded_machine == machine then return true end
+			end
+			local prefix = uploaded_to ~= '' and uploaded_to..' ' or ''
+			save(file, prefix..machine)
+			return true
+		end
 		--the backup machine refuses backups that it already has.
 		if err_s:has'MM_BACKUP_EXISTS' then return false end
 		return nil, _('rsync failed (%s): %s', code, err_s)
 	end)
 end
 
-cmd('backup [full|incremental [BASE_TIMESTAMP]]', 'Back up the database and uploads',
+local function upload_backup(timestamp, machines)
+	local failed = false
+	for machine in words(machines) do
+		local ok, err = try_upload_backup(timestamp, machine)
+		if err then failed = true end
+		say('%s %s %s', timestamp, machine,
+			ok and 'uploaded' or ok == false and 'already uploaded' or err)
+	end
+	return failed
+end
+
+rowset_action('backups', {
+	name = 'upload_backup', label = 'Upload backup', reload = true,
+	fn = function(_, pks)
+		checkarg(#pks > 0, S('select_backups_to_upload', 'select backups to upload'))
+		local machines = checkarg(config'backup_machines',
+			S('no_backup_machines_configured', 'no backup machines configured'))
+		local failed = false
+		for _, pk in ipairs(pks) do
+			if upload_backup(pk[1], machines) then failed = true end
+		end
+		return upload_notification(failed)
+	end,
+})
+
+function backup_and_upload(mode, base_timestamp)
+	local path = app:backup(mode, base_timestamp)
+	local machines = config'backup_machines'
+	local failed = machines and upload_backup(basename(path), machines)
+	return path, failed
+end
+
+cmd('backup [full|incremental [BASE_TIMESTAMP]]',
+	'Back up the database and uploads, then send the backup to the backup machines',
 	function(_, mode, base_timestamp)
-		say('%s', app:backup(mode, base_timestamp))
+		local path = backup_and_upload(mode, base_timestamp)
+		say('%s', path)
 	end)
 
 cmd('make-backup-full TIMESTAMP', 'Convert an incremental backup to a full backup',
@@ -296,11 +355,7 @@ cmd('upload-backup TIMESTAMP|all', 'Upload one or all backups to the backup mach
 			sort(names)
 		end
 		for _, name in ipairs(names) do
-			for machine in words(machines) do
-				local ok, err = try_upload_backup(name, machine)
-				say('%s %s %s', name, machine,
-					ok and 'uploaded' or ok == false and 'already uploaded' or err)
-			end
+			upload_backup(name, machines)
 		end
 	end)
 
