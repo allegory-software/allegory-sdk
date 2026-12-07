@@ -284,6 +284,7 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 		if app_version then save(indir(files, 'app_version'), app_version) end
 		if sdk_commit then save(indir(files, 'sdk_commit'), sdk_commit) end
 		rename(stage, dest, false)
+		wait_exec{'sync', '-f', '--', dest}
 		return dest, not base
 	end)
 end
@@ -317,9 +318,15 @@ local function restore(db_file, app_db, timestamp)
 		end
 		chmod(stage_db, file_attr(file, 'perms') or '0660')
 
-		copy_uploads(src_uploads, varpath'uploads', '--delete')
+		local uploads = varpath'uploads'
+		local stage_uploads = make_stage(lock, uploads..'~restore-'..getpid(), 'restore')
+		copy_uploads(src_uploads, stage_uploads)
+		local old_uploads = stage_uploads..'~old'
+		if exists(uploads, nil, false) then rename(uploads, old_uploads, false) end
+		rename(stage_uploads, uploads, false)
 		rmfile(file..'.changes')
 		rename(stage_db, file, false)
+		rm_rf(old_uploads)
 	end)
 end
 
