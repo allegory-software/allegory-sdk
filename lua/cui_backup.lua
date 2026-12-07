@@ -60,6 +60,8 @@ rowset.backups = virtual_rowset(function(rs)
 		{name = 'uploads_size', label = 'Uploads size', type = 'filesize'},
 		{name = 'uploaded_to', label = 'Uploaded to'},
 		{name = 'parent', label = 'Base backup'},
+		{name = 'app_commit', label = 'App commit', readonly = true},
+		{name = 'app_version', label = 'App version', readonly = true},
 	}
 
 	function rs:load_rows(res)
@@ -80,8 +82,10 @@ rowset.backups = virtual_rowset(function(rs)
 			end
 			local uploaded_to = load(indir(path, uploaded_to_file))
 			local parent = not full_size and base_backup_name(files) or null
+			local app_commit = load(indir(files, 'app_commit')) or null
+			local app_version = load(indir(files, 'app_version')) or null
 			add(rows, {name, base_size, delta_size, uploads_size,
-				repl(uploaded_to, '', nil) or null, parent})
+				repl(uploaded_to, '', nil) or null, parent, app_commit, app_version})
 			::continue::
 		end
 		res.rows = sort(rows, function(a, b) return a[1] > b[1] end)
@@ -274,8 +278,10 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 		mkdir(stage_uploads)
 		if exists(uploads) then copy_uploads(uploads, stage_uploads, link_dest) end
 		local app_commit = git_commit(scriptdir())
+		local app_version = config'version'
 		local sdk_commit = git_commit(exedir())
 		if app_commit then save(indir(files, 'app_commit'), app_commit) end
+		if app_version then save(indir(files, 'app_version'), app_version) end
 		if sdk_commit then save(indir(files, 'sdk_commit'), sdk_commit) end
 		rename(stage, dest, false)
 		return dest, not base
