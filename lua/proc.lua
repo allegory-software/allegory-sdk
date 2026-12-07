@@ -22,6 +22,8 @@ EXEC/KILL/PROCESS INFO
 	p:forget()                                      close process handles
 	p:try_close()                                   kill(9) and forget
 	p:info() -> t                                   parse /proc/PID/stat
+	try_wait_exec(cmd) -> stdout, stderr, code | nil, err
+	wait_exec(cmd) -> stdout, stderr                raise on failure or nonzero exit
 	kill(pid, [signal=SIGTERM]) -> ok | nil,err     kill a process
 	proc_info([pid]) -> t                           parse /proc/PID/stat
 ENV VARS
@@ -755,6 +757,48 @@ function try_exec(t, ...)
 	else
 		return _exec(t, ...)
 	end
+end
+
+function try_wait_exec(cmd)
+	if currentthread() == mainthread() then
+		return run(try_wait_exec, cmd)
+	end
+	return with_owner(function()
+		local ok, p, err = catch('proc', try_exec, {
+			cmd = cmd, stdout = true, stderr = true, autokill = true,
+		})
+		if not ok then return nil, p end
+		if not p then return nil, err end
+
+		local stdout, stderr
+		local ts = threadset()
+		resume(ts:thread(function()
+			stdout = pbuffer{f = p.stdout}:readall(1/0):tostring()
+		end, 'read stdout'))
+		resume(ts:thread(function()
+			stderr = pbuffer{f = p.stderr}:readall(1/0):tostring()
+		end, 'read stderr'))
+		ok, err = ts:wait()
+		if not ok then return nil, err end
+		ok, err = ts:join()
+		if not ok then return nil, err end
+
+		local code, err = p:wait()
+		if not code then return nil, err end
+		return stdout, stderr, code
+	end)
+end
+
+function wait_exec(cmd)
+	local stdout, stderr, code = try_wait_exec(cmd)
+	if not stdout then
+		check_for('proc', cmdline_quote_cmd(cmd), 'exec', nil, stderr)
+	end
+	if code ~= 0 then
+		local details = stderr == '' and '' or '\n'..stderr
+		check_for('proc', cmdline_quote_cmd(cmd), 'exec', nil, 'exit code %d%s', code, details)
+	end
+	return stdout, stderr
 end
 
 --script|{script,arg1,...}, env, ...

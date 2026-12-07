@@ -36,8 +36,8 @@ local function latest_backup(dir, find_full, before)
 end
 
 local function base_backup_name(files)
-	local target = readlink(indir(files, 'base'), 'raw')
-	return target and basename(target)
+	local path = indir(files, 'base')
+	return load(path)
 end
 
 local function delete_backup(path)
@@ -187,12 +187,7 @@ rowset_action('backups', {
 })
 
 local function backup_disk_usage(dir)
-	local p = exec{cmd = {'du', '-sk', '--', dir}, stdout = true, autokill = true}
-	local s = pbuffer{f = p.stdout}:readall():tostring()
-	p.stdout:close()
-	local code, err = p:wait()
-	p:forget()
-	assertf(code == 0, 'du failed: %s', err or code)
+	local s = wait_exec{'du', '-sk', '--', dir}
 	return tonumber(s:match'^%d+')
 end
 
@@ -210,6 +205,11 @@ local function clean_old_backups(dir)
 		if backup_disk_usage(dir) <= quota_kb then return true end
 	end
 	error'Backup quota exceeded.'
+end
+
+local function git_commit(dir)
+	local s, _, code = try_wait_exec{'git', '-C', dir, 'rev-parse', '--verify', 'HEAD'}
+	if code == 0 then return trim(s) end
 end
 
 local function backup(db_file, app_db, mode, base_timestamp, inc_count)
@@ -262,7 +262,7 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 				rmfile(stage_base)
 				base = nil
 			else
-				symlink(indir(files, 'base'), '../../'..base_timestamp)
+				save(indir(files, 'base'), base_timestamp)
 			end
 		end
 		if not base then db:backup(indir(files, 'db.mdbx')) end
@@ -273,6 +273,10 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 			and '--link-dest='..abspath(indir(dir, last, 'files', 'uploads'))
 		mkdir(stage_uploads)
 		if exists(uploads) then copy_uploads(uploads, stage_uploads, link_dest) end
+		local app_commit = git_commit(scriptdir())
+		local sdk_commit = git_commit(exedir())
+		if app_commit then save(indir(files, 'app_commit'), app_commit) end
+		if sdk_commit then save(indir(files, 'sdk_commit'), sdk_commit) end
 		rename(stage, dest, false)
 		return dest, not base
 	end)
@@ -342,7 +346,8 @@ local function try_encrypt_backup(lock, path, src, key)
 	local prev_path = prev and indir(dir, prev)
 	local prev_files = prev_path and encrypted_files(prev_path, key)
 	local prev_src = prev_files and indir(prev_path, 'files')
-	local base_path = readlink(indir(src, 'base'))
+	local base_name = base_backup_name(src)
+	local base_path = base_name and indir(dir, base_name)
 	local base_files = base_path and encrypted_files(base_path, key)
 	local base_src = base_files and indir(base_path, 'files')
 	for sc in scandir(src) do
@@ -495,7 +500,7 @@ local function list_backups()
 	for _, name in ipairs(names) do
 		local path = indir(dir, name)
 		local uploaded_to = load(indir(path, uploaded_to_file))
-		say('%s %s %s', name, base_backup_name(path) or '-',
+		say('%s %s %s', name, base_backup_name(indir(path, 'files')) or '-',
 			repl(uploaded_to, '', nil) or '-')
 	end
 end
