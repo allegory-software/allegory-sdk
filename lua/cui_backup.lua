@@ -279,10 +279,8 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 		if exists(uploads) then copy_uploads(uploads, stage_uploads, link_dest) end
 		local app_commit = git_commit(scriptdir())
 		local app_version = config'version'
-		local sdk_commit = git_commit(exedir())
 		if app_commit then save(indir(files, 'app_commit'), app_commit) end
 		if app_version then save(indir(files, 'app_version'), app_version) end
-		if sdk_commit then save(indir(files, 'sdk_commit'), sdk_commit) end
 		rename(stage, dest, false)
 		wait_exec{'sync', '-f', '--', dest}
 		return dest, not base
