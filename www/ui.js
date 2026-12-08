@@ -12461,6 +12461,16 @@ ui.end_master_toggle_bar = function(in_dock) {
 		ui.close_tab_strip()
 }
 
+// one master toggle: in the tab strip inside a dock tab, else in a bar.
+ui.master_toggle_bar = function(id, param, rowset_name, auto_bind, label,
+	domain, is_file
+) {
+	let in_dock = ui.in_dock_tab()
+	ui.begin_master_toggle_bar(in_dock)
+		ui.master_toggle(id, param, rowset_name, auto_bind, label, domain, is_file)
+	ui.end_master_toggle_bar(in_dock)
+}
+
 //// NAV_EDITOR: a widget that owns and edits a one-row detail nav -----------
 
 function is_nav_editor_changed(s) {
@@ -12526,15 +12536,6 @@ ui.nav_editor = function(id, opt, def) {
 	let key = ri != null ? nav.cell_input_val(ri,
 		nav.all_fields_map[def.key_col].fi) : null
 
-	let has_master_toggle = ui.has_master_toggles(nav)
-	let domain = nav.master_domains[def.key_col]
-	let in_dock = ui.in_dock_tab()
-	if (in_dock && has_master_toggle) {
-		ui.begin_master_toggle_bar(true)
-			ui.master_toggle(id, def.key_col, null, true, def.label, domain)
-		ui.end_master_toggle_bar(true)
-	}
-
 	let input_id = id+'.editor.'+key
 	if (ri != null && input_id != s.input_id
 		&& ui.focus_inside(s.input_id+'.focus_group'))
@@ -12542,11 +12543,9 @@ ui.nav_editor = function(id, opt, def) {
 
 	ui.focus_group(false, null, id)
 	ui.v(1, ui.sp())
-		if (!in_dock && has_master_toggle) {
-			ui.begin_master_toggle_bar(false)
-				ui.master_toggle(id, def.key_col, null, true, def.label, domain)
-			ui.end_master_toggle_bar(false)
-		}
+		if (ui.has_master_toggles(nav))
+			ui.master_toggle_bar(id, def.key_col, null, true, def.label,
+				nav.master_domains[def.key_col])
 		if (nav.load_error)
 			ui.text('', nav.load_error, 0)
 		let row_error = ri != null && nav.row_errors[ri]?.[0]?.error
@@ -12565,6 +12564,64 @@ ui.nav_editor = function(id, opt, def) {
 	ui.end_v()
 	ui.end_focus_group()
 	return nav
+}
+
+//// FILE_VIEWER: the file of the focused row of a master nav ---------------
+
+const text_mimes = { // {mime -> true}: text files besides text/*
+	'application/json': true,
+	'application/xml': true,
+	'application/javascript': true,
+}
+
+const code_edit_opt = {lang: null} // ui.code_edit() reads it during the call
+
+ui.file_viewer = function(id) {
+	let s = ui.state(id)
+	let master = ui.master_choice(id, 'file', null, true, null, true)
+	if (master)
+		ui.mark_follows_source(master.nav.id)
+	ui.v(1, ui.sp())
+		if (ui.has_master_toggle(null, null, id, true))
+			ui.master_toggle_bar(id, 'file', null, true, 'File', null, true)
+		let nav = master?.nav
+		let ri = nav?.focused_ri
+		let field = nav?.all_fields_map[master.cols]
+		let v = ri != null ? nav.cell_input_val(ri, field.fi) : null
+		if (v == null) {
+			ui.text('', 'Select a file', 1, 'c', 'c')
+		} else if (v.mime.startsWith('image/')) {
+			ui.img(field.file_url(v), 1, 'c', 'c')
+		} else if (v.mime.startsWith('text/') || text_mimes[v.mime]) {
+			let url = field.file_url(v)
+			if (url != s.text_url) {
+				s.text_url = url // url of the shown text file
+				s.text = null // its text, once loaded
+				s.lang = v.name.match(/\.([^./]+)$/)?.[1].toLowerCase() // its language
+				nav.load_file(field, v)
+					.then(data_url => fetch(data_url))
+					.then(res => res.text())
+					.then(function(text) {
+						let s1 = ui.state_of(id)
+						if (s1?.text_url != url)
+							return
+						s1.text = text
+						animate() // rebuild() won't work as we're not in ui.main() here!
+					})
+			}
+			if (s.text != null) {
+				code_edit_opt.lang = s.lang
+				ui.code_edit(id+'.text', s.text, null, code_edit_opt, true)
+			}
+		} else {
+			ui.text('', v.name, 1, 'c', 'c')
+		}
+	ui.end_v()
+}
+
+ui.views.file_viewer = {
+	label: 'File viewer', icon: 'eye', category: 'Tools',
+	build: function(id) { ui.file_viewer(id+'.widget') },
 }
 
 //// POLYLINE ----------------------------------------------------------------

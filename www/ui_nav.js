@@ -27,9 +27,12 @@ Master binding:
 	nav.master_domains -> {param name -> domain} | null
 	ui.master_id(id, param, rowset_name, auto_bind, [domain])
 		-> master_id | undefined
-	ui.has_master_toggle(rowset_name, [domain], [id]) -> t|f
+	ui.master_choice(id, param, rowset_name, auto_bind, [domain], [is_file])
+		-> {id, label, nav, cols, is_pk} | undefined
+	ui.has_master_toggle(rowset_name, [domain], [id], [is_file]) -> t|f
 	ui.has_master_toggles(nav) -> t|f
-	ui.master_toggle(id, param, rowset_name, auto_bind, label, [domain])
+	ui.master_toggle(id, param, rowset_name, auto_bind, label, [domain],
+		[is_file])
 	nav.set_param_frozen(param, frozen)  keep param val incl. on page reloads
 	nav.param_vals(name) -> [val, ...] | undefined    current param values
 
@@ -748,13 +751,22 @@ function follows_nav(nav, id) {
 	return false
 }
 
-// the masters of id: the sources of domain if given, else the navs with
-// rowset_name. masters must be visible, must not form a cycle and must not
-// be right of or below the current dock tab.
+// the masters of id: the file fields of all navs if is_file, else the sources
+// of domain if given, else the navs with rowset_name. masters must be visible,
+// must not form a cycle and must not be right of or below the current dock tab.
 let master_choices = [] // [{id, label, nav, cols, is_pk}, ...], reused
-function fill_master_choices(rowset_name, domain, id) {
+function fill_master_choices(rowset_name, domain, id, is_file) {
 	master_choices.length = 0
-	if (domain) {
+	if (is_file) {
+		for (let nav_rowset_name in rowset_navs)
+			for (let nav of rowset_navs[nav_rowset_name]) {
+				if (!nav.file_sources.length) continue
+				if (ui.is_state_hidden(nav.id) || follows_nav(nav, id)) continue
+				if (ui.is_after_in_dock(nav.id)) continue
+				for (let source of nav.file_sources)
+					master_choices.push(source)
+			}
+	} else if (domain) {
 		for (let nav_rowset_name in rowset_navs)
 			for (let nav of rowset_navs[nav_rowset_name]) {
 				let sources = nav.master_sources[domain]
@@ -774,8 +786,9 @@ function fill_master_choices(rowset_name, domain, id) {
 	return master_choices
 }
 
-// the preferred master, else the nearest pk master.
-function find_master(choices, preferred_id) {
+// the preferred master, else the nearest pk master, or the nearest file
+// source if is_file.
+function find_master(choices, preferred_id, is_file) {
 	if (preferred_id)
 		for (let choice of choices)
 			if (choice.id == preferred_id)
@@ -784,7 +797,7 @@ function find_master(choices, preferred_id) {
 	let nearest_depth // shared parent depth of nearest_choice
 	for (let i = choices.length-1; i >= 0; i--) { // choice index
 		let choice = choices[i]
-		if (!choice.is_pk)
+		if (!choice.is_pk && !is_file)
 			continue
 		if (!nearest_choice) {
 			nearest_choice = choice
@@ -814,20 +827,21 @@ function picked_master_id(id, param, auto_bind) {
 }
 
 // -> {id, label, nav, cols, is_pk} | undefined
-function master_choice(id, param, rowset_name, auto_bind, domain) {
+function master_choice(id, param, rowset_name, auto_bind, domain, is_file) {
 	let picked_id = picked_master_id(id, param, auto_bind)
 	if (picked_id === null)
 		return
-	let choices = fill_master_choices(rowset_name, domain, id)
-	return find_master(choices, picked_id)
+	let choices = fill_master_choices(rowset_name, domain, id, is_file)
+	return find_master(choices, picked_id, is_file)
 }
+ui.master_choice = master_choice
 
 ui.master_id = function(id, param, rowset_name, auto_bind, domain) {
 	return master_choice(id, param, rowset_name, auto_bind, domain)?.id
 }
 
-ui.has_master_toggle = function(rowset_name, domain, id) {
-	return fill_master_choices(rowset_name, domain, id).length >= 1
+ui.has_master_toggle = function(rowset_name, domain, id, is_file) {
+	return fill_master_choices(rowset_name, domain, id, is_file).length >= 1
 }
 
 ui.has_master_toggles = function(nav) {
@@ -841,14 +855,14 @@ ui.has_master_toggles = function(nav) {
 }
 
 ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
-	domain
+	domain, is_file
 ) {
 	let picked_id = picked_master_id(nav_id, param, auto_bind)
-	let choices = fill_master_choices(rowset_name, domain, nav_id)
+	let choices = fill_master_choices(rowset_name, domain, nav_id, is_file)
 	if (!choices.length)
 		return
 	let master_id = picked_id !== null
-		? find_master(choices, picked_id)?.id : undefined
+		? find_master(choices, picked_id, is_file)?.id : undefined
 	let id = nav_id+'.master.'+param
 	let field = ui.input_field(id) // enum field of the last build, or nothing
 	let has_changed = !field || field.label != label
@@ -6031,6 +6045,17 @@ ui.nav = function(id, opt) {
 				source.label = e.label+': '+col_labels.join(', ')
 			}
 		}
+		// the nav's file fields as masters of file viewers.
+		e.file_sources = [] // [{id, label, nav, cols, is_pk}, ...]
+		for (let field of all_fields)
+			if (field.has_file)
+				e.file_sources.push({
+					id: e.id+' '+field.name, label: e.label, nav: e,
+					cols: field.name, is_pk: false,
+				})
+		if (e.file_sources.length > 1) // field labels only when ambiguous.
+			for (let source of e.file_sources)
+				source.label = e.label+': '+all_fields_map[source.cols].label
 
 		group_field = ui.create_field({
 			name: '$group', label: 'Group', w: 12,

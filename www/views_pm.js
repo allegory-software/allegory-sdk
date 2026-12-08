@@ -23,19 +23,9 @@ ui.plan_model_editor = function(id) {
 	let master_id = ui.master_id(id, 'plan', rowset_name)
 	if (master_id)
 		ui.mark_follows_source(master_id)
-	let has_master_toggle = ui.has_master_toggle(rowset_name)
-	let in_dock = ui.in_dock_tab()
-	if (in_dock && has_master_toggle) {
-		ui.begin_master_toggle_bar(true)
-			ui.master_toggle(id, 'plan', rowset_name, true, 'Plan')
-		ui.end_master_toggle_bar(true)
-	}
 	ui.v(1, ui.sp())
-		if (!in_dock && has_master_toggle) {
-			ui.begin_master_toggle_bar(false)
-				ui.master_toggle(id, 'plan', rowset_name, true, 'Plan')
-			ui.end_master_toggle_bar(false)
-		}
+		if (ui.has_master_toggle(rowset_name))
+			ui.master_toggle_bar(id, 'plan', rowset_name, true, 'Plan')
 		let master = ui.state_of(master_id)
 		let house = master?.nav.focused_ri != null
 			? ui.state_of(master.input_id, 'house') : null

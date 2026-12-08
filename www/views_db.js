@@ -39,18 +39,9 @@ ui.db_rows = function(id) {
 	let master_id = ui.master_id(id, 'table', rowset_name)
 	if (master_id)
 		ui.mark_follows_source(master_id)
-	let has_master_toggle = ui.has_master_toggle(rowset_name)
-	if (ui.in_dock_tab() && has_master_toggle) {
-		ui.begin_master_toggle_bar(true)
-			ui.master_toggle(id, 'table', rowset_name, true, 'Table')
-		ui.end_master_toggle_bar(true)
-	}
 	ui.v()
-		if (!ui.in_dock_tab() && has_master_toggle) {
-			ui.begin_master_toggle_bar(false)
-				ui.master_toggle(id, 'table', rowset_name, true, 'Table')
-			ui.end_master_toggle_bar(false)
-		}
+		if (ui.has_master_toggle(rowset_name))
+			ui.master_toggle_bar(id, 'table', rowset_name, true, 'Table')
 		build_table_rows(id, master_id)
 	ui.end_v()
 }
