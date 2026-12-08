@@ -12576,6 +12576,9 @@ const text_mimes = { // {mime -> true}: text files besides text/*
 
 const code_edit_opt = {lang: null} // ui.code_edit() reads it during the call
 
+const cursor_left  = 'url(cursors/cursor_left.svg) 16 16, w-resize'
+const cursor_right = 'url(cursors/cursor_right.svg) 16 16, e-resize'
+
 ui.file_viewer = function(id) {
 	let s = ui.state(id)
 	let master = ui.master_choice(id, 'file', null, true, null, true)
@@ -12594,9 +12597,14 @@ ui.file_viewer = function(id) {
 				nav.move_focus(true, true, rows, 0, {input: nav})
 		}
 		// while the modal is open, the nav's focus is moved up on a click on the
-		// left half of the screen and down on a click on the right half.
-		if (nav && is_clicked && ui.state_of(modal_id, 'open'))
-			nav.move_focus(true, true, ui.mx < screen_w / 2 ? -1 : 1, 0, {input: nav})
+		// left half of the screen and down on a click on the right half, and the
+		// cursor is set to match.
+		if (ui.hit(content_id) && ui.state_of(modal_id, 'open')) {
+			let rows = ui.mx < screen_w / 2 ? -1 : 1
+			ui.set_cursor(rows < 0 ? cursor_left : cursor_right)
+			if (nav && is_clicked)
+				nav.move_focus(true, true, rows, 0, {input: nav})
+		}
 		if (is_clicked)
 			ui.set_modal_open(modal_id, true)
 		let ri = nav?.focused_ri
