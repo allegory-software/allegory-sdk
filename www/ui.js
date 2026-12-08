@@ -12585,37 +12585,56 @@ ui.file_viewer = function(id) {
 		if (ui.has_master_toggle(null, null, id, true))
 			ui.master_toggle_bar(id, 'file', null, true, 'File', null, true)
 		let nav = master?.nav
+		let content_id = id+'.content'
+		let modal_id = id+'.modal'
+		if (nav && ui.focused(content_id)) {
+			let rows = ui.keydown('arrowleft') && -1 || ui.keydown('arrowright') && 1
+			if (rows)
+				nav.move_focus(true, true, rows, 0, {input: nav})
+		}
+		if (ui.clicked(content_id))
+			ui.set_modal_open(modal_id, true)
 		let ri = nav?.focused_ri
 		let field = nav?.all_fields_map[master.cols]
 		let v = ri != null ? nav.cell_input_val(ri, field.fi) : null
-		if (v == null) {
-			ui.text('', 'Select a file', 1, 'c', 'c')
-		} else if (v.mime.startsWith('image/')) {
-			ui.img(field.file_url(v), 1, 'c', 'c')
-		} else if (v.mime.startsWith('text/') || text_mimes[v.mime]) {
-			let url = field.file_url(v)
-			if (url != s.text_url) {
-				s.text_url = url // url of the shown text file
-				s.text = null // its text, once loaded
-				s.lang = v.name.match(/\.([^./]+)$/)?.[1].toLowerCase() // its language
-				nav.load_file(field, v)
-					.then(data_url => fetch(data_url))
-					.then(res => res.text())
-					.then(function(text) {
-						let s1 = ui.state_of(id)
-						if (s1?.text_url != url)
-							return
-						s1.text = text
-						animate() // rebuild() won't work as we're not in ui.main() here!
-					})
+		// the content goes in the modal while it is open, else in the pane.
+		let is_modal_open = ui.modal(modal_id, v?.name ?? '')
+		if (is_modal_open)
+			ui.min_wh(screen_w * .9, screen_h * .9)
+		ui.focusable(content_id)
+		ui.stack(content_id, 1)
+			if (v == null) {
+				if (!is_modal_open)
+					ui.text('', 'Select a file', 1, 'c', 'c')
+			} else if (v.mime.startsWith('image/')) {
+				ui.img(field.file_url(v), 1, 'c', 'c')
+			} else if (v.mime.startsWith('text/') || text_mimes[v.mime]) {
+				let url = field.file_url(v)
+				if (url != s.text_url) {
+					s.text_url = url // url of the shown text file
+					s.text = null // its text, once loaded
+					s.lang = v.name.match(/\.([^./]+)$/)?.[1].toLowerCase() // its language
+					nav.load_file(field, v)
+						.then(data_url => fetch(data_url))
+						.then(res => res.text())
+						.then(function(text) {
+							let s1 = ui.state_of(id)
+							if (s1?.text_url != url)
+								return
+							s1.text = text
+							animate() // rebuild() won't work as we're not in ui.main() here!
+						})
+				}
+				if (s.text != null) {
+					code_edit_opt.lang = s.lang
+					ui.code_edit(id+'.text', s.text, null, code_edit_opt, true)
+				}
+			} else {
+				ui.text('', v.name, 1, 'c', 'c')
 			}
-			if (s.text != null) {
-				code_edit_opt.lang = s.lang
-				ui.code_edit(id+'.text', s.text, null, code_edit_opt, true)
-			}
-		} else {
-			ui.text('', v.name, 1, 'c', 'c')
-		}
+		ui.end_stack()
+		if (is_modal_open)
+			ui.end_modal()
 	ui.end_v()
 }
 
