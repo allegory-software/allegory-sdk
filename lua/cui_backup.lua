@@ -392,13 +392,10 @@ local function add_uploaded_to(path, machine)
 	if uploaded_to ~= uploaded_to0 then save(file, uploaded_to) end
 end
 
-local function try_upload_backup(path, src, machine, next_backup_due)
+local function try_upload_backup(path, src, machine)
 	local ssh = 'ssh -F '..abspath(varpath'mm_backup/ssh_config')
 	local args = {'rsync', '-rltz', '-e', ssh,
 		'--', abspath(src)..'/', machine..':'..basename(path)..'/'}
-	if next_backup_due then
-		insert(args, 2, '--rsync-path=rsync --next-backup-due='..next_backup_due)
-	end
 	local ok, err_s, code = try_backup_command(args)
 	--the backup machine refuses backups that it already has.
 	if not ok and not err_s:has'MM_BACKUP_EXISTS' then
@@ -448,7 +445,7 @@ local function try_upload_backup_restic(path, src, repo)
 	return true
 end
 
-local function upload_backup(timestamp, next_backup_due)
+local function upload_backup(timestamp)
 	assertf(timestamp and timestamp:match(backup_timestamp),
 		'expected backup timestamp (yyyy-mm-dd-hh-mm-ss)')
 	return with_owner(function()
@@ -468,7 +465,7 @@ local function upload_backup(timestamp, next_backup_due)
 		end
 		local failed = false
 		local function upload_to(target, try_upload)
-			local ok, err = try_upload(path, src, target, next_backup_due)
+			local ok, err = try_upload(path, src, target)
 			if err then failed = true end
 			say('%s %s %s', timestamp, target,
 				ok and 'uploaded' or ok == false and 'already uploaded' or err)
@@ -497,9 +494,9 @@ rowset_action('backups', {
 	end,
 })
 
-function upload_created_backup(path, next_backup_due)
+function upload_created_backup(path)
 	if config'backup_machines' or config'backup_restic_repos' then
-		return upload_backup(basename(path), next_backup_due)
+		return upload_backup(basename(path))
 	end
 end
 
@@ -532,7 +529,7 @@ local function start_timer(db_file, app_db)
 				full and 'full' or nil, nil, n)
 			next_backup_due = ceil(time() + inc_s)
 			if ok then
-				local uploaded, ret = pcall(upload_created_backup, path, next_backup_due)
+				local uploaded, ret = pcall(upload_created_backup, path)
 				if not uploaded and ret == CANCEL then return end
 				if not uploaded then
 					log('ERROR', 'backup', 'upload', '%s', ret)
