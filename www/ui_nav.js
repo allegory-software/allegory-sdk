@@ -6053,7 +6053,8 @@ ui.nav = function(id, opt) {
 					id: e.id+' '+field.name, label: e.label, nav: e,
 					cols: field.name, is_pk: false,
 				})
-		if (e.file_sources.length > 1) // field labels only when ambiguous.
+		// field labels only when ambiguous.
+		if (e.file_sources.length > 1)
 			for (let source of e.file_sources)
 				source.label = e.label+': '+all_fields_map[source.cols].label
 

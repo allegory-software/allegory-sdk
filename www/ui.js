@@ -11299,10 +11299,6 @@ ui.date_input = function(
 
 // ui.img (src, fr=1, align='s', valign='s', max_min_h=0, id=, zoom=1,
 //   zoom_x=.5, zoom_y=.5)
-// id: the rect of the drawn image is put in ui.state(id) keys: x, y, w, h;
-// w, h are 0 while the image is not loaded.
-// zoom: the fitted image is scaled by zoom, with its point (zoom_x, zoom_y),
-// in fractions of the image, where the fitted image's center was.
 
 function create_image(src, data) { // called from async callback!
 	let image = new Image()
@@ -11431,7 +11427,8 @@ img.position = function(a, i, axis, sx, sw) {
 	}
 }
 
-// x, y are final only after layout, so the rect is put here.
+// x, y are screen coordinates only after the translate phase, so the rect is
+// written at register time.
 img.register = function(a, i) {
 	let id = a[i+BOX_ARGS+3]
 	if (!id)
@@ -11495,7 +11492,7 @@ ui.box_widget('img', img)
 // open the file dialog for one or more files of the MIME types in accept,
 // the same as the accept attribute of <input type=file>, and call
 // on_files() with the picked files, in the dialog's order. With multiple
-// false, the dialog allows picking only one file.
+// false, only one file can be picked.
 
 // ui.file_data_url (file) -> Promise(data URL)
 
@@ -11685,7 +11682,6 @@ ui.set_file_input_value = function(id, v) {
 	animate()
 }
 
-// save the file at url as name.
 function download_file(url, name) {
 	let a = document.createElement('a')
 	a.href = url
@@ -12515,7 +12511,6 @@ ui.end_master_toggle_bar = function(in_dock) {
 		ui.close_tab_strip()
 }
 
-// one master toggle: in the tab strip inside a dock tab, else in a bar.
 ui.master_toggle_bar = function(id, param, rowset_name, auto_bind, label,
 	domain, is_file
 ) {
@@ -12620,7 +12615,7 @@ ui.nav_editor = function(id, opt, def) {
 	return nav
 }
 
-//// FILE_VIEWER: the file of the focused row of a master nav ---------------
+//// FILE_VIEWER: the file of the focused row of a master nav ----------------
 
 const text_mimes = { // {mime -> true}: text files besides text/*
 	'application/json': true,
@@ -12632,12 +12627,13 @@ const code_edit_opt = {lang: null} // ui.code_edit() reads it during the call
 
 const cursor_left  = 'url(cursors/cursor_left.svg) 16 16, w-resize'
 const cursor_right = 'url(cursors/cursor_right.svg) 16 16, e-resize'
+const cursor_close = 'url(cursors/cursor_close.svg) 16 16, pointer'
 
 ui.file_viewer = function(id) {
 	let s = ui.state(id)
 	s.zoom ??= 1 // image zoom, 1 = fitted
-	s.zoom_x ??= .5 // image point at the center, in fractions of the image
-	s.zoom_y ??= .5 // image point at the center, in fractions of the image
+	s.zoom_x ??= .5 // image x at the box center, as a fraction of the image width
+	s.zoom_y ??= .5 // image y at the box center, as a fraction of the image height
 	let master = ui.master_choice(id, 'file', null, true, null, true)
 	if (master)
 		ui.mark_follows_source(master.nav.id)
@@ -12648,28 +12644,34 @@ ui.file_viewer = function(id) {
 		let content_id = id+'.content'
 		let modal_id = id+'.modal'
 		let menu_id = id+'.menu'
-		// a click that closed the menu in this pass is not used for anything else.
+		// the click with which the user closes the menu is ignored.
 		let is_clicked = ui.clicked(content_id) && !ui.menu_closed(menu_id)
 		if (nav && ui.focused(content_id)) {
 			let rows = ui.keydown('arrowleft') && -1 || ui.keydown('arrowright') && 1
 			if (rows)
 				nav.move_focus(true, true, rows, 0, {input: nav})
 		}
-		// while the modal is open, the nav's focus is moved up on a click on the
-		// left half of the screen and down on a click on the right half, and the
-		// cursor is set to match.
-		if (ui.hit(content_id) && ui.state_of(modal_id, 'open')) {
-			let rows = ui.mx < screen_w / 2 ? -1 : 1
-			ui.set_cursor(rows < 0 ? cursor_left : cursor_right)
-			if (nav && is_clicked)
-				nav.move_focus(true, true, rows, 0, {input: nav})
-		}
-		if (is_clicked)
+		// clicks on the open modal: close it on the top third of the content box,
+		// else step rows on the left and right halves of the screen.
+		if (ui.state_of(modal_id, 'open')) {
+			if (ui.hit(content_id)) {
+				if (ui.my < s.y + s.h / 3) {
+					ui.set_cursor(cursor_close)
+					if (is_clicked)
+						ui.set_modal_open(modal_id, false)
+				} else {
+					let rows = ui.mx < screen_w / 2 ? -1 : 1
+					ui.set_cursor(rows < 0 ? cursor_left : cursor_right)
+					if (nav && is_clicked)
+						nav.move_focus(true, true, rows, 0, {input: nav})
+				}
+			}
+		} else if (is_clicked) {
 			ui.set_modal_open(modal_id, true)
-		// on wheel, the image is zoomed around the image point under the pointer,
-		// which stays where it is.
+		}
+		// zoom on wheel, keeping the image point under the pointer in place.
 		let image_id = id+'.image'
-		let image_rect = ui.state_of(image_id) // the drawn image's rect, if built
+		let image_rect = ui.state_of(image_id) // {x, y, w, h} of the drawn image
 		if (ui.wheel_dy && ui.hit(content_id) && image_rect?.w) {
 			let mx_image = (ui.mx - image_rect.x) / image_rect.w
 			let my_image = (ui.my - image_rect.y) / image_rect.h
@@ -12688,12 +12690,12 @@ ui.file_viewer = function(id) {
 		let v = ri != null ? nav.cell_input_val(ri, field.fi) : null
 		let want_menu = !!ui.rightclicked(content_id)
 		if (want_menu) {
-			s.menu_items = [ // menu items, built when the menu opens
+			s.menu_items = [
 				{id: 'replace', label: 'Replace', icon: 'replace',
 					disabled: !(ri != null && nav.can_change_val(ri, field.fi))},
 				{id: 'download', label: 'Download', icon: 'download',
 					disabled: v?.file == null && v?.file_name == null},
-			]
+			] // built when the user opens the menu
 		}
 		let picked_id = ui.menu_picked(menu_id)?.id
 		if (picked_id == 'replace')
@@ -12711,13 +12713,14 @@ ui.file_viewer = function(id) {
 			if (v.time != null)
 				title += '  '+format_date(v.time, null, 'm', true)
 		}
-		// the content goes in the modal while it is open, else in the pane.
+		// the content is built in the modal while it is open, else in the pane.
 		let is_modal_open = ui.modal(modal_id, title)
 		if (is_modal_open)
 			ui.min_wh(screen_w * .9, screen_h * .9)
 		ui.focusable(content_id)
 		ui.stack(content_id, 1, null, null, null, null, true)
-			// a file being read is only {name}: see the nav's set_file_cells().
+			ui.measure(id) // content box rect -> s.x, s.y, s.w, s.h
+			// a value is only {name} while its file is read: see set_file_cells().
 			if (v == null) {
 				if (!is_modal_open)
 					ui.text('', 'Select a file', 1, 'c', 'c')
@@ -12738,7 +12741,7 @@ ui.file_viewer = function(id) {
 							if (s1?.text_url != url)
 								return
 							s1.text = text
-							animate() // rebuild() won't work as we're not in ui.main() here!
+							animate() // rebuild() has no effect outside ui.main()
 						})
 				}
 				if (s.text != null) {
