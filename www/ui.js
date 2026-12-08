@@ -12597,8 +12597,15 @@ ui.file_viewer = function(id) {
 		let ri = nav?.focused_ri
 		let field = nav?.all_fields_map[master.cols]
 		let v = ri != null ? nav.cell_input_val(ri, field.fi) : null
+		let title = '' // modal title, built only while the modal is open
+		if (v && ui.state_of(modal_id, 'open')) {
+			title = v.name
+			if (v.w != null)
+				title += '  '+v.w+' x '+v.h
+			title += '  '+format_date(v.time, null, 'm', true)
+		}
 		// the content goes in the modal while it is open, else in the pane.
-		let is_modal_open = ui.modal(modal_id, v?.name ?? '')
+		let is_modal_open = ui.modal(modal_id, title)
 		if (is_modal_open)
 			ui.min_wh(screen_w * .9, screen_h * .9)
 		ui.focusable(content_id)
