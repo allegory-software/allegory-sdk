@@ -22,8 +22,8 @@ EXEC/KILL/PROCESS INFO
 	p:forget()                                      close process handles
 	p:try_close()                                   kill(9) and forget
 	p:info() -> t                                   parse /proc/PID/stat
-	try_wait_exec(cmd) -> stdout, stderr, code | nil, err
-	wait_exec(cmd) -> stdout, stderr                raise on failure or nonzero exit
+	try_wait_exec(cmd, [env], [dir]) -> stdout, stderr, code | nil, err
+	wait_exec(cmd, [env], [dir]) -> stdout, stderr  raise on failure or nonzero exit
 	kill(pid, [signal=SIGTERM]) -> ok | nil,err     kill a process
 	proc_info([pid]) -> t                           parse /proc/PID/stat
 ENV VARS
@@ -229,10 +229,6 @@ local function _exec(t, env, dir, stdin, stdout, stderr, autokill, owner)
 		end
 	else
 		cmd, args = cmdline_split_args(t)
-	end
-
-	if dir and cmd:sub(1, 1) ~= '/' then
-		cmd = cwd() .. '/' .. cmd
 	end
 
 	--copy the args list to a char*[] buffer.
@@ -759,13 +755,13 @@ function try_exec(t, ...)
 	end
 end
 
-function try_wait_exec(cmd)
+function try_wait_exec(cmd, env, dir)
 	if currentthread() == mainthread() then
-		return run(try_wait_exec, cmd)
+		return run(try_wait_exec, cmd, env, dir)
 	end
 	return with_owner(function()
 		local ok, p, err = catch('proc', try_exec, {
-			cmd = cmd, stdout = true, stderr = true, autokill = true,
+			cmd = cmd, env = env, dir = dir, stdout = true, stderr = true, autokill = true,
 		})
 		if not ok then return nil, p end
 		if not p then return nil, err end
@@ -789,8 +785,8 @@ function try_wait_exec(cmd)
 	end)
 end
 
-function wait_exec(cmd)
-	local stdout, stderr, code = try_wait_exec(cmd)
+function wait_exec(cmd, env, dir)
+	local stdout, stderr, code = try_wait_exec(cmd, env, dir)
 	if not stdout then
 		check_for('proc', cmdline_quote_cmd(cmd), 'exec', nil, stderr)
 	end
