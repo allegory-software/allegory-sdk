@@ -932,7 +932,9 @@ let date = {
 	precision: 'd',
 	min: parse_date('1000-01-01 00:00:00', 'SQL'),
 	max: parse_date('9999-12-31 23:59:59', 'SQL'),
-	from_input: function(s) { return parse_date(s, null, true, this.precision) },
+	from_input: function(s) {
+		return parse_date(s, null, true, this.precision, this.type != 'date')
+	},
 	col_storage: f64_storage,
 }
 field_types.date = date
@@ -948,14 +950,14 @@ date.to_text = function(v) {
 		return str(v)
 	if (this.timeago)
 		return format_timeago(v)
-	return format_date(v, null, this.precision)
+	return format_date(v, null, this.precision, this.type != 'date')
 }
 
 // timeago text doesn't parse back.
 date.to_input = function(v) {
 	if (!isnum(v)) // invalid
 		return str(v)
-	return format_date(v, null, this.precision)
+	return format_date(v, null, this.precision, this.type != 'date')
 }
 
 let dt = assign({}, date, {precision: 'm', w: 6})

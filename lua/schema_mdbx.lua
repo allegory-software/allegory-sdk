@@ -325,12 +325,13 @@ return function()
 		return format_timeofday(s, f.precision)
 	end
 
-	function type_attrs.time.to_text(t, f)
+	function type_attrs.datetime.to_text(t, f)
+		local utc_flag = f.type == 'date' and '!' or '' --date fields hold UTC days.
 		if f.timeago then
 			return format_timeago(t)
 		elseif f.precision == 'ms' then
 			--os.date() has no fractional seconds so append them.
-			local s = format_date('%Y-%m-%d %H:%M:%S', t)
+			local s = format_date(utc_flag..'%Y-%m-%d %H:%M:%S', t)
 			local frac = t - math_floor(t)
 			if frac == 0 then
 				return s
@@ -338,12 +339,13 @@ return function()
 				return s..(string_format('%.6f', frac):sub(2):gsub('0+$', ''))
 			end
 		else
-			return format_date(
+			return format_date(utc_flag..(
 				f.precision == 's' and '%Y-%m-%d %H:%M:%S'
 				or f.precision == 'd' and '%Y-%m-%d'
-				or '%Y-%m-%d %H:%M', t)
+				or '%Y-%m-%d %H:%M'), t)
 		end
 	end
+	type_attrs.date.to_text = type_attrs.datetime.to_text
 
 	function type_attrs.duration.to_text(n, f)
 		return format_duration(n, f.duration_format)

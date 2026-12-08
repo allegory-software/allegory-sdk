@@ -147,7 +147,7 @@ rowset.os_files = virtual_rowset(function(rs)
 		{name = 'type', label = 'Type'},
 		{name = 'size', label = 'Size', type = 'filesize'},
 		{name = 'percent', label = 'Percent', type = 'percent'},
-		{name = 'mtime', label = 'Modified', type = 'date'},
+		{name = 'mtime', label = 'Modified', type = 'datetime'},
 		{name = 'has_children', type = 'bool', internal = true},
 	}
 	rs.pk = 'path'

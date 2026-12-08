@@ -11154,6 +11154,22 @@ ui.calendar = function(id, sel_day, ranges, fr, align, valign) {
 // ui.date_input (id, v=, field=, fr=1, align='s', valign='c', text_align='r', no_box=,
 //    readonly=, want_open=) -> v
 
+// the calendar shows calendar days (UTC midnight). A date field's value is
+// a calendar day too; values of other time fields are instants shown in local time.
+function value_day(field, v) {
+	if (!isnum(v))
+		return null
+	if (field.type == 'date')
+		return day(v)
+	return time(year_of(v, true), month_of(v, true), month_day_of(v, true))
+}
+
+function day_value(field, d) {
+	if (d == null || field.type == 'date')
+		return d
+	return time(year_of(d), month_of(d), month_day_of(d), 0, 0, 0, true)
+}
+
 function date_input_update(id, s) {
 
 	s.interaction_value = undefined
@@ -11177,7 +11193,7 @@ function date_input_update(id, s) {
 
 	if (ui.dropdown_closed(id))
 		interaction_value = ui.dropdown_picked(id)
-			? ui.input_value(picker_id) : s.revert_value
+			? day_value(s.field, ui.input_value(picker_id)) : s.revert_value
 
 	if (readonly) {
 		set_interaction_value(id, s, interaction_value)
@@ -11190,7 +11206,7 @@ function date_input_update(id, s) {
 
 	value = ui.interaction_value(picker_id)
 	if (value !== undefined)
-		interaction_value = value
+		interaction_value = day_value(s.field, value)
 
 	set_interaction_value(id, s, interaction_value)
 }
@@ -11252,7 +11268,7 @@ ui.date_input = function(
 		null, ui.state_of(id+'.resizer', 'h'))
 
 		if (open) {
-			let sel_day = isnum(value) ? day(value) : null
+			let sel_day = value_day(field, value)
 			if (opened) {
 				let day0 = sel_day ?? day(time())
 				ui.state(picker_id).scroll_y =

@@ -2916,9 +2916,9 @@ ui.nav = function(id, opt) {
 
 	// for range {freq:, unit:, offset:}, return a function `f(v) -> start` that
 	// returns the start of the range that contains v`; use numeric ranges
-	// when unit is absent, or calendar ranges for 'month' and 'year' units.
-	// return null when no range is specified.
-	function range_bucket_func(range) {
+	// when unit is absent, or calendar ranges for 'month' and 'year' units,
+	// in local time when local is set. return null when no range is specified.
+	function range_bucket_func(range, local) {
 		let freq = range.freq
 		let unit = range.unit
 		if (unit && freq == null)
@@ -2930,24 +2930,24 @@ ui.nav = function(id, opt) {
 				bucket_func = v => floor((v - offset) / freq) * freq + offset
 			else if (unit == 'month') {
 				if (freq == 1)
-					bucket_func = v => month(v)
+					bucket_func = v => month(v, 0, local)
 				else
 					bucket_func = v => {
 						let month_count =
-							(year_of(v) - 1970) * 12 + month_of(v) - 1
+							(year_of(v, local) - 1970) * 12 + month_of(v, local) - 1
 						return month(v,
 							floor((month_count - offset) / freq) * freq
-								+ offset - month_count)
+								+ offset - month_count, local)
 					}
 			} else if (unit == 'year') {
 				if (freq == 1)
-					bucket_func = v => year(v)
+					bucket_func = v => year(v, 0, local)
 				else
 					bucket_func = v => {
-						let year_count = year_of(v) - 1970
+						let year_count = year_of(v, local) - 1970
 						return year(v,
 							floor((year_count - offset) / freq) * freq
-								+ offset - year_count)
+								+ offset - year_count, local)
 					}
 			}
 		}
@@ -2981,7 +2981,7 @@ ui.nav = function(id, opt) {
 				if (field?.groupable)
 					level.push({
 						field: field,
-						bucket_func: range_bucket_func(range),
+						bucket_func: range_bucket_func(range, field.type != 'date'),
 						col_expr: col_expr,
 						group_level: levels.length,
 						group_i: group_col_n++, // index in e.group_cols

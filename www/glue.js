@@ -179,7 +179,7 @@ DATA STRUCTURES
 DATE/TIME CALCULATIONS
 
 	time() -> ts
-	time(y, m, d, H, M, s, ms) -> ts
+	time(y, m, d, H, M, s, [local]) -> ts
 	time(date_str) -> ts
 	[day|month|year|week](ts[, offset], [local]) -> ts
 	days(delta_ts) -> ds
@@ -195,13 +195,13 @@ DATE/TIME FORMATTING
 	month_year   (ts, ['long'], [locale])
 
 	format_timeofday(ds, ['s|ms']) -> s
-	format_date(ts, [locale], ['d|s|ms']) -> s
+	format_date(ts, [locale], ['d|s|ms'], [local]) -> s
 	format_duration(ds, ['approx[+s]'|'long']) -> s
 	format_timeago(ts) -> s
 
 DATE/TIME PARSING
 
-	parse_date(s, [locale], [validate], ['d|s|ms']) -> ts
+	parse_date(s, [locale], [validate], ['d|s|ms'], [local]) -> ts
 	parse_timeofday(s, [validate], ['s|ms']) -> ds
 
 FILE SIZE FORMATTING
@@ -1232,17 +1232,21 @@ let _d = new Date() // public temporary date object.
 
 // NOTE: months start at 1, and seconds can be fractionary.
 function time(y, m, d, H, M, s, local) {
-	assert(!local, 'NYI')
 	if (isnum(y)) {
 		_d.setTime(0) // necessary to reset the time first!
-		_d.setUTCFullYear(y)
-		_d.setUTCMonth((m ?? 1) - 1)
-		_d.setUTCDate(d ?? 1)
-		_d.setUTCHours(H ?? 0)
-		_d.setUTCMinutes(M ?? 0)
 		s = s || 0
-		_d.setUTCSeconds(s)
-		_d.setUTCMilliseconds((s - floor(s)) * 1000)
+		if (local) {
+			_d.setFullYear(y, (m ?? 1) - 1, d ?? 1)
+			_d.setHours(H ?? 0, M ?? 0, s, (s - floor(s)) * 1000)
+		} else {
+			_d.setUTCFullYear(y)
+			_d.setUTCMonth((m ?? 1) - 1)
+			_d.setUTCDate(d ?? 1)
+			_d.setUTCHours(H ?? 0)
+			_d.setUTCMinutes(M ?? 0)
+			_d.setUTCSeconds(s)
+			_d.setUTCMilliseconds((s - floor(s)) * 1000)
+		}
 		return _d.valueOf() / 1000
 	} else if (isstr(y)) {
 		return Date.parse(y) / 1000
@@ -1275,45 +1279,71 @@ function day(t, offset, local) {
 
 // get the time at the start of the month of a given time, plus/minus a number of months.
 function month(t, offset, local) {
-	assert(!local, 'NYI')
 	if (t == null) return null
 	_d.setTime(t * 1000)
-	_d.setUTCMilliseconds(0)
-	_d.setUTCSeconds(0)
-	_d.setUTCMinutes(0)
-	_d.setUTCHours(0)
-	_d.setUTCDate(1)
-	_d.setUTCMonth(_d.getUTCMonth() + (offset || 0))
+	if (local) {
+		_d.setMilliseconds(0)
+		_d.setSeconds(0)
+		_d.setMinutes(0)
+		_d.setHours(0)
+		_d.setDate(1)
+		_d.setMonth(_d.getMonth() + (offset || 0))
+	} else {
+		_d.setUTCMilliseconds(0)
+		_d.setUTCSeconds(0)
+		_d.setUTCMinutes(0)
+		_d.setUTCHours(0)
+		_d.setUTCDate(1)
+		_d.setUTCMonth(_d.getUTCMonth() + (offset || 0))
+	}
 	return _d.valueOf() / 1000
 }
 
 // get the time at the start of the year of a given time, plus/minus a number of years.
 function year(t, offset, local) {
-	assert(!local, 'NYI')
 	if (t == null) return null
 	_d.setTime(t * 1000)
-	_d.setUTCMilliseconds(0)
-	_d.setUTCSeconds(0)
-	_d.setUTCMinutes(0)
-	_d.setUTCHours(0)
-	_d.setUTCDate(1)
-	_d.setUTCMonth(0)
-	_d.setUTCFullYear(_d.getUTCFullYear() + (offset || 0))
+	if (local) {
+		_d.setMilliseconds(0)
+		_d.setSeconds(0)
+		_d.setMinutes(0)
+		_d.setHours(0)
+		_d.setDate(1)
+		_d.setMonth(0)
+		_d.setFullYear(_d.getFullYear() + (offset || 0))
+	} else {
+		_d.setUTCMilliseconds(0)
+		_d.setUTCSeconds(0)
+		_d.setUTCMinutes(0)
+		_d.setUTCHours(0)
+		_d.setUTCDate(1)
+		_d.setUTCMonth(0)
+		_d.setUTCFullYear(_d.getUTCFullYear() + (offset || 0))
+	}
 	return _d.valueOf() / 1000
 }
 
 // get the time at the start of the week of a given time, plus/minus a number of weeks.
 function week(t, offset, country, local) {
-	assert(!local, 'NYI')
 	if (t == null) return null
 	_d.setTime(t * 1000)
-	_d.setUTCMilliseconds(0)
-	_d.setUTCSeconds(0)
-	_d.setUTCMinutes(0)
-	_d.setUTCHours(0)
-	let days = -_d.getUTCDay() + week_start_offset(country)
-	if (days > 0) days -= 7
-	_d.setUTCDate(_d.getUTCDate() + days + (offset || 0) * 7)
+	if (local) {
+		_d.setMilliseconds(0)
+		_d.setSeconds(0)
+		_d.setMinutes(0)
+		_d.setHours(0)
+		let days = -_d.getDay() + week_start_offset(country)
+		if (days > 0) days -= 7
+		_d.setDate(_d.getDate() + days + (offset || 0) * 7)
+	} else {
+		_d.setUTCMilliseconds(0)
+		_d.setUTCSeconds(0)
+		_d.setUTCMinutes(0)
+		_d.setUTCHours(0)
+		let days = -_d.getUTCDay() + week_start_offset(country)
+		if (days > 0) days -= 7
+		_d.setUTCDate(_d.getUTCDate() + days + (offset || 0) * 7)
+	}
 	return _d.valueOf() / 1000
 }
 
@@ -1432,7 +1462,7 @@ let date_parser = memoize(function(locale) {
 	if (i != 4) { // failed? default to `m d y`
 		mi = 1; di = 2; yi = 3
 	}
-	return function(s, validate, precision) {
+	return function(s, validate, precision, local) {
 		let dm = datetime_re.exec(s)
 		if (!dm)
 			return
@@ -1448,21 +1478,21 @@ let date_parser = memoize(function(locale) {
 		let S = with_s && num(dm[3+3]) || 0
 		let fs = with_ms && dm[3+5] || ''
 		let f = with_ms && (dm[3+4] ? -1 : 1) * (num(fs) ?? 0) / 10**fs.length || 0
-		let t = time(y, m, d, H, M, S) + f
+		let t = time(y, m, d, H, M, S, local) + f
 		if (validate)
 			if (
-				year_of(t) != y
-				|| month_of(t) != m
-				|| month_day_of(t) != d
-				|| (with_time && hours_of(t) != H)
-				|| (with_time && minutes_of(t) != M)
-				|| (with_s && seconds_of(t) != S)
+				year_of(t, local) != y
+				|| month_of(t, local) != m
+				|| month_day_of(t, local) != d
+				|| (with_time && hours_of(t, local) != H)
+				|| (with_time && minutes_of(t, local) != M)
+				|| (with_s && seconds_of(t, local) != S)
 			) return
 		return t
 	}
 })
-function parse_date(s, locale1, validate, precision) {
-	return isstr(s) ? date_parser(locale1 || locale())(s, validate, precision) : s
+function parse_date(s, locale1, validate, precision, local) {
+	return isstr(s) ? date_parser(locale1 || locale())(s, validate, precision, local) : s
 }
 
 let a1 = [0, ':', 0, ':', 0]
@@ -1512,19 +1542,29 @@ let date_formatter = memoize(function(locale) {
 	Mi = i++; a1[i++] = ':'
 	Si = i++;
 	let a2 = a1.slice(0, -2) // without seconds
-	return function(t, precision) {
+	return function(t, precision, local) {
 		let with_time = precision != 'd'
 		let with_s    = precision == 's' || precision == 'ms'
 		let with_ms   = precision == 'ms'
 		// if this is slow, see
 		//   http://git.musl-libc.org/cgit/musl/tree/src/time/__secs_to_tm.c?h=v0.9.15
 		_d.setTime(t * 1000)
-		let y = _d.getUTCFullYear()
-		let m = _d.getUTCMonth() + 1
-		let d = _d.getUTCDate()
-		let H = _d.getUTCHours()
-		let M = _d.getUTCMinutes()
-		let S = _d.getUTCSeconds()
+		let y, m, d, H, M, S
+		if (local) {
+			y = _d.getFullYear()
+			m = _d.getMonth() + 1
+			d = _d.getDate()
+			H = _d.getHours()
+			M = _d.getMinutes()
+			S = _d.getSeconds()
+		} else {
+			y = _d.getUTCFullYear()
+			m = _d.getUTCMonth() + 1
+			d = _d.getUTCDate()
+			H = _d.getUTCHours()
+			M = _d.getUTCMinutes()
+			S = _d.getUTCSeconds()
+		}
 		let Sf = S + t - floor(t)
 		if (m < 10 && md > 1) m = '0'+m
 		if (d < 10 && dd > 1) d = '0'+d
@@ -1556,8 +1596,8 @@ let date_formatter = memoize(function(locale) {
 		}
 	}
 })
-function format_date(t, locale1, precision) {
-	return date_formatter(locale1 || locale())(t, precision)
+function format_date(t, locale1, precision, local) {
+	return date_formatter(locale1 || locale())(t, precision, local)
 }
 
 // duration parsing & formatting ---------------------------------------------
