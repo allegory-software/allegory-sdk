@@ -576,36 +576,31 @@ local function list_backups()
 	end
 end
 
-local backup_usage = 'backup list|full|incremental [BASE_TIMESTAMP]'
-cmd(backup_usage,
-	'List backups, or back up the database and uploads and send the backup',
+cmd('backup-ls', 'List backups and upload destinations', list_backups)
+
+local backup_usage = 'backup full|incremental [BASE_TIMESTAMP]'
+cmd(backup_usage, 'Back up the database and uploads and send the backup',
 	function(_, mode, base_timestamp)
 		if not mode then return say('Usage: %s', backup_usage) end
-		if mode == 'list' then return list_backups() end
 		local path = app:backup(mode, base_timestamp)
 		upload_created_backup(path)
 		say('%s', path)
 	end)
 
-cmd('make-backup-full TIMESTAMP', 'Convert an incremental backup to a full backup',
+cmd('backup-make-full TIMESTAMP', 'Convert an incremental backup to a full backup',
 	function(_, timestamp)
 		make_backup_full(timestamp)
 	end)
 
-cmd('restore [TIMESTAMP|latest]', 'List backups or restore with the app stopped',
+cmd('restore TIMESTAMP|latest', 'Restore a backup with the app stopped',
 	function(_, timestamp)
-		if timestamp then
-			app:restore(timestamp)
-		else
-			list_backups()
-		end
+		app:restore(timestamp)
 	end)
 
-local upload_backup_usage = 'upload-backup list|TIMESTAMP|all'
-cmd(upload_backup_usage, 'List backups and upload destinations, or upload backups',
+local backup_upload_usage = 'backup-upload TIMESTAMP|all'
+cmd(backup_upload_usage, 'Upload backups',
 	function(_, timestamp)
-		if not timestamp then return say('Usage: %s', upload_backup_usage) end
-		if timestamp == 'list' then return list_backups() end
+		if not timestamp then return say('Usage: %s', backup_upload_usage) end
 		assertf(config'backup_machines' or config'backup_restic_repos',
 			'no backup machines or repos configured')
 		local names = timestamp == 'all'
