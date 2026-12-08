@@ -27,7 +27,7 @@ local function latest_backup(dir, find_full, before)
 	for name, d in backup_dirs(dir, before) do
 		if not latest or name > latest then latest = name end
 		if find_full and (not latest_full or name > latest_full)
-			and exists(indir(d:path(), 'files', 'db.mdbx'), 'file', false)
+			and not exists(indir(d:path(), 'files', 'db.delta'), 'file', false)
 		then
 			latest_full = name
 		end
@@ -69,11 +69,9 @@ rowset.backups = virtual_rowset(function(rs)
 		for name, d in backup_dirs(varpath'backups') do
 			local path = d:path()
 			local files = indir(path, 'files')
-			local full_size = file_attr(indir(files, 'db.mdbx'), 'size')
-			local base_size = full_size or file_attr(indir(files, 'db.base.mdbx'), 'size')
+			local base_size = file_attr(indir(files, 'db.mdbx'), 'size')
 			if not base_size then goto continue end
-			local delta_size = not full_size
-				and file_attr(indir(files, 'db.delta'), 'size') or 0
+			local delta_size = file_attr(indir(files, 'db.delta'), 'size') or 0
 			local uploads_size = 0
 			for sc in scandir(indir(files, 'uploads')) do
 				if sc:is('file', false) then
@@ -81,11 +79,11 @@ rowset.backups = virtual_rowset(function(rs)
 				end
 			end
 			local uploaded_to = load(indir(path, uploaded_to_file))
-			local parent = not full_size and base_backup_name(files) or null
+			local parent = base_backup_name(files) or null
 			local app_commit = load(indir(files, 'app_commit')) or null
 			local app_version = load(indir(files, 'app_version')) or null
 			add(rows, {name, base_size, delta_size, uploads_size,
-				repl(uploaded_to, '', nil) or null, parent, app_commit, app_version})
+				uploaded_to or null, parent, app_commit, app_version})
 			::continue::
 		end
 		res.rows = sort(rows, function(a, b) return a[1] > b[1] end)
@@ -167,16 +165,14 @@ local function make_backup_full(timestamp)
 		check_exists(path, 'dir', false)
 		local files = indir(path, 'files')
 		local full = indir(files, 'db.mdbx')
-		local base = indir(files, 'db.base.mdbx')
 		local delta = indir(files, 'db.delta')
-		if not exists(full, 'file', false) then
+		if exists(delta, 'file', false) then
 			local stage = make_stage(lock, indir(path, 'db.mdbx~full-'..getpid()), 'backup')
 			local stage_db = indir(stage, 'db.mdbx')
-			mdbx_restore(delta, stage_db, base)
+			mdbx_restore(delta, stage_db, full)
 			rename(stage_db, full, false)
 		end
 		rmfile(delta)
-		rmfile(base)
 		rmfile(indir(files, 'base'))
 		rm_rf(indir(path, encrypted_dir))
 	end)
@@ -206,7 +202,7 @@ local function clean_old_backups(dir)
 	local names = sort(collect(backup_dirs(dir, min_ts)))
 	for _, name in ipairs(names) do
 		delete_backup(indir(dir, name))
-		if backup_disk_usage(dir) <= quota_kb then return true end
+		if backup_disk_usage(dir) <= quota_kb then return end
 	end
 	error'Backup quota exceeded.'
 end
@@ -239,7 +235,8 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 			if base_timestamp then
 				local base_dir = indir(dir, base_timestamp)
 				base = indir(base_dir, 'files', 'db.mdbx')
-				assertf(exists(base_dir, 'dir', false) and exists(base, 'file', false),
+				assertf(exists(base, 'file', false)
+					and not exists(indir(base_dir, 'files', 'db.delta'), 'file', false),
 					'full backup not found: %s', base_timestamp)
 			end
 		end
@@ -256,7 +253,7 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 			assertf(db, 'cannot open database: %s', err)
 		end
 		if base then
-			local stage_base = indir(files, 'db.base.mdbx')
+			local stage_base = indir(files, 'db.mdbx')
 			local delta = indir(files, 'db.delta')
 			hardlink(stage_base, base)
 			db:backup(delta, stage_base)
@@ -309,10 +306,11 @@ local function restore(db_file, app_db, timestamp)
 		make_stage(lock, stage, 'restore')
 		local stage_db = indir(stage, 'db.mdbx')
 		local full = indir(src, 'db.mdbx')
-		if exists(full, 'file', false) then
-			mdbx_restore(full, stage_db)
+		local delta = indir(src, 'db.delta')
+		if exists(delta, 'file', false) then
+			mdbx_restore(delta, stage_db, full)
 		else
-			mdbx_restore(indir(src, 'db.delta'), stage_db, indir(src, 'db.base.mdbx'))
+			mdbx_restore(full, stage_db)
 		end
 		chmod(stage_db, file_attr(file, 'perms') or '0660')
 
@@ -335,20 +333,20 @@ local function encrypted_files(path, key)
 	end
 end
 
-local function shared_ciphertext(sc, path, files, rel)
-	local plain = indir(path, rel)
-	if file_attr(plain, 'inode', false) == sc:attr('inode', false)
-		and file_attr(plain, 'dev', false) == sc:attr('dev', false)
+local function prev_encrypted_file(sc, prev_src, prev_files, rel)
+	local prev_file = indir(prev_src, rel)
+	if file_attr(prev_file, 'inode', false) == sc:attr('inode', false)
+		and file_attr(prev_file, 'dev', false) == sc:attr('dev', false)
 	then
-		local cipher = indir(files, rel)
-		if exists(cipher, 'file', false) then return cipher end
+		local encrypted_file = indir(prev_files, rel)
+		if exists(encrypted_file, 'file', false) then return encrypted_file end
 	end
 end
 
 local function try_encrypt_backup(lock, path, src, key)
 	local cache = indir(path, encrypted_dir)
-	local snapshot = encrypted_files(path, key)
-	if snapshot then return snapshot end
+	local cached_files = encrypted_files(path, key)
+	if cached_files then return cached_files end
 	local stage = make_stage(lock, path..'~encrypt-'..getpid(), 'encryption')
 	local files = indir(stage, 'files')
 	mkdir(files, false, '0700', false)
@@ -357,24 +355,21 @@ local function try_encrypt_backup(lock, path, src, key)
 	local prev_path = prev and indir(dir, prev)
 	local prev_files = prev_path and encrypted_files(prev_path, key)
 	local prev_src = prev_files and indir(prev_path, 'files')
-	local base_name = base_backup_name(src)
-	local base_path = base_name and indir(dir, base_name)
-	local base_files = base_path and encrypted_files(base_path, key)
-	local base_src = base_files and indir(base_path, 'files')
 	for sc in scandir(src) do
 		local rel = sc:relpath()
 		local dst = indir(files, rel)
 		if sc:is('file', false) then
-			local cipher = prev_src and shared_ciphertext(sc, prev_src, prev_files, rel)
-			if not cipher and rel == 'db.base.mdbx' and base_files then
-				cipher = shared_ciphertext(sc, base_src, base_files, 'db.mdbx')
-			end
-			if cipher then
-				hardlink(dst, cipher, false)
+			local encrypted_file = prev_src
+				and prev_encrypted_file(sc, prev_src, prev_files, rel)
+			if encrypted_file then
+				hardlink(dst, encrypted_file, false)
 			else
 				local ok, err = try_backup_command{'age', '-r', key, '-o',
 					abspath(dst), abspath(sc:path())}
 				if not ok then return nil, err end
+				--a file is not sent if its size and mtime (in whole seconds) match the
+				--previous backup's file, so the encrypted file gets the original's mtime.
+				assert(set_file_attr(dst, {mtime = sc:attr('mtime', false)}, false))
 			end
 		elseif sc:is('dir', false) then
 			mkdir(dst, false, '0700', false)
@@ -388,10 +383,9 @@ local function try_encrypt_backup(lock, path, src, key)
 	return indir(cache, 'files')
 end
 
-local function try_upload_backup(path, src, machine, encrypted, next_backup_due)
+local function try_upload_backup(path, src, machine, next_backup_due)
 	local ssh = 'ssh -F '..abspath(varpath'mm_backup/ssh_config')
-	local flags = encrypted and '-crltz' or '-rltz'
-	local args = {'rsync', flags, '-e', ssh,
+	local args = {'rsync', '-rltz', '-e', ssh,
 		'--', abspath(src)..'/', machine..':'..basename(path)..'/'}
 	if next_backup_due then
 		insert(args, 2, '--rsync-path=rsync --next-backup-due='..next_backup_due)
@@ -430,7 +424,7 @@ local function upload_backup(timestamp, machines, next_backup_due)
 		end
 		local failed = false
 		for machine in words(machines) do
-			local ok, err = try_upload_backup(path, src, machine, key, next_backup_due)
+			local ok, err = try_upload_backup(path, src, machine, next_backup_due)
 			if err then failed = true end
 			say('%s %s %s', timestamp, machine,
 				ok and 'uploaded' or ok == false and 'already uploaded' or err)
@@ -512,7 +506,7 @@ local function list_backups()
 		local path = indir(dir, name)
 		local uploaded_to = load(indir(path, uploaded_to_file))
 		say('%s %s %s', name, base_backup_name(indir(path, 'files')) or '-',
-			repl(uploaded_to, '', nil) or '-')
+			uploaded_to or '-')
 	end
 end
 
@@ -537,14 +531,7 @@ cmd('restore [TIMESTAMP|latest]', 'List backups or restore with the app stopped'
 		if timestamp then
 			app:restore(timestamp)
 		else
-			local names = {}
-			for name in backup_dirs(varpath'backups') do add(names, name) end
-			if #names == 0 then
-				say'No backups found.'
-			else
-				sort(names, function(a, b) return a > b end)
-				for _, name in ipairs(names) do say('%s', name) end
-			end
+			list_backups()
 		end
 	end)
 
