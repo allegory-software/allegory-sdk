@@ -412,8 +412,10 @@ local function try_restic(repo, args, dir)
 	local function repo_config(k)
 		return config(_('backup_restic_%s_%s', repo, k))
 	end
+	local deploy = config'deploy'
+	if not deploy then return nil, 'restic backups need the deploy config' end
 	local proc_env = update(env(), {
-		RESTIC_REPOSITORY = repo_config'repo'..'/'..config'deploy',
+		RESTIC_REPOSITORY = repo_config'repo'..'/'..deploy,
 		RESTIC_PASSWORD = repo_config'password',
 		AWS_ACCESS_KEY_ID = repo_config'key_id',
 		AWS_SECRET_ACCESS_KEY = repo_config'key',
