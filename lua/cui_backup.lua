@@ -383,6 +383,15 @@ local function try_encrypt_backup(lock, path, src, key)
 	return indir(cache, 'files')
 end
 
+local function add_uploaded_to(path, machine)
+	local file = indir(path, uploaded_to_file)
+	local uploaded_to0 = load(file) or ''
+	local machines = collect(words(uploaded_to0))
+	if not indexof(machine, machines) then add(machines, machine) end
+	local uploaded_to = cat(sort(machines), ' ')
+	if uploaded_to ~= uploaded_to0 then save(file, uploaded_to) end
+end
+
 local function try_upload_backup(path, src, machine, next_backup_due)
 	local ssh = 'ssh -F '..abspath(varpath'mm_backup/ssh_config')
 	local args = {'rsync', '-rltz', '-e', ssh,
@@ -395,16 +404,49 @@ local function try_upload_backup(path, src, machine, next_backup_due)
 	if not ok and not err_s:has'MM_BACKUP_EXISTS' then
 		return nil, _('rsync failed (%s): %s', code, err_s)
 	end
-	local file = indir(path, uploaded_to_file)
-	local uploaded_to0 = load(file) or ''
-	local machines = collect(words(uploaded_to0))
-	if not indexof(machine, machines) then add(machines, machine) end
-	local uploaded_to = cat(sort(machines), ' ')
-	if uploaded_to ~= uploaded_to0 then save(file, uploaded_to) end
+	add_uploaded_to(path, machine)
 	return ok or false
 end
 
-local function upload_backup(timestamp, machines, next_backup_due)
+local function try_restic(repo, args, dir)
+	local function repo_config(k)
+		return config(_('backup_restic_%s_%s', repo, k))
+	end
+	local proc_env = update(env(), {
+		RESTIC_REPOSITORY = repo_config'repo'..'/'..config'deploy',
+		RESTIC_PASSWORD = repo_config'password',
+		AWS_ACCESS_KEY_ID = repo_config'key_id',
+		AWS_SECRET_ACCESS_KEY = repo_config'key',
+	})
+	local stdout, stderr, code = try_wait_exec(args, proc_env, dir)
+	if not stdout then return nil, stderr end
+	if code ~= 0 then return nil, _('restic failed (%s): %s', code, stderr) end
+	return stdout
+end
+
+local function try_upload_backup_restic(path, src, repo)
+	local timestamp = basename(path)
+	local s, err = try_restic(repo, {'restic', 'snapshots', '--json'})
+	if not s then return nil, err end
+	local snapshots = json_decode(s)
+	for _, snapshot in ipairs(snapshots) do
+		if snapshot.tags and indexof(timestamp, snapshot.tags) then
+			add_uploaded_to(path, repo)
+			return false
+		end
+	end
+	--each backup has its own dir, so restic finds no parent by path, and
+	--hardlinked files have a new ctime, so restic would re-read them all.
+	local args = {'restic', 'backup', '--tag', timestamp, '--ignore-ctime', '.'}
+	local parent = snapshots[#snapshots]
+	if parent then insert(args, 3, '--parent='..parent.id) end
+	local ok, err = try_restic(repo, args, src)
+	if not ok then return nil, err end
+	add_uploaded_to(path, repo)
+	return true
+end
+
+local function upload_backup(timestamp, next_backup_due)
 	assertf(timestamp and timestamp:match(backup_timestamp),
 		'expected backup timestamp (yyyy-mm-dd-hh-mm-ss)')
 	return with_owner(function()
@@ -423,11 +465,17 @@ local function upload_backup(timestamp, machines, next_backup_due)
 			end
 		end
 		local failed = false
-		for machine in words(machines) do
-			local ok, err = try_upload_backup(path, src, machine, next_backup_due)
+		local function upload_to(target, try_upload)
+			local ok, err = try_upload(path, src, target, next_backup_due)
 			if err then failed = true end
-			say('%s %s %s', timestamp, machine,
+			say('%s %s %s', timestamp, target,
 				ok and 'uploaded' or ok == false and 'already uploaded' or err)
+		end
+		for machine in words(config('backup_machines', '')) do
+			upload_to(machine, try_upload_backup)
+		end
+		for repo in words(config('backup_restic_repos', '')) do
+			upload_to(repo, try_upload_backup_restic)
 		end
 		return failed
 	end)
@@ -437,19 +485,20 @@ rowset_action('backups', {
 	name = 'upload_backup', label = 'Upload backup', reload = true,
 	fn = function(_, pks)
 		checkarg(#pks > 0, S('select_backups_to_upload', 'select backups to upload'))
-		local machines = checkarg(config'backup_machines',
-			S('no_backup_machines_configured', 'no backup machines configured'))
+		checkarg(config'backup_machines' or config'backup_restic_repos',
+			S('no_backup_targets_configured', 'no backup machines or repos configured'))
 		local failed = false
 		for _, pk in ipairs(pks) do
-			if upload_backup(pk[1], machines) then failed = true end
+			if upload_backup(pk[1]) then failed = true end
 		end
 		return upload_notification(failed)
 	end,
 })
 
 function upload_created_backup(path, next_backup_due)
-	local machines = config'backup_machines'
-	return machines and upload_backup(basename(path), machines, next_backup_due)
+	if config'backup_machines' or config'backup_restic_repos' then
+		return upload_backup(basename(path), next_backup_due)
+	end
 end
 
 local function backup_time(timestamp)
@@ -540,11 +589,11 @@ cmd(upload_backup_usage, 'List backups and upload destinations, or upload backup
 	function(_, timestamp)
 		if not timestamp then return say('Usage: %s', upload_backup_usage) end
 		if timestamp == 'list' then return list_backups() end
-		local machines = assertf(config'backup_machines',
-			'no backup machines configured')
+		assertf(config'backup_machines' or config'backup_restic_repos',
+			'no backup machines or repos configured')
 		local names = timestamp == 'all'
 			and sort(collect(backup_dirs(varpath'backups'))) or {timestamp}
-		for _, name in ipairs(names) do upload_backup(name, machines) end
+		for _, name in ipairs(names) do upload_backup(name) end
 	end)
 
 return {backup = backup, restore = restore, start_timer = start_timer}
