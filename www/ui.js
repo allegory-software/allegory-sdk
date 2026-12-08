@@ -12654,7 +12654,7 @@ ui.file_viewer = function(id) {
 		// clicks on the open modal: close it on the top third of the content box,
 		// else step rows on the left and right halves of the screen.
 		if (ui.state_of(modal_id, 'open')) {
-			if (ui.hit(content_id)) {
+			if (ui.hit(content_id) && !ui.menu_open(menu_id)) {
 				if (ui.my < s.y + s.h / 3) {
 					ui.set_cursor(cursor_close)
 					if (is_clicked)
