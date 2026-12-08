@@ -8795,6 +8795,7 @@ STATE
 	ui.set_menu_open    (id, open)  open or close a menu
 	ui.menu_open        (id) -> ?   check whether the menu is open
 	ui.menu_picked      (id) -> item|null   item picked in this pass
+	ui.menu_closed      (id) -> t|f   whether the menu closed in this pass
 
 */
 
@@ -8816,6 +8817,7 @@ function menu_update(id, s) {
 	s.picked_id = null
 	s.picked_item = null // the item picked in this pass, or null
 	s.picked_checked = null
+	s.closed = false // the menu closed in this pass
 	s.hl_moved_by_key = false
 	if (!s.open)
 		return
@@ -8827,6 +8829,7 @@ function menu_update(id, s) {
 	let is_outside = !hovers(id) && hit_match(id+'.') == null
 	if (escape || (ui.click || ui.rightclick) && is_outside) {
 		s.open = false
+		s.closed = true
 		return
 	}
 	let hl_is = s.hl_is
@@ -8901,8 +8904,10 @@ function menu_update(id, s) {
 		if (picked_item.checked != null)
 			s.picked_checked = !picked_item.checked
 	}
-	if (want_close)
+	if (want_close) {
 		s.open = false
+		s.closed = true
+	}
 }
 
 function set_menu_open(id, s, open, open_by_key) {
@@ -8915,6 +8920,8 @@ function set_menu_open(id, s, open, open_by_key) {
 		s.x = ui.mx // pointer position when opened
 		s.y = ui.my
 		ui.focus(id)
+	} else {
+		s.closed = true
 	}
 }
 
@@ -8930,6 +8937,10 @@ ui.menu_open = function(id) {
 
 ui.menu_picked = function(id) {
 	return ui.state_of(id, 'picked_item')
+}
+
+ui.menu_closed = function(id) {
+	return ui.state_of(id, 'closed')
 }
 
 ui.menu =function(id, items, want_open, side, align, keyboard_target) {
@@ -11479,11 +11490,12 @@ ui.box_widget('img', img)
 //
 // set v as the value of the file input id, as if it was picked.
 
-// ui.pick_files (accept, on_files(files))
+// ui.pick_files (accept, on_files(files), multiple=true)
 //
 // open the file dialog for one or more files of the MIME types in accept,
 // the same as the accept attribute of <input type=file>, and call
-// on_files() with the picked files, in the dialog's order.
+// on_files() with the picked files, in the dialog's order. With multiple
+// false, the dialog allows picking only one file.
 
 // ui.file_data_url (file) -> Promise(data URL)
 
@@ -11626,13 +11638,13 @@ function hidden_file_input_changed() {
 	on_files_picked(files)
 }
 
-ui.pick_files = function(accept, on_files) {
+ui.pick_files = function(accept, on_files, multiple) {
 	if (!hidden_file_input) {
 		hidden_file_input = document.createElement('input')
 		hidden_file_input.setAttribute('type', 'file')
-		hidden_file_input.multiple = true
 		hidden_file_input.addEventListener('change', hidden_file_input_changed)
 	}
+	hidden_file_input.multiple = multiple ?? true
 	hidden_file_input.accept = accept ?? ''
 	on_files_picked = on_files
 	hidden_file_input.click()
@@ -11673,15 +11685,19 @@ ui.set_file_input_value = function(id, v) {
 	animate()
 }
 
+// save the file at url as name.
+function download_file(url, name) {
+	let a = document.createElement('a')
+	a.href = url
+	a.download = name
+	a.click()
+}
+
 function file_input_update(id, s) {
 	s.interaction_value = undefined
 	let interaction_value
-	if (ui.button_clicked(id+'.download')) {
-		let a = document.createElement('a')
-		a.href = s.field.file_url(s.input_value)
-		a.download = s.input_value.name
-		a.click()
-	}
+	if (ui.button_clicked(id+'.download'))
+		download_file(s.field.file_url(s.input_value), s.input_value.name)
 	if (s.readonly)
 		return
 	if (ui.focused(id) && ui.keydown('delete'))
@@ -12631,7 +12647,9 @@ ui.file_viewer = function(id) {
 		let nav = master?.nav
 		let content_id = id+'.content'
 		let modal_id = id+'.modal'
-		let is_clicked = ui.clicked(content_id)
+		let menu_id = id+'.menu'
+		// a click that closed the menu in this pass is not used for anything else.
+		let is_clicked = ui.clicked(content_id) && !ui.menu_closed(menu_id)
 		if (nav && ui.focused(content_id)) {
 			let rows = ui.keydown('arrowleft') && -1 || ui.keydown('arrowright') && 1
 			if (rows)
@@ -12668,12 +12686,30 @@ ui.file_viewer = function(id) {
 		let ri = nav?.focused_ri
 		let field = nav?.all_fields_map[master.cols]
 		let v = ri != null ? nav.cell_input_val(ri, field.fi) : null
+		let want_menu = !!ui.rightclicked(content_id)
+		if (want_menu) {
+			s.menu_items = [ // menu items, built when the menu opens
+				{id: 'replace', label: 'Replace', icon: 'replace',
+					disabled: !(ri != null && nav.can_change_val(ri, field.fi))},
+				{id: 'download', label: 'Download', icon: 'download',
+					disabled: v?.file == null && v?.file_name == null},
+			]
+		}
+		let picked_id = ui.menu_picked(menu_id)?.id
+		if (picked_id == 'replace')
+			ui.pick_files(field.accept,
+				files => nav.upload_files(ri, field.fi, files), false)
+		else if (picked_id == 'download')
+			download_file(field.file_url(v), v.name)
+		if (!ui.menu_open(menu_id) && ui.focus_inside(menu_id))
+			ui.focus(content_id)
 		let title = '' // modal title, built only while the modal is open
 		if (v && ui.state_of(modal_id, 'open')) {
 			title = v.name
 			if (v.w != null)
 				title += '  '+v.w+' x '+v.h
-			title += '  '+format_date(v.time, null, 'm', true)
+			if (v.time != null)
+				title += '  '+format_date(v.time, null, 'm', true)
 		}
 		// the content goes in the modal while it is open, else in the pane.
 		let is_modal_open = ui.modal(modal_id, title)
@@ -12681,13 +12717,14 @@ ui.file_viewer = function(id) {
 			ui.min_wh(screen_w * .9, screen_h * .9)
 		ui.focusable(content_id)
 		ui.stack(content_id, 1, null, null, null, null, true)
+			// a file being read is only {name}: see the nav's set_file_cells().
 			if (v == null) {
 				if (!is_modal_open)
 					ui.text('', 'Select a file', 1, 'c', 'c')
-			} else if (v.mime.startsWith('image/')) {
+			} else if (v.mime?.startsWith('image/')) {
 				ui.img(field.file_url(v), 1, 'c', 'c', null, image_id,
 					s.zoom, s.zoom_x, s.zoom_y)
-			} else if (v.mime.startsWith('text/') || text_mimes[v.mime]) {
+			} else if (v.mime?.startsWith('text/') || text_mimes[v.mime]) {
 				let url = field.file_url(v)
 				if (url != s.text_url) {
 					s.text_url = url // url of the shown text file
@@ -12711,6 +12748,7 @@ ui.file_viewer = function(id) {
 			} else {
 				ui.text('', v.name, 1, 'c', 'c')
 			}
+			ui.menu(menu_id, s.menu_items, want_menu)
 		ui.end_stack()
 		if (is_modal_open)
 			ui.end_modal()
