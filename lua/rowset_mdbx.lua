@@ -372,6 +372,7 @@ local function scan_rowset_init(rs, opt, ...)
 					add(rs.actions, {
 						name = action.name, label = action.label,
 						reload = action.reload,
+						accept_rows = action.accept_rows,
 						fn = function(self, pks)
 							action.fn(rs_db(), pks)
 						end,

@@ -590,9 +590,14 @@ function init(id, e) {
 			}
 
 			let action_items = [] // the rowset's custom action menu items
-			for (let action of e.actions)
+			let pk_n = e.selected_server_ris().length // number of rows sent to actions
+			for (let action of e.actions) {
+				let accept_rows = action.accept_rows
+				let can_exec = accept_rows == 0
+					|| (accept_rows == 1 ? pk_n == 1 : pk_n > 0)
 				action_items.push({id: 'action_' + action.name,
-					action: action, label: action.label})
+					action: action, label: action.label, disabled: !can_exec})
+			}
 			if (action_items.length)
 				items.push({id: 'actions', label: 'Actions', items: action_items,
 					disabled: e.has_pending_request()}, null)

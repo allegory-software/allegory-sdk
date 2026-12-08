@@ -49,8 +49,12 @@ Rowset attributes to set (* = server-only):
 		no_save_col      : 'col'         column representing no-save flag
 	ACTIONS
 		actions          : [{name = 'foo', label = 'Foo', reload = false,
+		                     accept_rows = 0|1|'n',
 		                     fn = fn(rs, pks, params)},...]
-		                                 custom actions, in the grid's Actions menu
+		                                 custom actions, in the grid's Actions menu;
+		                                 accept_rows: number of selected rows the
+		                                 action works on: none, one, or one or more
+		                                 (default 'n')
 	*	allow           : f|'r1 ...'    allow only if current user has a matching role
 
 Field attributes to set:
@@ -644,6 +648,7 @@ function virtual_rowset(init, ...)
 				name   = action.name,
 				label  = label,
 				reload = action.reload,
+				accept_rows = action.accept_rows or 'n',
 			}
 		end
 		merge(res, {
@@ -1118,7 +1123,14 @@ function virtual_rowset(init, ...)
 			if a.name == post.action then action = a end
 		end
 		checkfound(action, 'action not found')
-		return action.fn(rs, checkarg(post.pks), params) or {}
+		local pks = checkarg(post.pks)
+		local accept_rows = action.accept_rows or 'n'
+		if accept_rows == 1 then
+			checkarg(#pks == 1, S('select_one_row', 'select one row'))
+		elseif accept_rows == 'n' then
+			checkarg(#pks > 0, S('select_rows', 'select one or more rows'))
+		end
+		return action.fn(rs, pks, params) or {}
 	end
 
 	init(rs, ...)

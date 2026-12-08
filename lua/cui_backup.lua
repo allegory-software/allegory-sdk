@@ -48,6 +48,16 @@ local function delete_backup(path)
 	rm_rf(stage)
 end
 
+local function delete_backup_timestamp(timestamp)
+	assertf(timestamp and timestamp:match(backup_timestamp),
+		'expected backup timestamp (yyyy-mm-dd-hh-mm-ss)')
+	with_owner(function()
+		local dir = varpath'backups'
+		lock_backups(dir)
+		delete_backup(indir(dir, timestamp))
+	end)
+end
+
 rowset.backups = virtual_rowset(function(rs)
 	rs.label = 'Backups'
 	rs.allow = 'dev'
@@ -94,11 +104,7 @@ rowset.backups = virtual_rowset(function(rs)
 		check_for('row', self, 'delete',
 			timestamp and timestamp ~= null and timestamp:match(backup_timestamp),
 			S('invalid_backup_timestamp', 'invalid backup timestamp'))
-		with_owner(function()
-			local dir = varpath'backups'
-			lock_backups(dir)
-			delete_backup(indir(dir, timestamp))
-		end)
+		delete_backup_timestamp(timestamp)
 	end
 end)
 
@@ -112,7 +118,7 @@ local function upload_notification(failed)
 end
 
 rowset_action('backups', {
-	name = 'backup', label = 'Backup', reload = true,
+	name = 'backup', label = 'Backup', reload = true, accept_rows = 0,
 	fn = function()
 		local failed = upload_created_backup(app:backup())
 		return upload_notification(failed)
@@ -180,9 +186,18 @@ end
 
 rowset_action('backups', {
 	name = 'make_backup_full', label = 'Make backup full', reload = true,
+	accept_rows = 1,
 	fn = function(_, pks)
-		checkarg(#pks == 1, S('select_one_backup', 'select one backup'))
 		make_backup_full(pks[1][1])
+	end,
+})
+
+rowset_action('backups', {
+	name = 'delete_backup', label = 'Delete backup', reload = true,
+	fn = function(_, pks)
+		for _, pk in ipairs(pks) do
+			delete_backup_timestamp(pk[1])
+		end
 	end,
 })
 
@@ -483,7 +498,6 @@ end
 rowset_action('backups', {
 	name = 'upload_backup', label = 'Upload backup', reload = true,
 	fn = function(_, pks)
-		checkarg(#pks > 0, S('select_backups_to_upload', 'select backups to upload'))
 		checkarg(config'backup_machines' or config'backup_restic_repos',
 			S('no_backup_targets_configured', 'no backup machines or repos configured'))
 		local failed = false
