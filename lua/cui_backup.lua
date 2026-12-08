@@ -40,6 +40,12 @@ local function base_backup_name(files)
 	return load(path)
 end
 
+local function backup_time(timestamp)
+	if timestamp then
+		return time(true, timestamp:match('(%d+)-(%d+)-(%d+)-(%d+)-(%d+)-(%d+)'))
+	end
+end
+
 local function delete_backup(path)
 	local stage = path..'~delete'
 	if exists(path, 'dir', false) then
@@ -61,10 +67,14 @@ end
 rowset.backups = virtual_rowset(function(rs)
 	rs.label = 'Backups'
 	rs.allow = 'dev'
-	rs.pk = 'backup_time'
+	rs.pk = 'backup_name'
 	rs.parent_col = 'parent'
 	rs.fields = {
-		{name = 'backup_time', label = 'Backup time (UTC)', readonly = true},
+		{name = 'backup_name', label = 'Backup name', readonly = true},
+		{
+			name = 'backup_time', label = 'Backup time', type = 'datetime',
+			precision = 's', readonly = true,
+		},
 		{name = 'mdbx_base_size', label = 'MDBX base file size', type = 'filesize'},
 		{name = 'mdbx_delta_size', label = 'MDBX delta file size', type = 'filesize'},
 		{name = 'uploads_size', label = 'Uploads size', type = 'filesize'},
@@ -92,7 +102,7 @@ rowset.backups = virtual_rowset(function(rs)
 			local parent = base_backup_name(files) or null
 			local app_commit = load(indir(files, 'app_commit')) or null
 			local app_version = load(indir(files, 'app_version')) or null
-			add(rows, {name, base_size, delta_size, uploads_size,
+			add(rows, {name, backup_time(name), base_size, delta_size, uploads_size,
 				uploaded_to or null, parent, app_commit, app_version})
 			::continue::
 		end
@@ -100,7 +110,7 @@ rowset.backups = virtual_rowset(function(rs)
 	end
 
 	function rs:delete_row(vals)
-		local timestamp = vals['backup_time:old']
+		local timestamp = vals['backup_name:old']
 		check_for('row', self, 'delete',
 			timestamp and timestamp ~= null and timestamp:match(backup_timestamp),
 			S('invalid_backup_timestamp', 'invalid backup timestamp'))
@@ -511,12 +521,6 @@ rowset_action('backups', {
 function upload_created_backup(path)
 	if config'backup_machines' or config'backup_restic_repos' then
 		return upload_backup(basename(path))
-	end
-end
-
-local function backup_time(timestamp)
-	if timestamp then
-		return time(true, timestamp:match('(%d+)-(%d+)-(%d+)-(%d+)-(%d+)-(%d+)'))
 	end
 end
 
