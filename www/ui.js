@@ -112,7 +112,7 @@ MOUSE INPUT
   BUTTONS       ui.pressed  ui.click  ui.rightclick  ui.clickup  ui.dblclick
                 ui.tripleclick
                 ui.clicked  ui.rightclicked  ui.dblclicked  ui.tripleclicked
-  WHEEL         ui.wheel_dy  ui.trackpad
+  WHEEL         ui.wheel_dy  ui.trackpad  ui.capture_ctrl_wheel
   FILE DROP     ui.dragging_files  ui.dropped_files
   ENTER/LEAVE   ui.mouseenter  ui.mouseleave
   HIT CONTROL   ui.nohit
@@ -1005,6 +1005,7 @@ MOUSE WHEEL STATE
 
 	ui.wheel_dy        active pointer wheel delta
 	ui.trackpad        wheel input is from a trackpad
+	ui.capture_ctrl_wheel (id)  Ctrl+wheel over id doesn't zoom the page
 
 DRAGGING FILES FROM THE OS
 
@@ -1197,8 +1198,18 @@ screen.addEventListener('pointerleave', function(ev) {
 	animate()
 })
 
+// -> true if a widget hovered in the last frame captured Ctrl+wheel in its build.
+function is_ctrl_wheel_captured() {
+	for (let id of hit_state_map.keys())
+		if (state_map.get(id)?.capture_ctrl_wheel_build_no == build_no - 1)
+			return true
+	return false
+}
+
 // NOTE: wheelDeltaY is 150 in chrome and 120 if FF. Browser developers...
 screen.addEventListener('wheel', function(ev) {
+	if (ev.ctrlKey && is_ctrl_wheel_captured())
+		ev.preventDefault()
 	ui.local_pointer.wheel_dy = ev.deltaY * dpr
 	if (!ui.local_pointer.wheel_dy)
 		return
@@ -2995,6 +3006,10 @@ ui.capture_enter = function(id) {
 
 ui.capture_escape = function(id) {
 	ui.state(id).capture_escape_build_no = build_no
+}
+
+ui.capture_ctrl_wheel = function(id) {
+	ui.state(id).capture_ctrl_wheel_build_no = build_no
 }
 
 // focus group's default button or cancel button that was "clicked" by
@@ -12646,6 +12661,7 @@ ui.file_viewer = function(id) {
 		let menu_id = id+'.menu'
 		// the click with which the user closes the menu is ignored.
 		let is_clicked = ui.clicked(content_id) && !ui.menu_closed(menu_id)
+		let want_menu = !!ui.rightclicked(content_id)
 		if (nav && ui.focused(content_id)) {
 			let rows = ui.keydown('arrowleft') && -1 || ui.keydown('arrowright') && 1
 			if (rows)
@@ -12654,7 +12670,7 @@ ui.file_viewer = function(id) {
 		// clicks on the open modal: close it on the top third of the content box,
 		// else step rows on the left and right halves of the screen.
 		if (ui.state_of(modal_id, 'open')) {
-			if (ui.hit(content_id) && !ui.menu_open(menu_id)) {
+			if (ui.hit(content_id) && !want_menu && !ui.menu_open(menu_id)) {
 				if (ui.my < s.y + s.h / 3) {
 					ui.set_cursor(cursor_close)
 					if (is_clicked)
@@ -12688,7 +12704,6 @@ ui.file_viewer = function(id) {
 		let ri = nav?.focused_ri
 		let field = nav?.all_fields_map[master.cols]
 		let v = ri != null ? nav.cell_input_val(ri, field.fi) : null
-		let want_menu = !!ui.rightclicked(content_id)
 		if (want_menu) {
 			s.menu_items = [
 				{id: 'replace', label: 'Replace', icon: 'replace',
@@ -12725,6 +12740,7 @@ ui.file_viewer = function(id) {
 				if (!is_modal_open)
 					ui.text('', 'Select a file', 1, 'c', 'c')
 			} else if (v.mime?.startsWith('image/')) {
+				ui.capture_ctrl_wheel(content_id)
 				ui.img(field.file_url(v), 1, 'c', 'c', null, image_id,
 					s.zoom, s.zoom_x, s.zoom_y)
 			} else if (v.mime?.startsWith('text/') || text_mimes[v.mime]) {
