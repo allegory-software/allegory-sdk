@@ -12587,12 +12587,17 @@ ui.file_viewer = function(id) {
 		let nav = master?.nav
 		let content_id = id+'.content'
 		let modal_id = id+'.modal'
+		let is_clicked = ui.clicked(content_id)
 		if (nav && ui.focused(content_id)) {
 			let rows = ui.keydown('arrowleft') && -1 || ui.keydown('arrowright') && 1
 			if (rows)
 				nav.move_focus(true, true, rows, 0, {input: nav})
 		}
-		if (ui.clicked(content_id))
+		// while the modal is open, the nav's focus is moved up on a click on the
+		// left half of the screen and down on a click on the right half.
+		if (nav && is_clicked && ui.state_of(modal_id, 'open'))
+			nav.move_focus(true, true, ui.mx < screen_w / 2 ? -1 : 1, 0, {input: nav})
+		if (is_clicked)
 			ui.set_modal_open(modal_id, true)
 		let ri = nav?.focused_ri
 		let field = nav?.all_fields_map[master.cols]
