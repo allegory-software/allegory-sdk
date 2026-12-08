@@ -11286,7 +11286,12 @@ ui.date_input = function(
 
 //// IMAGE -------------------------------------------------------------------
 
-// ui.img (src, fr=1, align='s', valign='s', max_min_h=0)
+// ui.img (src, fr=1, align='s', valign='s', max_min_h=0, id=, zoom=1,
+//   zoom_x=.5, zoom_y=.5)
+// id: the rect of the drawn image is put in ui.state(id) keys: x, y, w, h;
+// w, h are 0 while the image is not loaded.
+// zoom: the fitted image is scaled by zoom, with its point (zoom_x, zoom_y),
+// in fractions of the image, where the fitted image's center was.
 
 function create_image(src, data) { // called from async callback!
 	let image = new Image()
@@ -11303,7 +11308,12 @@ function create_image(src, data) { // called from async callback!
 
 let img = {}
 
-img.create = function(cmd, src, fr, align, valign, max_min_h) {
+img.create = function(cmd, src, fr, align, valign, max_min_h, id, zoom, zoom_x,
+	zoom_y
+) {
+
+	if (id)
+		ui.state(id)
 
 	// TODO: check expire time and refetch on a timer.
 	// TODO: check etag and refetch on a timer.
@@ -11328,6 +11338,10 @@ img.create = function(cmd, src, fr, align, valign, max_min_h) {
 	a[n++] = src
 	a[n++] = max_min_h ?? 0 // -1=inf
 	a[n++] = data ?? ''
+	a[n++] = id ?? ''
+	a[n++] = zoom ?? 1
+	a[n++] = zoom_x ?? .5
+	a[n++] = zoom_y ?? .5
 	ui_cmd_box_end(i)
 
 	return i
@@ -11393,7 +11407,31 @@ img.position = function(a, i, axis, sx, sw) {
 		a[i+2+0] = inner_w(a, i, 0, align_w(a, i, 0, sw))
 		a[i+0+1] = inner_x(a, i, 1, align_x(a, i, 1, sy, sh))
 		a[i+2+1] = inner_w(a, i, 1, align_w(a, i, 1, sh))
+
+		let zoom   = a[i+BOX_ARGS+4]
+		let zoom_x = a[i+BOX_ARGS+5]
+		let zoom_y = a[i+BOX_ARGS+6]
+		let w = a[i+2+0] * zoom
+		let h = a[i+2+1] * zoom
+		a[i+0+0] += a[i+2+0] / 2 - zoom_x * w
+		a[i+0+1] += a[i+2+1] / 2 - zoom_y * h
+		a[i+2+0] = w
+		a[i+2+1] = h
 	}
+}
+
+// x, y are final only after layout, so the rect is put here.
+img.register = function(a, i) {
+	let id = a[i+BOX_ARGS+3]
+	if (!id)
+		return
+	let image = ui.state_of(a[i+BOX_ARGS+0], 'image')
+	let is_drawn = !!(image?.complete && image.width && image.height)
+	let s = ui.state_of(id)
+	s.x = a[i+0]
+	s.y = a[i+1]
+	s.w = is_drawn ? a[i+2] : 0
+	s.h = is_drawn ? a[i+3] : 0
 }
 
 img.draw = function(a, i) {
@@ -12581,6 +12619,9 @@ const cursor_right = 'url(cursors/cursor_right.svg) 16 16, e-resize'
 
 ui.file_viewer = function(id) {
 	let s = ui.state(id)
+	s.zoom ??= 1 // image zoom, 1 = fitted
+	s.zoom_x ??= .5 // image point at the center, in fractions of the image
+	s.zoom_y ??= .5 // image point at the center, in fractions of the image
 	let master = ui.master_choice(id, 'file', null, true, null, true)
 	if (master)
 		ui.mark_follows_source(master.nav.id)
@@ -12607,6 +12648,23 @@ ui.file_viewer = function(id) {
 		}
 		if (is_clicked)
 			ui.set_modal_open(modal_id, true)
+		// on wheel, the image is zoomed around the image point under the pointer,
+		// which stays where it is.
+		let image_id = id+'.image'
+		let image_rect = ui.state_of(image_id) // the drawn image's rect, if built
+		if (ui.wheel_dy && ui.hit(content_id) && image_rect?.w) {
+			let mx_image = (ui.mx - image_rect.x) / image_rect.w
+			let my_image = (ui.my - image_rect.y) / image_rect.h
+			let zoom1 = max(1, s.zoom * 1.2 ** -(ui.wheel_dy / ui.em(7)))
+			if (zoom1 == 1) {
+				s.zoom_x = .5
+				s.zoom_y = .5
+			} else {
+				s.zoom_x = mx_image - (mx_image - s.zoom_x) * s.zoom / zoom1
+				s.zoom_y = my_image - (my_image - s.zoom_y) * s.zoom / zoom1
+			}
+			s.zoom = zoom1
+		}
 		let ri = nav?.focused_ri
 		let field = nav?.all_fields_map[master.cols]
 		let v = ri != null ? nav.cell_input_val(ri, field.fi) : null
@@ -12622,12 +12680,13 @@ ui.file_viewer = function(id) {
 		if (is_modal_open)
 			ui.min_wh(screen_w * .9, screen_h * .9)
 		ui.focusable(content_id)
-		ui.stack(content_id, 1)
+		ui.stack(content_id, 1, null, null, null, null, true)
 			if (v == null) {
 				if (!is_modal_open)
 					ui.text('', 'Select a file', 1, 'c', 'c')
 			} else if (v.mime.startsWith('image/')) {
-				ui.img(field.file_url(v), 1, 'c', 'c')
+				ui.img(field.file_url(v), 1, 'c', 'c', null, image_id,
+					s.zoom, s.zoom_x, s.zoom_y)
 			} else if (v.mime.startsWith('text/') || text_mimes[v.mime]) {
 				let url = field.file_url(v)
 				if (url != s.text_url) {
