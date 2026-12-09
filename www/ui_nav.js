@@ -252,7 +252,8 @@ TOGGLE TREE/FLAT VIEW
 
 GROUP
 	- read key columns, not input_vals. use each column cell as the level key;
-	  for ranged columns, use its bucket (number step, month or year).
+	  for ranged columns, use its bucket (number step, day, week, month or
+	  year).
 	- sort data rows by level keys; create a group at each level where the key
 	  changes from the previous row.
 	- alloc a row slot per group; set is_group, key cells, is_pass and parent_ri.
@@ -444,8 +445,8 @@ const {
 	words, obj, map, assign, assign_opt, empty, empty_obj, empty_array, keys,
 	insert, remove_value,
 	dyn_u32arr,
-	num, floor, abs, min, max, clamp, strict_sign,
-	time, month, year, month_of, year_of,
+	num, floor, round, abs, min, max, clamp, strict_sign,
+	time, day, week, month, year, month_of, year_of, format_date, locale,
 	memoize, ajax, href,
 	return_true, return_false, captures, fold_text, display_name,
 	json, try_json_arg, url_parse, url_format, S,
@@ -466,6 +467,8 @@ const ROW_REMOVED   = 2**5  // marked for deletion
 const ROW_GROUP     = 2**6 // row is a synthetic group row
 const ROW_PINNED    = 2**7 // row stays where the user left it
 const ROW_CHILDREN_LOADED = 2**8 // partial load: row's children are loaded
+
+const agg_names = new Set(words('sum avg min max count')) // e.aggs aggregates
 
 
 //// COMMON HELPERS ----------------------------------------------------------
@@ -2935,8 +2938,9 @@ ui.nav = function(id, opt) {
 
 	// for range {freq:, unit:, offset:}, return a function `f(v) -> start` that
 	// returns the start of the range that contains v`; use numeric ranges
-	// when unit is absent, or calendar ranges for 'month' and 'year' units,
-	// in local time when local is set. return null when no range is specified.
+	// when unit is absent, or calendar ranges for 'day', 'week', 'month' and
+	// 'year' units, in local time when local is set. return null when no range
+	// is specified.
 	function range_bucket_func(range, local) {
 		let freq = range.freq
 		let unit = range.unit
@@ -2947,16 +2951,40 @@ ui.nav = function(id, opt) {
 		if (freq) {
 			if (!unit)
 				bucket_func = v => floor((v - offset) / freq) * freq + offset
-			else if (unit == 'month') {
+			else if (unit == 'day') {
+				if (freq == 1)
+					bucket_func = v => day(v, 0, local)
+				else {
+					let day0 = day(0, 0, local) // start of the epoch's day
+					bucket_func = v => {
+						// round: a local day is 23 or 25 hours long on DST changes.
+						let day_count = round((day(v, 0, local) - day0) / (24 * 3600))
+						let bucket_day = floor((day_count - offset) / freq) * freq + offset
+						return day(v, bucket_day - day_count, local)
+					}
+				}
+			} else if (unit == 'week') {
+				if (freq == 1)
+					bucket_func = v => week(v, 0, null, local)
+				else {
+					let week0 = week(0, 0, null, local) // start of the epoch's week
+					bucket_func = v => {
+						// round: a local week is an hour shorter or longer on DST changes.
+						let week_start = week(v, 0, null, local)
+						let week_count = round((week_start - week0) / (7 * 24 * 3600))
+						let bucket_week = floor((week_count - offset) / freq) * freq + offset
+						return week(v, bucket_week - week_count, null, local)
+					}
+				}
+			} else if (unit == 'month') {
 				if (freq == 1)
 					bucket_func = v => month(v, 0, local)
 				else
 					bucket_func = v => {
-						let month_count =
-							(year_of(v, local) - 1970) * 12 + month_of(v, local) - 1
-						return month(v,
-							floor((month_count - offset) / freq) * freq
-								+ offset - month_count, local)
+						let year_count = year_of(v, local) - 1970
+						let month_count = year_count * 12 + month_of(v, local) - 1
+						let bucket_month = floor((month_count - offset) / freq) * freq + offset
+						return month(v, bucket_month - month_count, local)
 					}
 			} else if (unit == 'year') {
 				if (freq == 1)
@@ -2964,19 +2992,73 @@ ui.nav = function(id, opt) {
 				else
 					bucket_func = v => {
 						let year_count = year_of(v, local) - 1970
-						return year(v,
-							floor((year_count - offset) / freq) * freq
-								+ offset - year_count, local)
+						let bucket_year = floor((year_count - offset) / freq) * freq + offset
+						return year(v, bucket_year - year_count, local)
 					}
 			}
 		}
 		return bucket_func
 	}
 
+	// for range {freq:, unit:, offset:}, return a function `f(start) -> text`
+	// that labels the range starting at start, in local time when local is set.
+	// return null when no range is specified.
+	function range_text_func(range, field, local) {
+		let freq = range.freq
+		let unit = range.unit
+		if (unit && freq == null)
+			freq = 1
+		if (!freq)
+			return null
+		let dash = ' \u{2013} '
+		if (!unit)
+			return v => field.to_text(v) + dash + field.to_text(v + freq)
+		if (unit == 'day' || unit == 'week') {
+			let day_n = unit == 'week' ? 7 * freq : freq // days in the range
+			if (day_n == 1)
+				return v => format_date(v, null, 'd', local)
+			return v => {
+				let last_day = day(v, day_n - 1, local)
+				let first_text = format_date(v, null, 'd', local)
+				let last_text = format_date(last_day, null, 'd', local)
+				return first_text + dash + last_text
+			}
+		}
+		if (unit == 'month') {
+			if (freq == 3 && !range.offset)
+				return v => {
+					let quarter = floor((month_of(v, local) - 1) / 3) + 1
+					return 'Q' + quarter + ' ' + year_of(v, local)
+				}
+			let time_zone = local ? undefined : 'UTC'
+			let month_year_opt = {month: 'short', year: 'numeric', timeZone: time_zone}
+			let month_year_format = new Intl.DateTimeFormat(locale(), month_year_opt)
+			if (freq == 1)
+				return v => month_year_format.format(v * 1000)
+			let month_opt = {month: 'short', timeZone: time_zone}
+			let month_format = new Intl.DateTimeFormat(locale(), month_opt)
+			return v => {
+				let last_month = month(v, freq - 1, local)
+				let same_year = year_of(v, local) == year_of(last_month, local)
+				let first_format = same_year ? month_format : month_year_format
+				let first_text = first_format.format(v * 1000)
+				let last_text = month_year_format.format(last_month * 1000)
+				return first_text + dash + last_text
+			}
+		}
+		if (freq == 1)
+			return v => String(year_of(v, local))
+		return v => {
+			let last_year = year(v, freq - 1, local)
+			return year_of(v, local) + dash + year_of(last_year, local)
+		}
+	}
+
 	// Parse group_by as 'col1 col2 > col3 ...', with '>' between levels and
 	// spaces between columns in a level. For ranged columns, accept
 	// 'col[/offset][/unit]/freq' and group values by range. Return
-	// [[{field:, bucket_func:, col_expr:, group_level:, group_i:}, ...], ...],
+	// [[{field:, bucket_func:, range_text:, col_expr:, group_level:,
+	// group_i:}, ...], ...],
 	// one array per level. Ignore unknown columns, columns that cannot be
 	// grouped, and empty levels.
 	function parse_group_by(group_by) {
@@ -2992,19 +3074,22 @@ ui.nav = function(id, opt) {
 				// unit, then offset.
 				col = col.replace(/\/[^\/]+$/,
 					k => { range.freq = num(k.substring(1)); return '' })
-				col = col.replace(/\/(month|year)$/,
+				col = col.replace(/\/(day|week|month|year)$/,
 					k => { range.unit = k.substring(1); return '' })
 				col = col.replace(/\/[^\/]+$/,
 					k => { range.offset = num(k.substring(1)); return '' })
 				let field = e.all_fields_map[col]
-				if (field?.groupable)
+				if (field?.groupable) {
+					let local = field.type != 'date'
 					level.push({
 						field: field,
-						bucket_func: range_bucket_func(range, field.type != 'date'),
+						bucket_func: range_bucket_func(range, local),
+						range_text: range_text_func(range, field, local),
 						col_expr: col_expr,
 						group_level: levels.length,
 						group_i: group_col_n++, // index in e.group_cols
 					})
+				}
 			}
 			if (level.length)
 				levels.push(level)
@@ -3021,10 +3106,10 @@ ui.nav = function(id, opt) {
 
 		// Collect the sort keys for each level. For ranged columns, write range
 		// starts into a separate column.
-		let key_fields = [] // [{field:, vals:, desc:}, ...]: all levels' keys
+		let key_fields = [] // [{field:, vals:, desc:, range_text:}, ...]: all keys
 		let level_ends = [] // end index into key_fields, by level
 		for (let level of levels) {
-			for (let {field, bucket_func} of level) {
+			for (let {field, bucket_func, range_text} of level) {
 				// Keep vals to read existing data rows, even if alloc_slot()
 				// replaces the column arrays. Write new group cells to
 				// e.col_vals.
@@ -3038,7 +3123,12 @@ ui.nav = function(id, opt) {
 					}
 					vals = bucket_vals
 				}
-				key_fields.push({field: field, vals: vals, desc: !!field.sort_desc})
+				key_fields.push({
+					field: field,
+					vals: vals,
+					desc: !!field.sort_desc,
+					range_text: range_text,
+				})
 			}
 			level_ends.push(key_fields.length)
 		}
@@ -3088,8 +3178,9 @@ ui.nav = function(id, opt) {
 				// index in key_fields of this level's first key
 				let k1 = level ? level_ends[level - 1] : 0
 				for (let k = k1; k < level_ends[level]; k++) {
-					let {field, vals} = key_fields[k]
-					let s = val_text(field, field.col_storage.get(vals, ri))
+					let {field, vals, range_text} = key_fields[k]
+					let v = field.col_storage.get(vals, ri)
+					let s = range_text && v != null ? range_text(v) : val_text(field, v)
 					label = k > k1 ? label + ' / ' + s : s
 				}
 				group_field.col_storage.set(
@@ -3262,8 +3353,7 @@ ui.nav = function(id, opt) {
 		let agg_cols = []
 		for (let s of words(aggs)) {
 			let [col, agg] = s.split(':')
-			assert(agg == 'sum' || agg == 'avg' || agg == 'min' || agg == 'max'
-				|| agg == 'count', 'invalid aggregate: ', agg)
+			assert(agg_names.has(agg), 'invalid aggregate: ', agg)
 			let field = e.all_fields_map[col]
 			if (field && e.can_aggregate(field))
 				agg_cols.push({field: field, agg: agg})

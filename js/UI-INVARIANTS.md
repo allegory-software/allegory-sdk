@@ -557,11 +557,12 @@ refuses grouping with edited grouping columns. The nav always allows
 ungrouping.
 
 In nav2, calendar range grouping uses column[/offset]/unit/frequency,
-with month or year as the unit. Frequency and offset are measured in that
-calendar unit. The nav calculates continuous interval boundaries from
-January 1970 plus the offset, in UTC for date fields and in local time for
-other time fields. It does not restart monthly intervals each
-January. Group keys are timestamps at the start of the intervals.
+with day, week, month or year as the unit. Frequency and offset are
+measured in that calendar unit. The nav calculates continuous interval
+boundaries from January 1970 plus the offset, in UTC for date fields and in
+local time for other time fields. It does not restart monthly intervals each
+January. Weeks start on the first day of the week of the app's country.
+Group keys are timestamps at the start of the intervals.
 For example, date/1/month/3
 groups February-April, May-July, August-October and November-January.
 

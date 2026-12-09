@@ -31,6 +31,40 @@ const agg_symbols = { // {agg -> symbol}, before group row values
 	count: '#',
 }
 
+const agg_menu = [ // [[agg, label, icon], ...] in menu order; agg null: none
+	['sum'  , 'Sum'    , 'sum'       ],
+	['avg'  , 'Average', 'tilde'     ],
+	['min'  , 'Min'    , 'arrow-down'],
+	['max'  , 'Max'    , 'arrow-up'  ],
+	['count', 'Count'  , 'hash'      ],
+	[null   , 'None'   , 'sum-off'   ],
+]
+
+const group_steps = [ // [[label, range expression], ...] for time columns
+	['Day'    , '/day/1'  ],
+	['Week'   , '/week/1' ],
+	['Month'  , '/month/1'],
+	['Quarter', '/month/3'],
+	['Year'   , '/year/1' ],
+	['None'   , ''        ],
+]
+
+// menu items for grouping field by each step, with the item for checked_col_expr
+// checked.
+function group_step_items(id, field, checked_col_expr) {
+	let items = []
+	for (let [label, range_expr] of group_steps) {
+		let col_expr = field.name + range_expr
+		items.push({
+			id: id + '.' + col_expr,
+			label: label,
+			col_expr: col_expr,
+			checked: col_expr == checked_col_expr,
+		})
+	}
+	return items
+}
+
 // group row cell text: the aggregate's symbol, then the value, or '?' for null.
 // A count is a number of rows, so it is shown without the column's format.
 function agg_text(agg, field, v) {
@@ -485,34 +519,53 @@ function init(id, e) {
 				items.push(
 					{id: 'ungroup_col', label: 'Ungroup this column'},
 					{id: 'ungroup_all', label: 'Ungroup all',
-						icon: 'layers-off'},
-					null)
+						icon: 'layers-off'})
+				if (menu_field.is_time) {
+					let col_expr // menu_field's expression in group_by
+					for (let gcol of e.group_cols)
+						if (gcol.field == menu_field)
+							col_expr = gcol.col_expr
+					items.push({
+						id: 'group_steps',
+						label: 'Step',
+						icon: 'calendar',
+						items: group_step_items('group_step', menu_field, col_expr),
+					})
+				}
+				items.push(null)
 			} else {
 				// header column.
-				items.push({id: 'group_col', label: 'Group by this column',
-					disabled: !menu_field.groupable})
+				let step_items = null // time columns: one item per step
+				if (menu_field.is_time)
+					step_items = group_step_items('group_col', menu_field)
+				items.push({
+					id: 'group_col',
+					label: 'Group by this column',
+					col_expr: menu_field.name,
+					disabled: !menu_field.groupable,
+					items: step_items,
+				})
 				if (e.is_grouped) {
 					items.push({id: 'ungroup_all', label: 'Ungroup all',
 						icon: 'layers-off'})
-					let agg = null // menu_field's aggregate
-					for (let agg_col of e.agg_cols)
-						if (agg_col.field == menu_field)
-							agg = agg_col.agg
-					items.push({id: 'agg', label: 'Aggregate', icon: 'sum',
-						disabled: !e.can_aggregate(menu_field), items: [
-						{id: 'agg_sum', agg: 'sum', label: 'Sum', icon: 'sum',
-							checked: agg == 'sum'},
-						{id: 'agg_avg', agg: 'avg', label: 'Average',
-							icon: 'tilde', checked: agg == 'avg'},
-						{id: 'agg_min', agg: 'min', label: 'Min',
-							icon: 'arrow-down', checked: agg == 'min'},
-						{id: 'agg_max', agg: 'max', label: 'Max',
-							icon: 'arrow-up', checked: agg == 'max'},
-						{id: 'agg_count', agg: 'count', label: 'Count',
-							icon: 'hash', checked: agg == 'count'},
-						{id: 'agg_none', agg: null, label: 'None',
-							icon: 'sum-off', checked: agg == null},
-					]})
+					let agg = e.col_agg(menu_field)
+					let agg_items = []
+					for (let [item_agg, label, icon] of agg_menu) {
+						agg_items.push({
+							id: 'agg_' + (item_agg ?? 'none'),
+							agg: item_agg,
+							label: label,
+							icon: icon,
+							checked: item_agg == agg,
+						})
+					}
+					items.push({
+						id: 'agg',
+						label: 'Aggregate',
+						icon: 'sum',
+						disabled: !e.can_aggregate(menu_field),
+						items: agg_items,
+					})
 				}
 				items.push(null)
 
@@ -644,6 +697,28 @@ function init(id, e) {
 		menu_items = items
 	}
 
+	// group by col_expr: from the group bar, replace field's expression; from
+	// the header, add field as a new level.
+	function set_group_col_expr(field, col_expr) {
+		let group_cols
+		if (is_menu_gcol) {
+			group_cols = []
+			for (let gcol of e.group_cols)
+				group_cols.push(gcol.field != field ? gcol : {
+					field: gcol.field,
+					col_expr: col_expr,
+					group_level: gcol.group_level,
+				})
+		} else {
+			group_cols = [...e.group_cols, {
+				field: field,
+				col_expr: col_expr,
+				group_level: (e.group_cols.at(-1)?.group_level ?? -1) + 1,
+			}]
+		}
+		e.set_group_cols(group_cols, {input: e})
+	}
+
 	function update_menu_pick() {
 		let picked_item = ui.menu_picked(menu_id)
 		if (!picked_item)
@@ -667,11 +742,7 @@ function init(id, e) {
 					true, {input: e})
 				break
 			case 'group_col':
-				e.set_group_cols([...e.group_cols, {
-					field: menu_field,
-					col_expr: menu_field.name,
-					group_level: (e.group_cols.at(-1)?.group_level ?? -1) + 1,
-				}], {input: e})
+				set_group_col_expr(menu_field, picked_item.col_expr)
 				break
 			case 'ungroup_col':
 				e.ungroup_col(menu_field, null, {input: e})
@@ -752,6 +823,8 @@ function init(id, e) {
 			default:
 				if (picked_item.action)
 					e.exec_action(picked_item.action)
+				else if (picked_item.col_expr != null) // step items
+					set_group_col_expr(menu_field, picked_item.col_expr)
 				else if (picked_item.field)
 					e.showhide_field(picked_item.field,
 						ui.state_of(menu_id, 'picked_checked'),
@@ -2087,6 +2160,7 @@ function init(id, e) {
 				build_opt.align = align
 				build_opt.full_width = full_width
 				build_opt.readonly = !e.can_change_val(ri, field.fi)
+				let agg = e.is_group_row(ri) ? e.col_agg(field) : null
 				if (field.is_group_field && e.is_group_row(ri)) {
 					build_opt.readonly = true
 					build_opt.full_width = true
@@ -2101,13 +2175,15 @@ function init(id, e) {
 							}
 							let field = group_col.field
 							let v = e.cell_input_val(ri, field.fi)
-							e.build_val(ri, field, v, build_opt)
+							if (group_col.range_text && v != null)
+								field.build_text(group_col.range_text(v), build_opt)
+							else
+								e.build_val(ri, field, v, build_opt)
 							has_key = true
 						}
 					ui.end_h()
-				} else if (e.is_group_row(ri) && e.col_agg(field)) {
-					field.build_text(
-						agg_text(e.col_agg(field), field, input_val), build_opt)
+				} else if (agg) {
+					field.build_text(agg_text(agg, field, input_val), build_opt)
 				} else {
 					e.build_val(ri, field, input_val, build_opt)
 				}

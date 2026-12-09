@@ -508,16 +508,17 @@ let fields = [
 	{name: 'climate'   , w:   4},
 	{name: 'grower_id' , w:   8, type: 'number', label: 'Grower',
 		lookup_rowset_name: 'grower', display_col: 'name'},
+	{name: 'price'     , w:   4, type: 'number', decimals: 2},
 ]
 let rows = [
-	[1, 'Apple'    , 'Red'    , 'Fruit' , true  , 'Temperate', 1],
-	[2, 'Banana'   , 'Yellow' , 'Fruit' , true  , 'Tropical' , 2],
-	[3, 'Lemon'    , 'Yellow' , 'Fruit' , false , 'Tropical' , 2],
-	[4, 'Pear'     , 'Yellow' , 'Fruit' , false , 'Temperate', 1],
-	[5, 'Broccoli' , 'Green'  , 'Veggie', false , 'Temperate', 3],
-	[6, 'Pepper'   , 'Yellow' , 'Veggie', true  , 'Temperate', 3],
-	[7, 'Potato'   , 'Yellow' , 'Veggie', true  , 'Temperate', null],
-	[8, 'Carrot'   , 'Orange' , 'Veggie', false , 'Temperate', 3],
+	[1, 'Apple'    , 'Red'    , 'Fruit' , true  , 'Temperate', 1   , 3.20],
+	[2, 'Banana'   , 'Yellow' , 'Fruit' , true  , 'Tropical' , 2   , 5.50],
+	[3, 'Lemon'    , 'Yellow' , 'Fruit' , false , 'Tropical' , 2   , 8.90],
+	[4, 'Pear'     , 'Yellow' , 'Fruit' , false , 'Temperate', 1   , 4.10],
+	[5, 'Broccoli' , 'Green'  , 'Veggie', false , 'Temperate', 3   , 7.40],
+	[6, 'Pepper'   , 'Yellow' , 'Veggie', true  , 'Temperate', 3   , 9.80],
+	[7, 'Potato'   , 'Yellow' , 'Veggie', true  , 'Temperate', null, 2.30],
+	[8, 'Carrot'   , 'Orange' , 'Veggie', false , 'Temperate', 3   , 2.90],
 ]
 ui.rowsets.food = {
 	fields: fields,
@@ -531,7 +532,7 @@ ui.stack()
 	ui.grid('groups_grid', {
 		rowset_name: 'food',
 		tree_col: 'name',
-		cols: 'name id color type good climate grower_id',
+		cols: 'name id color type good climate grower_id price',
 		order_by: 'color type:desc',
 		//order_by: 'name id:desc',
 		// group_by: 'climate > type good > color',
