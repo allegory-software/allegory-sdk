@@ -25,6 +25,7 @@ DATABASES
 	- opt.max_tables     4K                    max tables that can be opened
 	- opt.readonly       false                 open in r/o mode
 	- opt.file_mode      0660                  perms for file creation
+	- opt.quiet          false                 log table ops as debug lines
 	- opt.flags                                see MDBX_env_flags
 	db:[try_]close()                           close db (idempotent)
 	db:closed() -> t|f                         check if db is closed
@@ -208,6 +209,7 @@ function mdbx_open(file, opt)
 		env = env,
 		env_dbis = setmetatable({}, {}), --{dbi->name, name->dbi}
 		readonly = opt.readonly,
+		quiet = opt.quiet, --log notes as debug lines
 		_ro_txn = nil,
 		_txn_depth = 0,
 		_txn_end_callbacks = {}, --{depth -> {fn -> true}}
@@ -218,7 +220,7 @@ function mdbx_open(file, opt)
 	self.env_dbis[MAIN_DBI] = '<main>'
 	self.dbis = self.env_dbis
 	live(self, file)
-	log(create and 'note' or '', 'db', event, '%s', file)
+	log(create and not self.quiet and 'note' or '', 'db', event, '%s', file)
 	return self, nil, create
 end
 
@@ -563,7 +565,7 @@ function Db:create_table_raw(tab, create_flags)
 	local dbi = dbip[0]
 	dbis[tab] = dbi
 	dbis[dbi] = tab
-	log('note', 'db', 't_create', '%s', tab)
+	log(self.quiet and '' or 'note', 'db', 't_create', '%s', tab)
 	return dbi
 end
 
@@ -580,7 +582,7 @@ function Db:rename_table_raw(tab, new_table_name)
 	invalidate_dbi(self, dbi, old_table_name)
 	dbis[dbi] = new_table_name
 	dbis[new_table_name] = dbi
-	log('note', 'db', 't_rename', '%s -> %s', old_table_name, new_table_name)
+	log(self.quiet and '' or 'note', 'db', 't_rename','%s -> %s', old_table_name, new_table_name)
 end
 
 function Db:drop_table_raw(tab)
@@ -592,7 +594,7 @@ function Db:drop_table_raw(tab)
 	local name = assert(self.dbis[dbi])
 	local_dbis(self)
 	invalidate_dbi(self, dbi, name)
-	log('note', 'db', 't_drop', '%s', name)
+	log(self.quiet and '' or 'note', 'db', 't_drop', '%s', name)
 	return true
 end
 
@@ -601,7 +603,7 @@ function Db:clear_table_raw(tab)
 	local dbi = self:try_dbi_raw(tab)
 	if not dbi then return false, 'not_found' end
 	self:checkz('t_clear', C.mdbx_drop(self.txn, dbi, 0))
-	log('note', 'db', 't_clear', '%s', self:table_name(tab))
+	log(self.quiet and '' or 'note', 'db', 't_clear','%s', self:table_name(tab))
 	return true
 end
 
@@ -704,7 +706,7 @@ function Db:seq(tab, increment)
 		self:check_schema('seq', self:table_name(tab), nil, rc ~= -1, 'overflow')
 		self:checkz('seq', rc)
 	end
-	log('note', 'db', 'seq', '%s: %d', self:table_name(tab), seq)
+	log(self.quiet and '' or 'note', 'db', 'seq','%s: %d', self:table_name(tab), seq)
 	return seq
 end
 

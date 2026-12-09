@@ -17,6 +17,8 @@ API
 
 	app:run() -> exit_code
 	app:run_server()
+	app:start_logging()                    logging:tofile() to var/SCRIPTNAME.log
+	app:stop_logging()
 	app:run_cmd(cmd_name, cmd_run, cmd_opt, ...) -> exit_code
 
 CONFIG
@@ -94,9 +96,16 @@ local function webb_app(...)
 	logging.env     = config'env'
 	logging.project_dir = config('project_dir', homedir()) --short stack trace paths
 
+	function app:start_logging()
+		logging:tofile(logfile)
+	end
+	function app:stop_logging()
+		logging:tofile_stop()
+	end
+
 	function run_server() --fw. declared.
 		env('TZ', ':/etc/localtime') --keep os.date() from stat'ing /etc/localtime.
-		logging:tofile(logfile)
+		app:start_logging()
 		logging.autosync = logging.debug
 		if config'log_host' then
 			require'sock'
@@ -126,7 +135,7 @@ local function webb_app(...)
 		else
 			app:run_server()
 		end
-		logging:tofile_stop()
+		app:stop_logging()
 	end
 
 	local ran

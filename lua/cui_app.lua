@@ -19,6 +19,7 @@ API
 	user_json() -> {id=, signed_in=, is_admin=, impersonating=, anonymous=,
 		name=, email=, phone=, lang=, country=}
 	db() -> db                             open the configured db
+	runtime_db() -> db                     open the runtime db (var/SCRIPTNAME-runtime.mdbx)
 	scan(tbl, [path], [alias]) -> scan     db():scan()
 	query('TABLE [ALIAS]'|rel, [alias]) -> rel   db():from()
 	table_action(tbl_name, def)            add a table action to db_schema
@@ -49,6 +50,7 @@ CONFIG
 	favicon_href
 	db_file      var/SCRIPTNAME.mdbx
 	db_changes_size 16M
+	runtime_db_changes_size 16M
 
 ]==]
 
@@ -86,6 +88,45 @@ function db()
 end
 function scan(...) return db():scan(...) end
 function query(...) return db():from(...) end
+
+runtime_schema = mdbx_schema() -- runtime db schema
+runtime_schema:import'schema_mdbx'
+runtime_schema:import(function()
+	tables.log = {
+		id       , idpk,
+		time     , time_ms,
+		env      , str,
+		severity , str,
+		module   , str,
+		event    , str,
+		thread   , str,
+		message  , text, {maxlen = 64 * 1024^2},
+	}
+end)
+
+local app_runtime_db
+function runtime_db()
+	if not app_runtime_db then
+		app_runtime_db = mdbx_open(varpath(scriptname..'-runtime.mdbx'), {
+			owner = mainthread(), quiet = true, flags = mdbx.MDBX_SAFE_NOSYNC,
+		})
+		app_runtime_db:open_changes_file(
+			config('runtime_db_changes_size', 16 * 1024^2))
+		app_runtime_db.schema = runtime_schema
+	end
+	return app_runtime_db
+end
+
+rowset.log = scan_rowset{
+	name = 'log',
+	db = runtime_db,
+	allow = 'dev',
+	scan = function(db)
+		return db:scan('log', '')
+			:select('id, time, env, severity, module, event, thread, message')
+	end,
+	pk = 'id',
+}
 
 function table_action(tbl_name, def)
 	db_schema:add_action(tbl_name, def)
@@ -331,6 +372,15 @@ local function cui_app(...)
 		db:track_row_changes(false)
 		db:sync_schema()
 		db:track_row_changes(true)
+		runtime_db():sync_schema()
+	end
+	function app:start_logging()
+		logging:todb(runtime_db(), 'log')
+	end
+	function app:stop_logging()
+		logging:todb_stop()
+		app_runtime_db:close()
+		app_runtime_db = nil
 	end
 	function app:backup(mode, base_timestamp)
 		return (cui_backup.backup(db_file, app_db, mode, base_timestamp))
@@ -342,6 +392,7 @@ local function cui_app(...)
 		prepare_table_rowsets()
 		prepare_rowsets()
 		watch_row_changes(db())
+		watch_row_changes(runtime_db())
 		cui_backup.start_timer(db_file, app_db)
 	end)
 	after(logging.rpc, 'close_all_sockets', function()

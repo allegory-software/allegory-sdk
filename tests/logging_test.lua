@@ -246,6 +246,113 @@ function test.tofile_rotates()
 	end)
 end
 
+--two loggers stand in for two processes: each has its own open file and lock.
+--the second one logs rarely, so it never fills a file by itself.
+function test.tofile_rotates_shared_file()
+	checked_run(function()
+		local logfile = tmp_logfile()
+		local logfile0 = logfile:gsub('(%.[^%.]+)$', '0%1')
+		local l1 = logging.new()
+		local l2 = logging.new()
+		l1.quiet = true
+		l2.quiet = true
+		l1:tofile(logfile, 2000) --a line is ~52 bytes
+		l2:tofile(logfile, 2000)
+		for round = 1, 20 do
+			for i = 1, 5 do
+				l1.log('warn', 'm', 'e', 'a-%d-%d', round, i)
+			end
+			l2.log('warn', 'm', 'e', 'b-%d-1', round)
+			wait(.25)
+		end
+		l1:tofile_stop()
+		l2:tofile_stop()
+		local s0 = load(logfile0)
+		local s1 = load(logfile)
+		local s = s0..s1
+		os.remove(logfile)
+		os.remove(logfile0)
+		--each file stays within half of max_size plus one round.
+		assert(#s0 <= 1000 + 312, 'logfile0 too large: '..#s0)
+		assert(#s1 <= 1000 + 312, 'logfile too large: '..#s1)
+		--rotation drops only the oldest lines: the kept rounds end at the
+		--last round and have no gaps.
+		for _, name in ipairs{'a', 'b'} do
+			local round = 20
+			while s:find(name..'-'..round..'-1\n', 1, true) do
+				round = round - 1
+			end
+			assert(round < 19, 'last rounds lost: '..name)
+			for r = round, 1, -1 do
+				local line = name..'-'..r..'-1\n'
+				assert(not s:find(line, 1, true), line..' kept after a gap')
+			end
+		end
+	end)
+end
+
+-- Db logging ----------------------------------------------------------------
+
+--uses the global logging: mdbx logs its notes there.
+function test.todb_saves_and_trims()
+	require'mdbx_schema'
+	checked_run(function()
+		local file = tmp_logfile()..'.mdbx'
+		local sc = mdbx_schema()
+		sc:import'schema_mdbx'
+		sc:import(function()
+			tables.log = {
+				id       , idpk,
+				time     , time_ms,
+				env      , str,
+				severity , str,
+				module   , str,
+				event    , str,
+				thread   , str,
+				message  , text,
+			}
+		end)
+		local db = mdbx_open(file, {quiet = true})
+		db.schema = sc
+		db:sync_schema()
+		local quiet0, verbose0 = logging.quiet, logging.verbose
+		logging.quiet = true
+		logging.verbose = true
+		local max_size = 64 * 1024
+		logging:todb(db, 'log', max_size)
+		for i = 1, 500 do
+			log('note', 'm', 'e', 'msg-%d-%s', i, ('x'):rep(300))
+		end
+		log('', 'm', 'e', 'debug-line')
+		wait(.5)
+		local function count()
+			return db:atomic('r', db.table_entries, db, 'log')
+		end
+		local n1 = count()
+		wait(.5)
+		local n2 = count()
+		logging:todb_stop()
+		logging.quiet, logging.verbose = quiet0, verbose0
+		assert(n1 > 0 and n1 < 500, n1)
+		assert(n1 == n2, 'insert notes were saved: '..n1..' -> '..n2)
+		db:atomic('r', function()
+			local stat = db:table_stat'log'
+			local size = tonumber(stat.branch_pages + stat.leaf_pages
+				+ stat.overflow_pages) * stat.psize
+			assert(size <= max_size, size)
+			local last_msg
+			for _, id, msg in db:each('log', 'message') do
+				last_msg = msg
+			end
+			assert(last_msg:find('^msg%-500%-'), last_msg)
+		end)
+		db:close()
+		os.remove(file)
+		os.remove(file..'.changes')
+		os.remove(file..'-lck')
+	end)
+end
+
 -- Utilities -----------------------------------------------------------------
 
 function test.logarg_formats()

@@ -18,7 +18,7 @@ SCAN ROWSET OPTIONS
 	                           required; must end in select(); see COL PARAMS
 	pk       'col1 ...'        required; output names, not table cols; when
 	                           they are a table's pk, in that table's pk order
-	db       db                optional; defaults to the app db
+	db       fn() -> db        optional; defaults to the app db
 	is_lookup bool             optional; omit FK lookup attributes
 	on_rows_changed            optional; see LOADING CHANGED ROWS
 
@@ -170,14 +170,10 @@ end
 
 local function init_load_changed_rows(rs, source_tables, load_scan_changed_rows)
 
-	local function rs_db()
-		return rs.db or db()
-	end
-
 	local pk_decoders -- {table -> fn(raw_pk) -> pk_val1, ...}
 
 	local function load_changed_rows(self, res, param_vals, since_txn_id)
-		local db = rs_db()
+		local db = rs.db()
 		res.txn_id = db:txn_id()
 		--read the batches while the handler iterates the changes; a gap
 		--ends the iteration and the handler's result is discarded.
@@ -219,7 +215,7 @@ local function init_load_changed_rows(rs, source_tables, load_scan_changed_rows)
 		res.removed_pks = changes.removed_pks or {}
 	end
 
-	local db = rs_db()
+	local db = rs.db()
 	if rs.on_rows_changed then
 		pk_decoders = {}
 		for tbl in pairs(source_tables) do
@@ -241,7 +237,7 @@ local function init_load_changed_rows(rs, source_tables, load_scan_changed_rows)
 	end
 	if rs.on_rows_changed or load_scan_changed_rows then
 		function rs:load_changed_rows(...)
-			return rs_db():atomic('r', load_changed_rows, self, ...)
+			return rs.db():atomic('r', load_changed_rows, self, ...)
 		end
 	end
 
@@ -251,6 +247,7 @@ local function scan_rowset_init(rs, opt, ...)
 
 	update(rs, opt, ...)
 
+	rs.db = rs.db or db
 	assert(rs.scan, 'scan missing')
 	rs.pk = collect(words(assert(rs.pk, 'pk missing')))
 	assert(#rs.pk > 0, 'pk empty')
@@ -271,10 +268,6 @@ local function scan_rowset_init(rs, opt, ...)
 	local reserve_ids --fw. decl.
 	local changed_rows_loader, load_scan_changed_rows --fw. decl.
 
-	local function rs_db()
-		return rs.db or db()
-	end
-
 	--the scan for the col params present in a request (see COL PARAMS),
 	--built on first use. needs a transaction: building a scan resolves its
 	--table schema.
@@ -293,7 +286,7 @@ local function scan_rowset_init(rs, opt, ...)
 		local key = cat(names, ' ')
 		local scan = scans_by_params[key]
 		if not scan then
-			scan = rs.scan(rs_db(), param_names):null_value(null)
+			scan = rs.scan(rs.db(), param_names):null_value(null)
 			scans_by_params[key] = scan
 		end
 		return scan
@@ -302,7 +295,7 @@ local function scan_rowset_init(rs, opt, ...)
 	--building a scan resolves its table schema, which needs a transaction,
 	--so this runs on the first request rather than at load time.
 	local function prepare()
-		local db = rs_db()
+		local db = rs.db()
 		--rs.params is not complete yet: the scan for no params adds its args.
 		scan = rs.scan(db, empty):null_value(null)
 		scans_by_params[''] = scan
@@ -374,7 +367,7 @@ local function scan_rowset_init(rs, opt, ...)
 						reload = action.reload,
 						accept_rows = action.accept_rows,
 						fn = function(self, pks)
-							action.fn(rs_db(), pks)
+							action.fn(rs.db(), pks)
 						end,
 					})
 				end
@@ -432,7 +425,7 @@ local function scan_rowset_init(rs, opt, ...)
 	end
 	function rs:prepare()
 		if is_prepared then return end
-		rs_db():atomic('r', prepare)
+		rs.db():atomic('r', prepare)
 	end
 
 	local function load_rows(res, param_vals, load_opt)
@@ -442,10 +435,10 @@ local function scan_rowset_init(rs, opt, ...)
 		else
 			res.col_vals = scan:cols_array(param_vals)
 		end
-		res.txn_id = rs_db():txn_id()
+		res.txn_id = rs.db():txn_id()
 	end
 	function rs:load_rows(res, param_vals, load_opt)
-		rs_db():atomic('r', load_rows, res, param_vals, load_opt)
+		rs.db():atomic('r', load_rows, res, param_vals, load_opt)
 	end
 
 	--loading changed rows
@@ -490,7 +483,7 @@ local function scan_rowset_init(rs, opt, ...)
 	end
 
 	--[[local]] function insert_row(self, vals)
-		rs_db():atomic('w', function()
+		rs.db():atomic('w', function()
 			local t = written_vals(vals)
 			--written_vals() leaves the pk col out when it's read-only.
 			for i, name in ipairs(key_names) do
@@ -499,13 +492,13 @@ local function scan_rowset_init(rs, opt, ...)
 					'pk required: %s', name)
 				t[key_cols[i]] = v
 			end
-			rs_db():insert(write_table, '{}', t)
+			rs.db():insert(write_table, '{}', t)
 		end)
 	end
 
 	--[[local]] function reserve_ids(self, n)
-		return rs_db():atomic('w', function()
-			local first_id = rs_db():seq(write_table, n) + 1
+		return rs.db():atomic('w', function()
+			local first_id = rs.db():seq(write_table, n) + 1
 			local ids = {}
 			for i = 1, n do ids[i] = first_id + i - 1 end
 			return ids
@@ -513,8 +506,8 @@ local function scan_rowset_init(rs, opt, ...)
 	end
 
 	--[[local]] function update_row(self, vals)
-		rs_db():atomic('w', function()
-			local db = rs_db()
+		rs.db():atomic('w', function()
+			local db = rs.db()
 			local t = written_vals(vals)
 			local keys = {}
 			for i, name in ipairs(key_names) do
@@ -531,18 +524,18 @@ local function scan_rowset_init(rs, opt, ...)
 	end
 
 	--[[local]] function delete_row(self, vals)
-		rs_db():atomic('w', function()
+		rs.db():atomic('w', function()
 			local keys = {}
 			for i, name in ipairs(key_names) do
 				keys[i] = val_or_old(vals, name)
 			end
-			rs_db():del(write_table, unpack(keys, 1, #key_names))
+			rs.db():del(write_table, unpack(keys, 1, #key_names))
 		end)
 	end
 
 	local apply_changes = rs.apply_changes
 	function rs:apply_changes(...)
-		return rs_db():atomic('w', apply_changes, self, ...)
+		return rs.db():atomic('w', apply_changes, self, ...)
 	end
 
 end
@@ -753,6 +746,7 @@ end)
 
 local function members_rowset_init(rs, link_table)
 
+	rs.db = db
 	rs.manual_init_fields = true
 	rs.allow_unfiltered = false
 
@@ -761,12 +755,8 @@ local function members_rowset_init(rs, link_table)
 	local outputs    -- {{name=, member=, col=},...} in field order
 	local scans = {} -- {'1'|'0' per key col's param presence -> scan}
 
-	local function rs_db()
-		return rs.db or db()
-	end
-
 	local function prepare()
-		local db = rs_db()
+		local db = rs.db()
 		local schema = db:table_schema(link_table)
 
 		local fk_names = {} -- {col -> fk name}
@@ -876,11 +866,11 @@ local function members_rowset_init(rs, link_table)
 	end
 	function rs:prepare()
 		if is_prepared then return end
-		rs_db():atomic('r', prepare)
+		rs.db():atomic('r', prepare)
 	end
 
 	local function create_scan(param_vals)
-		local db = rs_db()
+		local db = rs.db()
 		local scan
 		local link_path = {}
 		for i, lookup in ipairs(lookups) do
@@ -919,10 +909,10 @@ local function members_rowset_init(rs, link_table)
 
 	local function load_rows(res, param_vals)
 		res.rows = read_rows(param_vals)
-		res.txn_id = rs_db():txn_id()
+		res.txn_id = rs.db():txn_id()
 	end
 	function rs:load_rows(res, param_vals)
-		rs_db():atomic('r', load_rows, res, param_vals)
+		rs.db():atomic('r', load_rows, res, param_vals)
 	end
 
 	function rs:load_row(vals)
@@ -934,8 +924,8 @@ local function members_rowset_init(rs, link_table)
 	end
 
 	function rs:update_row(vals)
-		rs_db():atomic('w', function()
-			local db = rs_db()
+		rs.db():atomic('w', function()
+			local db = rs.db()
 			local keys = {}
 			for i, lookup in ipairs(lookups) do
 				keys[i] = val_or_old(vals, lookup.key_col)
@@ -960,11 +950,11 @@ local function members_rowset_init(rs, link_table)
 
 	local apply_changes = rs.apply_changes
 	function rs:apply_changes(...)
-		return rs_db():atomic('w', apply_changes, self, ...)
+		return rs.db():atomic('w', apply_changes, self, ...)
 	end
 
 	function rs:on_rows_changed(changes, param_vals)
-		local db = rs_db()
+		local db = rs.db()
 		local rows = {}
 		local seen = {} -- {'KEY1\0KEY2...' -> true}
 		local n = #lookups

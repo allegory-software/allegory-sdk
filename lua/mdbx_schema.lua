@@ -3878,7 +3878,8 @@ local function put(self, op, tab, cols, ...)
 			end
 		end
 	end
-	log('note', 'db', op, '%s %s', schema.name, logged_cols or cols[COLS])
+	log(self.quiet and '' or 'note', 'db', op, '%s %s', schema.name,
+		logged_cols or cols[COLS])
 	return autoinc_v
 end
 function Db:insert(tab, ...)
@@ -3933,7 +3934,7 @@ function Cur:del()
 	if schema.triggers then
 		fire_triggers(schema, 'after_delete', db, old_t)
 	end
-	log('note', 'db', 'del', '%s', schema.name)
+	log(db.quiet and '' or 'note', 'db', 'del', '%s', schema.name)
 	return true
 end
 function Db:del(tab, ...)

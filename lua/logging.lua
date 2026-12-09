@@ -29,6 +29,7 @@ CONFIG
 	logging:logtostderr(line)
 INIT
 	logging:tofile(logfile, max_disk_size)
+	logging:todb(db, tbl, max_disk_size)
 	logging:toserver(host, port, queue_size, timeout)
 
 Logging is done to stderr by default. To start logging to a file, call
@@ -85,105 +86,166 @@ function logging:logtostderr(entry)
 	if self.flush then io.stderr:flush() end
 end
 
-function logging:tofile(logfile, max_size, queue_size)
+--queue messages and save them from a thread. save_queue(queue) pulls and
+--saves the queued messages.
+local function start_saving(queue_size, save_queue, close, thread_name)
 
-	assert(not self.logtofile)
-
-	require'fs'
 	require'queue'
 
-	local logfile0 = logfile:gsub('(%.[^%.]+)$', '0%1')
-	if logfile0 == logfile then logfile0 = logfile..'0' end
-
-	local save_thread, save_wait_job
-	local f, size
-
-	local function open_logfile()
-		if f then return end
-		f = open{path = logfile, mode = 'a', owner = save_thread}
-		size = f:attr'size'
-	end
-
-	max_size = max_size or self.max_disk_size
-
-	local function rotate_logfile(len)
-		if max_size and size + len > max_size / 2 then
-			f:close()
-			f = nil
-			rename(logfile, logfile0)
-			open_logfile()
-		end
-	end
-
-	local function save_message(s)
-		open_logfile()
-		rotate_logfile(#s)
-		size = size + #s
-		f:write(s)
-		if self.autosync then f:sync() end
-		return true
-	end
-
-	local function try_close_file()
-		if not f then return end
-		f:try_close()
-		f, size = nil
-	end
-
-	local function try_save_message(s)
-		local ok, err = catch('fs', save_message, s)
-		if not ok then try_close_file() end
-		return ok
-	end
-
-	local queue_size = queue_size or self.queue_size
 	local queue = queue(queue_size or 1/0)
+	local is_stopped --stop() was called
+	local save_wait_job
 
-	function self:logtofile(s)
-		if not queue:push(s) then
+	local function push(v)
+		if not queue:push(v) then
 			queue:pull()
-			queue:push(s)
+			queue:push(v)
 		end
 	end
 
-	save_thread = thread(function()
-		while self.logtofile do
-			local s = queue:peek()
-			if s then
-				if try_save_message(s) then
-					queue:pull()
-				else --wait for user to fix the fs issue.
-					save_wait_job = wait_job()
-					save_wait_job:wait(5)
-					save_wait_job = nil
-				end
+	local save_thread = thread(function()
+		while not is_stopped do
+			if queue:peek() then
+				save_queue(queue)
 			else
 				save_wait_job = wait_job()
 				save_wait_job:wait(.2)
 				save_wait_job = nil
 			end
 		end
-	end, 'logging-save')
+	end, thread_name)
 	resume(save_thread)
 
-	function self:tofile_flush()
-		if not self.logtofile then return end
-		while 1 do
-			local s = queue:peek()
-			if not s then break end
-			if not try_save_message(s) then break end
-			queue:pull()
+	local function stop()
+		if queue:peek() then
+			save_queue(queue)
 		end
+		is_stopped = true
+		close()
+		if save_wait_job then
+			save_wait_job:resume()
+		end
+	end
+
+	return push, stop, save_thread
+end
+
+function logging:tofile(logfile, max_size, queue_size)
+
+	assert(not self.logtofile)
+
+	require'fs'
+	require'pbuffer'
+
+	local logfile0 = logfile:gsub('(%.[^%.]+)$', '0%1')
+	if logfile0 == logfile then logfile0 = logfile..'0' end
+
+	local save_thread
+	local f
+	local pb = pbuffer{} --queued lines, written with one write
+
+	local function open_logfile()
+		if f then return end
+		f = open{path = logfile, mode = 'a', owner = save_thread}
+	end
+
+	max_size = max_size or self.max_disk_size
+
+	--other processes append to and rotate the same file. only the process
+	--whose open file is still at `logfile` renames it; the others reopen it.
+	local function rotate_logfile(len)
+		if max_size and f:attr'size' + len > max_size / 2 then
+			f:lock'w'
+			if file_attr(logfile, 'inode') == f:attr'inode' then
+				rename(logfile, logfile0)
+			end
+			f:close()
+			f = nil
+			open_logfile()
+		end
+	end
+
+	local function save_queue(queue)
+		pb:reset()
+		while 1 do
+			local s = queue:pull()
+			if not s then break end
+			pb:put(s)
+		end
+		open_logfile()
+		rotate_logfile(#pb)
+		f:write(pb:ref())
+		if self.autosync then f:sync() end
+	end
+
+	local function close_logfile()
+		if not f then return end
+		f:close()
+		f = nil
+	end
+
+	local push, stop
+	push, stop, save_thread = start_saving(queue_size or self.queue_size,
+		save_queue, close_logfile, 'logging-save')
+
+	function self:logtofile(s)
+		push(s)
 	end
 
 	function self:tofile_stop()
 		if not self.logtofile then return end
-		self:tofile_flush()
+		stop()
 		self.logtofile = nil
-		try_close_file()
-		if save_wait_job then
-			save_wait_job:resume()
+	end
+
+	return self
+end
+
+--log to table `tbl` of an mdbx db, deleting the oldest rows while the table
+--is larger than max_size. open the db with `quiet`: without it, a note is
+--logged for each inserted row and inserted in the next batch.
+function logging:todb(db, tbl, max_size, queue_size)
+
+	assert(not self.logtodb)
+
+	max_size = max_size or self.max_disk_size
+
+	local function table_size()
+		local stat = db:table_stat(tbl)
+		return num(stat.branch_pages + stat.leaf_pages + stat.overflow_pages)
+			* stat.psize
+	end
+
+	local function save_rows(queue)
+		while 1 do
+			local row = queue:pull()
+			if not row then break end
+			db:insert(tbl, '{}', row)
 		end
+		for cur in db:each(tbl, 'time') do
+			if table_size() <= max_size then
+				cur:close()
+				break
+			end
+			cur:del()
+		end
+	end
+
+	local function save_queue(queue)
+		db:atomic('w', save_rows, queue)
+	end
+
+	local push, stop = start_saving(queue_size or self.queue_size,
+		save_queue, noop, 'logging-save-db')
+
+	function self:logtodb(row)
+		push(row)
+	end
+
+	function self:todb_stop()
+		if not self.logtodb then return end
+		stop()
+		self.logtodb = nil
 	end
 
 	return self
@@ -553,6 +615,14 @@ local function log(self, severity, module, event, fmt, ...)
 		self:logtoserver{
 			deploy = self.deploy, env = logging.env, time = time,
 			severity = severity, module = module, event = event,
+			message = msg:gsub('^\n\n', ''),
+		}
+	end
+	if self.logtodb and severity ~= '' then
+		self:logtodb{
+			time = time, env = logging.env, severity = severity,
+			module = module, event = event,
+			thread = logarg((coroutine.running())),
 			message = msg:gsub('^\n\n', ''),
 		}
 	end
