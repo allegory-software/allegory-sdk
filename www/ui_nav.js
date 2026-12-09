@@ -214,6 +214,8 @@ needed to update the displayed rows.
 4: update_pass_desc()
 	- read is_pass, tree_ris, parent_ri, is_tree and is_grouped.
 	- set has_pass_desc for parents with passing descendants. O(n).
+	- write the aggregates of passing data rows into the group rows. O(n) per
+	  aggregated column.
 
 5: update_visible_ris()
 	- read tree_ris, desc_count, is_pass, has_pass_desc, is_collapsed.
@@ -1000,6 +1002,8 @@ ui.nav = function(id, opt) {
 	let group_fis = null // field indices of the grouping columns
 	// group_path() of groups expanded or collapsed away from start_expanded
 	let toggled_group_paths = new Set()
+	e.aggs = null // aggregates spec, 'col1:agg1 ...', or null
+	e.agg_cols = [] // [{field:, agg:}, ...] from parse_aggs(), in order
 
 	// params
 	e.params = null // {param->def} after rowset is loaded
@@ -1967,6 +1971,7 @@ ui.nav = function(id, opt) {
 			if (p != NONE && row_flags[ri] & (ROW_PASS | ROW_PASS_DESC))
 				row_flags[p] |= ROW_PASS_DESC
 		}
+		update_aggs()
 	}
 
 	// Stage 5. Build the visible row order and keep the previous order in the
@@ -3235,6 +3240,107 @@ ui.nav = function(id, opt) {
 				ev))
 			if (over_field)
 				e.move_field(field, over_field, ev)
+	}
+
+	/// aggregates ------------------------------------------------------------
+
+	e.can_aggregate = function(field) {
+		return !!field.is_number && !field.lookup_rowset_name
+	}
+
+	// -> field's aggregate, or null.
+	e.col_agg = function(field) {
+		for (let agg_col of e.agg_cols)
+			if (agg_col.field == field)
+				return agg_col.agg
+		return null
+	}
+
+	// parse aggs, 'col1:agg1 ...', into [{field:, agg:}, ...], in order.
+	// ignore unknown columns and columns that cannot be aggregated.
+	function parse_aggs(aggs) {
+		let agg_cols = []
+		for (let s of words(aggs)) {
+			let [col, agg] = s.split(':')
+			assert(agg == 'sum' || agg == 'avg' || agg == 'min' || agg == 'max'
+				|| agg == 'count', 'invalid aggregate: ', agg)
+			let field = e.all_fields_map[col]
+			if (field && e.can_aggregate(field))
+				agg_cols.push({field: field, agg: agg})
+		}
+		return agg_cols
+	}
+
+	// Write the aggregates into the group rows' cells. Add the server values
+	// of the data rows passing the filter to their group and to the groups
+	// above it. Skip grouping columns: their group cells hold the keys.
+	function update_aggs() {
+		if (!e.is_grouped)
+			return
+		for (let {field, agg} of e.agg_cols) {
+			if (group_fis.has(field.fi))
+				continue
+			let storage = field.col_storage
+			let vals = e.col_vals[field.fi]
+			for (let ri of e.group_ris)
+				storage.set(vals, ri, agg == 'count' ? 0 : null)
+			// non-null values by group, for avg
+			let count_vals = agg == 'avg' ? new Float64Array(cap) : null
+			for (let i = 0; i < e.row_n; i++) {
+				let ri = e.base_ris[i]
+				if (!(e.row_flags[ri] & ROW_PASS))
+					continue
+				let v = storage.get(vals, ri)
+				if (v == null)
+					continue
+				for (let p = e.parent_ri[ri]; p != NONE; p = e.parent_ri[p]) {
+					let pv = storage.get(vals, p)
+					if (agg == 'sum' || agg == 'avg')
+						pv = (pv ?? 0) + v
+					else if (agg == 'min')
+						pv = pv == null ? v : min(pv, v)
+					else if (agg == 'max')
+						pv = pv == null ? v : max(pv, v)
+					else
+						pv++
+					storage.set(vals, p, pv)
+					if (count_vals)
+						count_vals[p]++
+				}
+			}
+			if (count_vals)
+				for (let ri of e.group_ris)
+					if (count_vals[ri])
+						storage.set(vals, ri, storage.get(vals, ri) / count_vals[ri])
+		}
+	}
+
+	// Set field's aggregate: 'sum', 'avg', 'min', 'max', 'count', or null to
+	// remove it.
+	e.set_col_agg = function(field, agg, ev) {
+		let agg_cols = []
+		let aggs = ''
+		for (let agg_col of e.agg_cols) {
+			if (agg_col.field == field)
+				continue
+			agg_cols.push(agg_col)
+			aggs += ' ' + agg_col.field.name + ':' + agg_col.agg
+		}
+		if (agg) {
+			agg_cols.push({field: field, agg: agg})
+			aggs += ' ' + field.name + ':' + agg
+		}
+		e.agg_cols = agg_cols
+		e.aggs = aggs.trim() || null
+
+		// clear the old aggregate from the group rows before writing the new one.
+		if (e.is_grouped && !group_fis.has(field.fi))
+			for (let ri of e.group_ris)
+				field.col_storage.set(e.col_vals[field.fi], ri, null)
+		update_aggs()
+
+		if (ev?.input)
+			ui.save_state(e.id, 'aggs', e.aggs)
 	}
 
 	/// cell values, edits and validation -------------------------------------
@@ -4957,6 +5063,11 @@ ui.nav = function(id, opt) {
 		for (let fi = 0; fi < is_modified_col.length; fi++)
 			if (is_modified_col[fi])
 				invalidate_indexes(e.all_fields[fi])
+		for (let {field} of e.agg_cols)
+			if (is_modified_col[field.fi]) {
+				update_aggs()
+				break
+			}
 	}
 
 	// Store errors reported by rowset.lua: rt.error is a message, or true for
@@ -6107,6 +6218,9 @@ ui.nav = function(id, opt) {
 		e.group_by = group_levels.length ? group_by : null
 		e.group_cols = group_levels.flat()
 		toggled_group_paths.clear()
+		let aggs = e.loaded ? saved_opt('aggs') : null
+		e.agg_cols = aggs ? parse_aggs(aggs) : []
+		e.aggs = e.agg_cols.length ? aggs : null
 
 		// abort/clear any current request.
 		if (active_req) {

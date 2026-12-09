@@ -23,6 +23,21 @@ const {
 
 ui.GRID_FAST_PATH = true
 
+const agg_symbols = { // {agg -> symbol}, before group row values
+	sum: '\u{3a3}',
+	avg: '~',
+	min: '\u{2193}',
+	max: '\u{2191}',
+	count: '#',
+}
+
+// group row cell text: the aggregate's symbol, then the value, or '?' for null.
+// A count is a number of rows, so it is shown without the column's format.
+function agg_text(agg, field, v) {
+	let s = v == null ? '?' : agg == 'count' ? String(v) : field.to_text(v)
+	return agg_symbols[agg] + ' ' + s
+}
+
 ui.capture_keydown('f1') // browser: help -> grid: key help
 ui.capture_keydown('ctrl r') // browser: reload page -> grid: reload rowset
 ui.capture_keydown('ctrl s') // browser: save page -> grid: save
@@ -476,9 +491,29 @@ function init(id, e) {
 				// header column.
 				items.push({id: 'group_col', label: 'Group by this column',
 					disabled: !menu_field.groupable})
-				if (e.is_grouped)
+				if (e.is_grouped) {
 					items.push({id: 'ungroup_all', label: 'Ungroup all',
 						icon: 'layers-off'})
+					let agg = null // menu_field's aggregate
+					for (let agg_col of e.agg_cols)
+						if (agg_col.field == menu_field)
+							agg = agg_col.agg
+					items.push({id: 'agg', label: 'Aggregate', icon: 'sum',
+						disabled: !e.can_aggregate(menu_field), items: [
+						{id: 'agg_sum', agg: 'sum', label: 'Sum', icon: 'sum',
+							checked: agg == 'sum'},
+						{id: 'agg_avg', agg: 'avg', label: 'Average',
+							icon: 'tilde', checked: agg == 'avg'},
+						{id: 'agg_min', agg: 'min', label: 'Min',
+							icon: 'arrow-down', checked: agg == 'min'},
+						{id: 'agg_max', agg: 'max', label: 'Max',
+							icon: 'arrow-up', checked: agg == 'max'},
+						{id: 'agg_count', agg: 'count', label: 'Count',
+							icon: 'hash', checked: agg == 'count'},
+						{id: 'agg_none', agg: null, label: 'None',
+							icon: 'sum-off', checked: agg == null},
+					]})
+				}
 				items.push(null)
 
 				if (menu_field.has_file && !e.is_picker)
@@ -643,6 +678,14 @@ function init(id, e) {
 				break
 			case 'ungroup_all':
 				e.set_group_cols([], {input: e})
+				break
+			case 'agg_sum':
+			case 'agg_avg':
+			case 'agg_min':
+			case 'agg_max':
+			case 'agg_count':
+			case 'agg_none':
+				e.set_col_agg(menu_field, picked_item.agg, {input: e})
 				break
 			case 'hide_col':
 				e.showhide_field(menu_field, false, null, {input: e})
@@ -2062,6 +2105,9 @@ function init(id, e) {
 							has_key = true
 						}
 					ui.end_h()
+				} else if (e.is_group_row(ri) && e.col_agg(field)) {
+					field.build_text(
+						agg_text(e.col_agg(field), field, input_val), build_opt)
 				} else {
 					e.build_val(ri, field, input_val, build_opt)
 				}
@@ -2229,7 +2275,7 @@ function init(id, e) {
 		}
 
 		if (!build_stage) {
-			let m = ui.measure_text(cx, 'M')
+			let m = ui.measure_text('M')
 			let text_h = ceil(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)
 			for (let vfi = vfi1; vfi < vfi2; vfi++) {
 				let field = e.visible_fields[vfi]
@@ -2239,6 +2285,7 @@ function init(id, e) {
 				let h = horiz ? cell_h : field._h
 				let baseline = max(0, round((h - text_h) / 2))
 					+ round(m.fontBoundingBoxAscent)
+				let agg = e.col_agg(field) // aggregate shown in group rows, or null
 				let cmd_i = horiz
 					? ui.fast_grid_cells(field._x, vri1 * cell_h, field._w, cell_h,
 						0, cell_h, sp2, align, baseline, vri2 - vri1)
@@ -2249,7 +2296,9 @@ function init(id, e) {
 					let cs = cell_state(ri, field, vri, build_stage)
 					let fg = cs.fg
 					let text
-					if (cs.is_null) {
+					if (agg && e.is_group_row(ri)) {
+						text = agg_text(agg, field, cs.input_val)
+					} else if (cs.is_null) {
 						text = field.null_text ?? ''
 					} else if (cs.is_empty) {
 						text = field.empty_text ?? ''
