@@ -139,6 +139,8 @@ N2. Reorder while filtered, including client detail navs.
 	Source: www/ui_nav.js:1315,3731.
 
 N3. Insert or reorder within one leaf group.
+	Status: PARTIAL. The nav can reorder rows within a leaf group (KANBAN
+	K1). Inserting while grouped and dragging in the grid are not done.
 	User: focus a row in a leaf group and press Insert, or drag a row
 	between other rows in that group.
 	Current: the nav prohibits grouped insertion and movement (A6).
@@ -149,6 +151,9 @@ N3. Insert or reorder within one leaf group.
 	Source: www/ui_nav.js:1273,3232,1995,1341.
 
 N4. Drop onto an exact-value group header to change grouped values.
+	Status: PARTIAL. The nav moves rows into another exact-value group and
+	refuses moves that change a ranged key (KANBAN K1). The grid's drop is
+	not connected.
 	User: drag a row onto another group's header.
 	Current: the nav has no group-aware completion for this gesture.
 	Needed: update the actual grouped fields and row order, and refresh
@@ -373,7 +378,8 @@ A10. For reparenting in an unsorted tree, with or without pos_col,
 	Grid wiring remains in A4. Cost: constant-time checks, no allocations.
 	Source: www/ui_nav.js:2773.
 
-A6. The nav prohibits moves while grouped, with or without pos_col,
+A6. Status: superseded by KANBAN K1.
+	The nav prohibits moves while grouped, with or without pos_col,
 	and reports grouping as the disabled reason. Direct move calls fail
 	before changing arrays. Cost: constant-time checks, no added row arrays
 	or state. Grouped moves remain nice-to-have work in N3 and N4.

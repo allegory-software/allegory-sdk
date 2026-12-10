@@ -247,7 +247,7 @@ TOGGLE TREE/FLAT VIEW
 	- run stages 3-5.
 
 GROUP
-	- read key columns, not input_vals. use each column cell as the level key;
+	- read key columns with their input_vals. use each column cell as the level key;
 	  for ranged columns, use its bucket (number step, day, week, month or
 	  year).
 	- sort data rows by level keys; create a group at each level where the key
@@ -294,7 +294,8 @@ UPDATE CELL
 
 REVERT CELL
 	- clear the modified_mask bit, input_vals entry and cell_errors entry.
-	- run stages 3-5 when reverting pos_col or parent_id; otherwise no stage runs.
+	- run stages 3-5 when reverting pos_col, parent_id or a grouping cell,
+	  after regrouping if grouped; otherwise no stage runs.
 
 UNSET CELL
 	- a cell in a new row with no value and no client_default at insert is unset;
@@ -304,13 +305,15 @@ UNSET CELL
 
 REVERT ROW
 	- drop a new row; otherwise revert each edited cell.
-	- run stages 3-5 when dropping a new row or reverting pos_col or parent_id.
+	- run stages 3-5 when dropping a new row or reverting pos_col, parent_id or
+	  a grouping cell, after regrouping if grouped.
 
 REVERT ALL
 	- scan base_ris for modified rows; drop new rows in one pass and undelete and
 	  revert other rows.
 	- drop input_vals and cell_errors arrays.
-	- run stages 3-5 when the scan drops new rows or reverts pos_col or parent_id changes.
+	- run stages 3-5 when the scan drops new rows or reverts pos_col, parent_id or
+	  grouping cell changes, after regrouping if grouped.
 	- O(n).
 
 VALIDATE ROW
@@ -346,9 +349,12 @@ DROP ROWS
 
 MOVE k ROWS TO i
 	- remove rows from base_ris and insert them before i
-	- write parent_ri and parent_id for rows changing parent.
+	- write parent_ri and parent_id for rows changing parent. when grouped, write
+	  the target group's keys instead of parent_id, except ranged keys, and free
+	  groups left without rows.
 	- assign pos_col values between neighbors or renumber the sibling list 1..ms.
-	- write pos and parent_id changes as input_vals edits; write col_vals on new rows.
+	- write pos, parent_id and key changes as input_vals edits; write col_vals on
+	  new rows.
 	- run stages 3-5.
 
 SERVER OPS -------------------------------------------------------------------
@@ -3102,8 +3108,9 @@ ui.nav = function(id, opt) {
 			for (let {field, bucket_func} of level) {
 				// Keep vals to read existing data rows, even if alloc_slot()
 				// replaces the column arrays. Write new group cells to
-				// e.col_vals.
-				let vals = e.col_vals[field.fi]
+				// e.col_vals. Read the keys with their edits, so that a row
+				// moved to another group is kept there.
+				let vals = col_input_vals(field)
 				if (bucket_func) {
 					let bucket_vals = new Float64Array(cap) // range start by ri
 					for (let i = 0; i < n; i++) {
@@ -3210,6 +3217,9 @@ ui.nav = function(id, opt) {
 	// Free groups with no rows left. Visit group_ris backward to check
 	// subgroups before their parents.
 	function drop_empty_groups() {
+		// record the selection rectangle before freeing a group at its corner.
+		commit_rect()
+
 		// count the data rows directly under each group.
 		let child_n = new Uint32Array(cap) // kept children by group
 		for (let i = 0; i < e.row_n; i++)
@@ -3253,8 +3263,8 @@ ui.nav = function(id, opt) {
 
 	// Use the syntax accepted by parse_group_by(), or pass null to ungroup.
 	// Refuse grouping with pending changes in a tree nav.
-	// Refuse edited grouping columns in a flat nav because the nav groups by
-	// stored values. Return true if applied.
+	// Refuse edited grouping columns in a flat nav because an edit can be text
+	// that failed to parse. Return true if applied.
 	e.set_group_by = function(group_by) {
 		let levels = group_by ? parse_group_by(group_by) : []
 		let group_cols = levels.flat()
@@ -3611,7 +3621,7 @@ ui.nav = function(id, opt) {
 			e.validate_row(ri)
 	}
 
-	// Write a pos or parent_id cell during a move, without the edit
+	// Write a pos, parent_id or grouping cell during a move, without the edit
 	// restrictions or validation in set_cell_val(). Write directly to column
 	// storage for new rows and store an edit for saved rows.
 	function write_cell(ri, fi, v, is_indexed = true) {
@@ -3631,15 +3641,17 @@ ui.nav = function(id, opt) {
 		}
 	}
 
-	// Return true for a pos or parent_id cell. The caller must then restore
-	// the row's position or parent from the reverted value.
+	// Return true for a pos or parent_id cell, or a grouping cell while
+	// grouped. The caller must then restore the row's position, parent or
+	// group from the reverted value.
 	function revert_cell_val(ri, fi) {
 		set_input_val(ri, fi, unedited_val(ri, fi))
 		set_cell_errors(ri, fi, null)
 		return fi == e.pos_field?.fi || fi == e.parent_field?.fi
+			|| e.is_grouped && group_fis.has(fi)
 	}
 
-	// -> true if a pos or parent_id edit was reverted.
+	// -> true if a pos, parent_id or grouping edit was reverted.
 	function revert_row_vals(ri) {
 		e.row_errors[ri] = undefined
 		let is_moved = false
@@ -3684,7 +3696,7 @@ ui.nav = function(id, opt) {
 	e.revert_changes = function() {
 		e.exit_edit()
 		let new_ris = [] // new rows, dropped in one pass at the end
-		let moved_ris = [] // rows whose pos or parent_id was reverted
+		let moved_ris = [] // rows whose pos, parent_id or grouping cell was reverted
 
 		// unmark and revert saved rows. collect new rows to drop afterward.
 		for (let i = 0; i < e.row_n; i++) {
@@ -3758,7 +3770,7 @@ ui.nav = function(id, opt) {
 	e.revert_selected_cells = function(ev) {
 		e.exit_edit()
 		let blank_ris = [] // new rows with no values in their edits
-		let moved_ris = [] // rows whose pos or parent_id was reverted
+		let moved_ris = [] // rows whose pos, parent_id or grouping cell was reverted
 		e.each_selected_row(ri => {
 			// a new row marked for deletion while its save is pending is only
 			// undeleted below, not removed again.
@@ -4580,12 +4592,13 @@ ui.nav = function(id, opt) {
 				set_cell_bit(e.unset_mask, ri, parent_field.fi, false)
 			}
 
-			// Copy the grouping values from at_ri so that the new row belongs to
-			// the same group, including for ranged columns.
+			// Copy the grouping values from at_ri, with their edits, so that the
+			// new row belongs to the same group, including for ranged columns.
 			if (e.is_grouped)
 				for (let fi of group_fis) {
 					let field = e.all_fields[fi]
-					field.col_storage.set(e.col_vals[fi], ri, col_val(at_ri, fi))
+					let v = e.cell_input_val(at_ri, fi) ?? null // null if unset
+					field.col_storage.set(e.col_vals[fi], ri, v)
 					set_cell_bit(e.unset_mask, ri, fi, false)
 				}
 		}
@@ -4698,14 +4711,31 @@ ui.nav = function(id, opt) {
 		}
 	}
 
-	// Restore parents and positions after changing pos or parent_id cells.
-	// Look up each parent_id to set parent_ri, then sort base_ris by pos.
-	// Include edited pos values; the nav writes these only during moves and
-	// always as numbers.
+	// -> the field's column, or a copy of it with the edited values written
+	// in, for radix_sort(), which reads column storage.
+	function col_input_vals(field) {
+		let vals = e.col_vals[field.fi]
+		if (e.input_vals[field.fi]) {
+			vals = vals.slice() // the column with the edited values written in
+			for (let i = 0; i < e.row_n; i++) {
+				let ri = e.base_ris[i]
+				if (cell_bit(e.modified_mask, ri, field.fi))
+					field.col_storage.set(vals, ri, e.input_vals[field.fi][ri])
+			}
+		}
+		return vals
+	}
+
+	// Restore parents and positions after changing pos, parent_id or grouping
+	// cells. Regroup while grouped, otherwise look up each parent_id to set
+	// parent_ri, then sort base_ris by pos. Include edited pos values; the nav
+	// writes these only during moves and always as numbers.
 	function update_row_places(ris) {
-		// Look up each row's current parent_id, including pending edits, to set
-		// its parent.
-		if (e.can_be_tree) {
+		// Regroup while grouped. Otherwise look up each row's current parent_id,
+		// including pending edits, to set its parent.
+		if (e.is_grouped) {
+			regroup()
+		} else if (e.can_be_tree) {
 			let parent_fi = e.parent_field.fi
 			for (let ri of ris) {
 				let parent_id = e.cell_input_val(ri, parent_fi)
@@ -4714,20 +4744,11 @@ ui.nav = function(id, opt) {
 			}
 		}
 
-		// Sort base_ris by pos. Since radix_sort() reads column storage, copy
-		// the pos column and write pending edits into the copy first.
+		// Sort base_ris by pos, with pending edits written into a copy.
 		if (!e.pos_field)
 			return
 		let field = e.pos_field
-		let vals = e.col_vals[field.fi]
-		if (e.input_vals[field.fi]) {
-			vals = vals.slice() // pos with the edited values written in
-			for (let i = 0; i < e.row_n; i++) {
-				let ri = e.base_ris[i]
-				if (cell_bit(e.modified_mask, ri, field.fi))
-					field.col_storage.set(vals, ri, e.input_vals[field.fi][ri])
-			}
-		}
+		let vals = col_input_vals(field)
 		let was_unsorted = e.sorted_ris == e.base_ris
 		e.base_ris = radix_sort(e.col_vals, e.base_ris, e.row_n,
 			[{field: field, desc: false, vals: vals}])
@@ -4735,12 +4756,36 @@ ui.nav = function(id, opt) {
 			e.sorted_ris = e.base_ris
 	}
 
-	// Refuse moves while sorted or grouped. To change parents, require a tree
-	// nav and refuse a new row as parent because it has no id yet. Refuse a
-	// parent among the moved rows or their descendants.
+	// Refuse moves while sorted. While grouped, require a group of the last
+	// level as the parent, and refuse a change of group that changes a ranged
+	// key because no value can be written for it. Otherwise, to change
+	// parents, require a tree nav and refuse a new row as parent because it
+	// has no id yet. Refuse a parent among the moved rows or their descendants.
 	function is_move_valid(ris, parent_ri) {
-		if (e.order_by || e.is_grouped)
+		if (e.order_by)
 			return false
+		if (e.is_grouped) {
+			let last_level = e.group_cols.at(-1).group_level
+			if (parent_ri == NONE || !(e.row_flags[parent_ri] & ROW_GROUP)
+				|| e.depth[parent_ri] != last_level
+			) {
+				return false
+			}
+			for (let ri of ris) {
+				let group_ri = e.parent_ri[ri]
+				if (group_ri == parent_ri)
+					continue
+				for (let {field, bucket_func} of e.group_cols) {
+					if (!bucket_func)
+						continue
+					let v = col_val(parent_ri, field.fi) // the target group's key
+					let vals = e.col_vals[field.fi]
+					if (field.col_storage.compare_cell(vals, group_ri, v, field))
+						return false
+				}
+			}
+			return true
+		}
 		let is_parent_change = false
 		for (let ri of ris)
 			if (e.parent_ri[ri] != parent_ri)
@@ -4760,10 +4805,12 @@ ui.nav = function(id, opt) {
 	}
 
 	// Allow the user to move sibling rows with their descendants only while
-	// unsorted, unfiltered and ungrouped. Require tree view for a tree nav.
-	// Require pos_col to reorder siblings. To change parents, require
-	// can_change_parent and a writable parent_id. Refuse a new parent that is
-	// new, marked for deletion, or among the moved rows and their descendants.
+	// unsorted and unfiltered. Require tree view for a tree nav. Require
+	// pos_col to reorder siblings. To change groups, require writable grouping
+	// fields, except ranged ones, which are not written. To change parents,
+	// require can_change_parent and a writable parent_id. Refuse a new parent
+	// that is new, marked for deletion, or among the moved rows and their
+	// descendants.
 	e.can_actually_move_rows = function(ris, parent_ri) {
 		if (!(e.can_move_rows && e.rowset_can_move_rows))
 			return false
@@ -4781,6 +4828,10 @@ ui.nav = function(id, opt) {
 		if (parent_ri == old_parent_ri) {
 			if (!e.pos_field)
 				return false
+		} else if (e.is_grouped) {
+			for (let {field, bucket_func} of e.group_cols)
+				if (!bucket_func && field.readonly)
+					return false
 		} else if (!e.is_tree || !e.can_change_parent
 			|| e.parent_field.readonly
 			|| parent_ri != NONE && e.row_flags[parent_ri] & ROW_REMOVED
@@ -4817,14 +4868,26 @@ ui.nav = function(id, opt) {
 		e.sorted_ris = e.base_ris
 
 		// For each row changing parent, write the new parent to parent_ri and
-		// to its parent_id cell.
-		let parent_id = parent_ri != NONE
+		// to its parent_id cell. When grouped, write the group's keys into the
+		// row's grouping cells instead, except the ranged keys:
+		// is_move_valid() refuses a move that would change them.
+		let parent_id = !e.is_grouped && parent_ri != NONE
 			? col_val(parent_ri, e.id_field.fi) : null
+		let is_parent_change = false
 		for (let ri of ris)
 			if (e.parent_ri[ri] != parent_ri) {
 				e.parent_ri[ri] = parent_ri
-				write_cell(ri, e.parent_field.fi, parent_id)
+				is_parent_change = true
+				if (e.is_grouped) {
+					for (let {field, bucket_func} of e.group_cols)
+						if (!bucket_func)
+							write_cell(ri, field.fi, col_val(parent_ri, field.fi))
+				} else {
+					write_cell(ri, e.parent_field.fi, parent_id)
+				}
 			}
+		if (is_parent_change && e.is_grouped)
+			drop_empty_groups()
 
 		// give the rows pos values between their new neighbors.
 		if (e.pos_field)
@@ -5104,7 +5167,7 @@ ui.nav = function(id, opt) {
 	// undefined. Mark the row saved and keep only edits differing from both
 	// the server values and sent_values, the {col -> val} values of an
 	// accepted save. Set is_modified_col[fi] for each modified column.
-	// Return true if pos or parent_id changed.
+	// Return true if the input value of pos or parent_id changed.
 	function set_server_vals(ri, vals, is_modified_col, sent_values) {
 		// Mark the row saved and clear its unset cells.
 		let was_modified = is_row_modified(ri)
@@ -5122,17 +5185,20 @@ ui.nav = function(id, opt) {
 				continue
 			let field = e.all_fields[fi]
 			let sent_v = sent_values?.[field.name]
+			let is_place_field = fi == e.pos_field?.fi || fi == e.parent_field?.fi
+			// Rows are placed by input values, so a saved edit does not move its row.
+			let input_v0 = is_place_field ? e.cell_input_val(ri, fi) : undefined
 			if (v !== col_val(ri, fi)) {
 				field.col_storage.set(e.col_vals[fi], ri, v)
 				is_modified_col[fi] = 1
 				update_server_cell(ri, fi, sent_v)
-				if (fi == e.pos_field?.fi || fi == e.parent_field?.fi)
-					is_moved = true
 			} else {
 				// Clear the edit even if the server value equals the stored value
 				// of a previously unset cell.
 				clear_edit_if_same(ri, fi, sent_v)
 			}
+			if (is_place_field && e.cell_input_val(ri, fi) !== input_v0)
+				is_moved = true
 		}
 		return is_moved
 	}
@@ -5648,12 +5714,12 @@ ui.nav = function(id, opt) {
 			e.row_n += k
 			add_to_indexes(added_ris)
 			if (moved_ris.length || k)
-				update_row_places(moved_ris.concat(added_ris))
+				update_row_places(moved_ris.concat(added_ris)) // regroups if grouped
+			else if (e.is_grouped)
+				regroup()
 			if (!was_unsorted)
 				sort_placed_rows()
 			update_pass()
-			if (e.is_grouped)
-				regroup()
 		}
 
 		// Discard the edit and error arrays if no modified rows remain.

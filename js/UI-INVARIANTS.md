@@ -346,8 +346,14 @@ Order. The nav uses custom order (pos_col) only while no sort and no filter
 are set. With a sort or a filter it uses sorted order, where hidden rows are
 fine.
 
-The nav prohibits moving rows while grouped. It rejects direct move
-calls before changing arrays.
+While grouped, the nav moves data rows only into groups of the last level.
+When a row changes group, the target group's keys are written into the
+row's grouping cells as edits. Ranged keys are never written, so the nav
+refuses a move that changes a ranged key. With ev.input, the nav refuses a
+change of group when one of the written grouping fields is readonly. The
+nav groups by the edited keys, so a moved row is kept in its new group when
+regrouped. When its grouping cell is reverted, the row is regrouped back
+into its old group.
 
 For flat server navs without pos_col, can_actually_move_rows() disables
 movement. The server saves row order through pos_col. Client navs can
