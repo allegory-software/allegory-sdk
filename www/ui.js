@@ -6555,7 +6555,12 @@ measure_text = function(s) {
 	if (!fm) { fm = map(); tm.set(cx.font, fm) }
 	let m = fm.get(s)
 	if (!m) {
+		// metrics depend on the baseline, which draw code may have changed;
+		// the cache holds them for the alphabetic baseline that layout uses.
+		let baseline0 = cx.textBaseline
+		cx.textBaseline = 'alphabetic'
 		m = cx.measureText(s)
+		cx.textBaseline = baseline0
 		fm.set(s, m)
 		if (m.fontBoundingBoxAscent == null) { // Firefox < 116
 			m.fontBoundingBoxAscent  = 1.3 * m.actualBoundingBoxAscent

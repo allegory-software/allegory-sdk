@@ -2165,22 +2165,7 @@ function init(id, e) {
 					build_opt.readonly = true
 					build_opt.full_width = true
 					ui.h(0, 0, align, 's')
-						let has_key = false
-						for (let group_col of e.group_cols) {
-							if (group_col.group_level != e.depth[ri])
-								continue
-							if (has_key) {
-								ui.color(fg)
-								ui.text('', ' / ', 0, 'l', 'c')
-							}
-							let field = group_col.field
-							let v = e.cell_input_val(ri, field.fi)
-							if (group_col.range_text && v != null)
-								field.build_text(group_col.range_text(v), build_opt)
-							else
-								e.build_val(ri, field, v, build_opt)
-							has_key = true
-						}
+						e.build_group_label(ri, e.depth[ri], build_opt)
 					ui.end_h()
 				} else if (agg) {
 					field.build_text(agg_text(agg, field, input_val), build_opt)

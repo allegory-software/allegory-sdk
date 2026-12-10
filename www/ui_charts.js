@@ -118,7 +118,7 @@ const CHART_ID = ui.BOX_ARGS
 const CMD_CHART_BOX = ui.box_widget('chart_box', {
 	ID: CHART_ID,
 	draw: function(a, i) {
-		a[i+CHART_ID+1].draw(a[i+0], a[i+1], a[i+2], a[i+3])
+		a[i+CHART_ID+1].draw(a[i+0], a[i+1], a[i+2], a[i+3], a[i+CHART_ID+2])
 	},
 	hit: function(a, i) {
 		if (!ui.hit_box(a, i))
@@ -153,11 +153,15 @@ function create_chart(id) {
 	let value_cols = [] // [{field:, agg:}, ...]: agg_cols minus grouping columns
 	let axis_field = null // field displaying the value axis; null: integers
 	let x_labels = [] // group label by category, in key order
-	let series = [] // [{label:, ris:, value_col:, vals:}, ...]
+	let series = [] // [{label:, ri:, ris:, value_col:, vals:}, ...]
 	let more_text = null // legend text for the series not drawn, or null
 	let top_ris = [] // top-level groups, for pie and stack
 	let top_labels = [] // group label by top-level group
 	let top_vals = null // Float64Array: first value column by top-level group
+
+	// selection, rebuilt when the nav's selection changes.
+	let sel_change_no = null // nav.sel_change_no sel_group_ris was built from
+	let sel_group_ris = new Set() // selected groups and groups of selected data rows
 
 	// pie and stack slices, per frame.
 	let slice_top_is = new Int32Array(max_slice_n) // index in top_ris; -1: Other
@@ -169,7 +173,8 @@ function create_chart(id) {
 	let hit_x_i = null // category under the pointer
 	let hit_series_i = null // column or bar under the pointer
 	let hit_slice_i = null // slice under the pointer
-	let hot_k = null // highlighted series or slice
+	let hit_legend_i = null // legend entry under the pointer
+	let legend_state = null // of hit_legend_i: 'hover', 'active' or null
 
 	// geometry of the last draw, for hit testing.
 	let legend_rects = new Float64Array(4 * max_slice_n) // [x, y, w, h] by entry
@@ -191,6 +196,8 @@ function create_chart(id) {
 	let pie_y = 0
 	let pie_r = 0
 	let slice_ends = new Float64Array(max_slice_n) // fraction at each slice's end
+	let label_ys = new Float64Array(max_series_n) // line label y by series
+	let label_ks = new Int32Array(max_series_n) // series with a line label, by y
 
 	/// structure and values
 
@@ -263,7 +270,7 @@ function create_chart(id) {
 
 		// the parents of the last-level groups, in key order, each with its
 		// group by category.
-		let parents = [] // [{label:, ris:}, ...]
+		let parents = [] // [{label:, ri:, ris:}, ...]
 		let parent_map = new Map() // {parent ri -> parent}
 		for (let ri of group_ris) {
 			if (nav.depth[ri] != leaf_level)
@@ -281,6 +288,7 @@ function create_chart(id) {
 				}
 				parent = {
 					label: label,
+					ri: leaf_level ? p : -1, // parent group; -1: none
 					ris: new Int32Array(x_n).fill(-1), // group by category; -1: none
 				}
 				parent_map.set(p, parent)
@@ -298,6 +306,7 @@ function create_chart(id) {
 					label = parent.label + ' / ' + value_col.field.label
 				series.push({
 					label: label,
+					ri: parent.ri,
 					ris: parent.ris,
 					value_col: value_col,
 					vals: new Float64Array(x_n), // value by category; NaN: none
@@ -378,6 +387,63 @@ function create_chart(id) {
 		return dec(slice_vals[k] / slice_total * 100, 0) + '%'
 	}
 
+	/// selection
+
+	// -> the group or one of its parents is selected in the nav, or the group
+	// has a selected data row.
+	function is_group_selected(nav, ri) {
+		if (ri == -1)
+			return false
+		for (let level = nav.depth[ri]; level >= 0; level--) {
+			if (sel_group_ris.has(ri))
+				return true
+			ri = nav.parent_ri[ri]
+		}
+		return false
+	}
+
+	// -> the group of a drawn point of series k is selected.
+	function is_series_selected(nav, k) {
+		let s = series[k]
+		for (let x_i = 0; x_i < s.vals.length; x_i++)
+			if (s.vals[x_i] == s.vals[x_i] && is_group_selected(nav, s.ris[x_i]))
+				return true
+		return false
+	}
+
+	// -> the group of slice k, or -1 for Other.
+	function slice_ri(k) {
+		let top_i = slice_top_is[k]
+		return top_i == -1 ? -1 : top_ris[top_i]
+	}
+
+	// -> the group of legend entry k, or -1 for none.
+	function legend_ri(k) {
+		return shape == 'pie' || shape == 'stack' ? slice_ri(k) : series[k].ri
+	}
+
+	// focus the group of the clicked column, bar, slice or legend entry in
+	// the nav.
+	function focus_clicked_group(nav) {
+		let ri = -1
+		if (hit_legend_i != null) {
+			ri = legend_ri(hit_legend_i)
+		} else if (hit_slice_i != null) {
+			ri = slice_ri(hit_slice_i)
+		} else if (hit_series_i != null) {
+			let s = series[hit_series_i]
+			let v = s.vals[hit_x_i]
+			if (v == v) // a column is drawn
+				ri = s.ris[hit_x_i]
+		}
+		if (ri == -1)
+			return
+		nav.expand_to_view_row(ri)
+		nav.move_focus(ri, true, 0, 0, {
+			select: ui.keypressed('ctrl') ? 'invert' : null,
+		})
+	}
+
 	/// build
 
 	function tooltip_text() {
@@ -447,12 +513,22 @@ function create_chart(id) {
 					update_slices(nav)
 				else
 					update_vals(nav)
+				if (nav.sel_change_no != sel_change_no) {
+					sel_change_no = nav.sel_change_no
+					sel_group_ris.clear()
+					nav.each_selected_row(ri =>
+						sel_group_ris.add(nav.is_group_row(ri) ? ri : nav.parent_ri[ri]))
+				}
 				let hs = !is_stale ? ui.hit(id) : null
 				hit_x_i = hs?.x_i ?? null
 				hit_series_i = hs?.series_i ?? null
 				hit_slice_i = hs?.slice_i ?? null
-				hot_k = hs?.legend_i ?? hit_series_i ?? hit_slice_i
-				ui.cmd_box(CMD_CHART_BOX, 1, 's', 's', id, e)
+				hit_legend_i = hs?.legend_i ?? null
+				legend_state = hit_legend_i == null ? null
+					: ui.captured(id) ? 'active' : 'hover'
+				if (ui.clicked(id))
+					focus_clicked_group(nav)
+				ui.cmd_box(CMD_CHART_BOX, 1, 's', 's', id, e, nav)
 				ui.menu(menu_id, menu_items, ui.rightclicked(id))
 			} else {
 				let text = S('chart_empty',
@@ -467,7 +543,7 @@ function create_chart(id) {
 
 	/// draw
 
-	function draw_legend_entry(text, color, x, w, line_h) {
+	function draw_legend_entry(text, color, x, w, line_h, nav) {
 		let sw = ui.em(.75) // swatch size
 		let sp = ui.sp()
 		let text_w = ui.measure_text(text).width
@@ -477,51 +553,58 @@ function create_chart(id) {
 			legend_y += line_h
 		}
 		let text_x = legend_x
+		let state = null // text color state
 		if (color) {
-			let j = 4 * legend_n
+			let k = legend_n++
+			let j = 4 * k
 			legend_rects[j+0] = legend_x
 			legend_rects[j+1] = legend_y
 			legend_rects[j+2] = entry_w
 			legend_rects[j+3] = line_h
-			cx.globalAlpha = hot_k != null && hot_k != legend_n ? .3 : 1
+			if (is_group_selected(nav, legend_ri(k))) {
+				let p = ui.sp05()
+				cx.fillStyle = ui.color_css('item', 'item-selected')
+				cx.fillRect(legend_x - p, legend_y, entry_w + 2 * p, line_h)
+			}
+			if (k == hit_legend_i)
+				state = legend_state
 			cx.fillStyle = ui.color_css(color)
 			cx.fillRect(legend_x, legend_y + round((line_h - sw) / 2), sw, sw)
-			cx.globalAlpha = 1
-			legend_n++
 			text_x += sw + sp
 		}
-		cx.fillStyle = ui.color_css('text')
+		cx.fillStyle = ui.color_css('text', state)
 		cx.textAlign = 'left'
 		cx.fillText(text, text_x, legend_y + line_h / 2)
 		legend_x += entry_w + ui.em()
 	}
 
 	// -> height of the legend.
-	function draw_legend(x, y, w, line_h) {
+	function draw_legend(x, y, w, line_h, nav) {
 		legend_n = 0
 		legend_x = x
 		legend_y = y
 		if (shape == 'pie' || shape == 'stack') {
 			for (let k = 0; k < slice_n; k++) {
 				let text = slice_label(k) + ' ' + percent_text(k)
-				draw_legend_entry(text, slice_color(k), x, w, line_h)
+				draw_legend_entry(text, slice_color(k), x, w, line_h, nav)
 			}
 		} else {
 			let n = min(series.length, max_series_n)
 			for (let k = 0; k < n; k++)
-				draw_legend_entry(series[k].label, series_colors[k], x, w, line_h)
+				draw_legend_entry(series[k].label, series_colors[k], x, w, line_h, nav)
 			if (more_text)
-				draw_legend_entry(more_text, null, x, w, line_h)
+				draw_legend_entry(more_text, null, x, w, line_h, nav)
 		}
 		return legend_y - y + line_h + ui.sp()
 	}
 
-	function draw_pie(x, y, w, h) {
+	function draw_pie(x, y, w, h, nav) {
 		pie_x = x + w / 2
 		pie_y = y + h / 2
 		pie_r = max(0, floor(min(w, h) / 2) - 2)
 		cx.lineWidth = 2
 		cx.strokeStyle = ui.color_css('bg')
+		let has_sel = sel_group_ris.size > 0
 		let a0 = -PI / 2 // angle of the slice start, from north
 		let fr = 0 // fraction at the slice end
 		for (let k = 0; k < slice_n; k++) {
@@ -532,7 +615,7 @@ function create_chart(id) {
 			cx.moveTo(pie_x, pie_y)
 			cx.arc(pie_x, pie_y, pie_r, a0, a1)
 			cx.closePath()
-			cx.globalAlpha = hot_k != null && hot_k != k ? .3 : 1
+			cx.globalAlpha = has_sel && !is_group_selected(nav, slice_ri(k)) ? .3 : 1
 			cx.fillStyle = ui.color_css(slice_color(k))
 			cx.fill()
 			cx.globalAlpha = 1
@@ -541,18 +624,19 @@ function create_chart(id) {
 		}
 	}
 
-	function draw_stack(x, y, w, h) {
+	function draw_stack(x, y, w, h, nav) {
 		plot_x = x
 		plot_y = y
 		plot_w = w
 		plot_h = min(h, ui.em(3))
+		let has_sel = sel_group_ris.size > 0
 		let fr0 = 0 // fraction at the slice start
 		for (let k = 0; k < slice_n; k++) {
 			let fr1 = fr0 + slice_vals[k] / slice_total
 			slice_ends[k] = fr1
 			let x1 = round(x + fr0 * w)
 			let x2 = round(x + fr1 * w) - (k < slice_n - 1 ? bar_gap : 0)
-			cx.globalAlpha = hot_k != null && hot_k != k ? .3 : 1
+			cx.globalAlpha = has_sel && !is_group_selected(nav, slice_ri(k)) ? .3 : 1
 			cx.fillStyle = ui.color_css(slice_color(k))
 			cx.fillRect(x1, y, max(0, x2 - x1), plot_h)
 			fr0 = fr1
@@ -572,7 +656,16 @@ function create_chart(id) {
 		return plot_y + plot_h - (v - val_min) * val_scale
 	}
 
-	function draw_xy(x, y, w, h, line_h) {
+	// ringed dot of the given color; the caller sets the ring's stroke.
+	function draw_ringed_dot(px, py, color) {
+		cx.fillStyle = ui.color_css(color)
+		cx.beginPath()
+		cx.arc(px, py, dot_r, 0, 2 * PI)
+		cx.fill()
+		cx.stroke()
+	}
+
+	function draw_xy(x, y, w, h, line_h, nav) {
 		is_bar = shape == 'bar'
 		let is_columns = is_bar || shape == 'column'
 		let is_area = shape == 'area' || shape == 'area_dots'
@@ -599,15 +692,22 @@ function create_chart(id) {
 			v_max = 1
 
 		// sizes around the plot: category labels left of the bars, value labels
-		// left of the columns, room for the last value label right of the bars.
+		// left of the columns, room for the last value label right of the bars,
+		// series labels right of the lines.
 		let cat_label_w = 0
 		if (is_bar) {
 			for (let s of x_labels)
 				cat_label_w = max(cat_label_w, ui.measure_text(s).width)
 			cat_label_w = min(ceil(cat_label_w), floor(w / 3))
 		}
+		let series_label_w = 0
+		if (!is_columns) {
+			for (let k = 0; k < drawn_n; k++)
+				series_label_w = max(series_label_w, ui.measure_text(series[k].label).width)
+			series_label_w = min(ceil(series_label_w), floor(w / 3))
+		}
 		let pad_left = is_bar ? cat_label_w + sp : 0
-		let pad_right = is_bar ? em * 1.5 : sp
+		let pad_right = is_bar ? em * 1.5 : is_columns ? sp : series_label_w + 2 * sp
 		plot_y = y + round(line_h / 2)
 		plot_h = y + h - line_h - sp - plot_y
 
@@ -690,19 +790,23 @@ function create_chart(id) {
 			last_end = c + text_w / 2
 		}
 
+		let has_sel = sel_group_ris.size > 0
+
 		if (is_columns) {
 			let bars_space = band * .7 - bar_gap * (drawn_n - 1)
 			bar_w = max(1, floor(bars_space / drawn_n))
 			bars_w = drawn_n * bar_w + bar_gap * (drawn_n - 1)
 			let base = -val_min * val_scale // baseline along the value axis
 			for (let k = 0; k < drawn_n; k++) {
-				let vals = series[k].vals
-				cx.globalAlpha = hot_k != null && hot_k != k ? .3 : 1
+				let s = series[k]
+				let vals = s.vals
 				cx.fillStyle = ui.color_css(series_colors[k])
 				for (let x_i = 0; x_i < x_n; x_i++) {
 					let v = vals[x_i]
 					if (v != v)
 						continue
+					let is_dim = has_sel && !is_group_selected(nav, s.ris[x_i])
+					cx.globalAlpha = is_dim ? .3 : 1
 					// bar start along the category axis, and its extent along the
 					// value axis.
 					let c = (x_i + .5) * band - bars_w / 2 + k * (bar_w + bar_gap)
@@ -723,7 +827,7 @@ function create_chart(id) {
 		cx.lineJoin = 'round'
 		for (let k = 0; k < drawn_n; k++) {
 			let vals = series[k].vals
-			let alpha = hot_k != null && hot_k != k ? .3 : 1
+			let alpha = has_sel && !is_series_selected(nav, k) ? .3 : 1
 			let color = ui.color_css(series_colors[k])
 			cx.fillStyle = color
 			cx.strokeStyle = color
@@ -790,6 +894,50 @@ function create_chart(id) {
 		}
 		cx.globalAlpha = 1
 
+		// ringed dot on each selected point.
+		if (has_sel) {
+			cx.strokeStyle = ui.color_css('bg')
+			for (let k = 0; k < drawn_n; k++) {
+				let s = series[k]
+				for (let x_i = 0; x_i < x_n; x_i++) {
+					let v = s.vals[x_i]
+					if (v != v || !is_group_selected(nav, s.ris[x_i]))
+						continue
+					draw_ringed_dot(point_x(x_i, v), point_y(x_i, v), series_colors[k])
+				}
+			}
+		}
+
+		// series labels right of the plot at the y of each line's last point,
+		// sorted by y and moved down off the label above.
+		let label_n = 0
+		for (let k = 0; k < drawn_n; k++) {
+			let vals = series[k].vals
+			let x_i = x_n - 1
+			while (x_i >= 0 && vals[x_i] != vals[x_i])
+				x_i--
+			if (x_i < 0)
+				continue
+			label_ys[k] = point_y(x_i, vals[x_i])
+			let j = label_n++
+			while (j > 0 && label_ys[label_ks[j - 1]] > label_ys[k]) {
+				label_ks[j] = label_ks[j - 1]
+				j--
+			}
+			label_ks[j] = k
+		}
+		cx.textAlign = 'left'
+		let label_x = plot_x + plot_w + sp
+		let label_y = -1/0 // y of the label above
+		for (let j = 0; j < label_n; j++) {
+			let k = label_ks[j]
+			label_y = max(label_ys[k], label_y + line_h)
+			cx.globalAlpha = has_sel && !is_series_selected(nav, k) ? .3 : 1
+			cx.fillStyle = ui.color_css(series_colors[k])
+			cx.fillText(series[k].label, label_x, label_y)
+		}
+		cx.globalAlpha = 1
+
 		// crosshair on the hovered category, with a ringed dot on each value.
 		if (hit_x_i != null) {
 			let hx = round(point_x(hit_x_i, 0)) + .5
@@ -807,31 +955,27 @@ function create_chart(id) {
 				let v = series[k].vals[hit_x_i]
 				if (v != v)
 					continue
-				cx.fillStyle = ui.color_css(series_colors[k])
-				cx.beginPath()
-				cx.arc(hx, point_y(hit_x_i, v), dot_r, 0, 2 * PI)
-				cx.fill()
-				cx.stroke()
+				draw_ringed_dot(hx, point_y(hit_x_i, v), series_colors[k])
 			}
 		}
 	}
 
-	e.draw = function(x, y, w, h) {
+	e.draw = function(x, y, w, h, nav) {
 		let line_h = ui.line_h()
 		cx.save()
 		cx.beginPath()
 		cx.rect(x, y, w, h)
 		cx.clip()
 		cx.textBaseline = 'middle'
-		let legend_h = draw_legend(x, y, w, line_h)
+		let legend_h = draw_legend(x, y, w, line_h, nav)
 		let y1 = y + legend_h
 		let h1 = h - legend_h
 		if (shape == 'pie')
-			draw_pie(x, y1, w, h1)
+			draw_pie(x, y1, w, h1, nav)
 		else if (shape == 'stack')
-			draw_stack(x, y1, w, h1)
+			draw_stack(x, y1, w, h1, nav)
 		else
-			draw_xy(x, y1, w, h1, line_h)
+			draw_xy(x, y1, w, h1, line_h, nav)
 		cx.restore()
 	}
 
@@ -853,7 +997,8 @@ function create_chart(id) {
 			if (mx >= lx && mx < lx + legend_rects[j+2]
 				&& my >= ly && my < ly + legend_rects[j+3]
 			) {
-				hs.legend_i = k
+				if (legend_ri(k) != -1) // entry with a group to focus
+					hs.legend_i = k
 				return
 			}
 		}

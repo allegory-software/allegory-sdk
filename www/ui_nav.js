@@ -1386,6 +1386,9 @@ ui.nav = function(id, opt) {
 		if (has_focus_changed)
 			e.focus_changed = true
 		e.sel_change_no = ++sel_change_counter
+		// widgets built earlier in this pass, like the grid when a chart moves
+		// the focus, see the change in the next pass.
+		ui.rebuild('nav_focus')
 	}
 
 	// Use the selection modes of set_focus(). End the edit before focusing
@@ -1413,6 +1416,18 @@ ui.nav = function(id, opt) {
 			&& (!e.cell_select_mode
 				|| between(af[fi].vfi, af[sel_anchor_fi].vfi, af[sel_end_fi].vfi)
 					&& is_rect_field(af[fi]))
+	}
+
+	// -> the row has a selected cell.
+	e.is_row_selected = function(ri) {
+		let word_n = e.mask_word_n
+		for (let w = 0; has_sel_bits && w < word_n; w++)
+			if (e.sel_mask[ri * word_n + w])
+				return true
+		if (sel_anchor_ri == null || e.visible_i[ri] == NONE)
+			return false
+		let vi = e.visible_i
+		return between(vi[ri], vi[sel_anchor_ri], vi[sel_end_ri]) && is_rect_row(ri)
 	}
 
 	e.has_extra_selection = function(ri, fi) {
@@ -1458,18 +1473,11 @@ ui.nav = function(id, opt) {
 	// call fn(ri) for each row with a selected cell, in display order.
 	// check only visible rows because hidden rows cannot be selected.
 	e.each_selected_row = function(fn) {
-		let has_rect = sel_anchor_ri != null
-		if (!has_sel_bits && !has_rect)
+		if (!has_sel_bits && sel_anchor_ri == null)
 			return
-		let [row_i1, row_i2] = has_rect ? rect_rows() : [1/0, -1/0]
-		let word_n = e.mask_word_n
-		let sel_mask = e.sel_mask
 		for (let i = 0; i < e.visible_n; i++) {
 			let ri = e.visible_ris[i]
-			let is_selected = i >= row_i1 && i <= row_i2 && is_rect_row(ri)
-			for (let w = 0; has_sel_bits && !is_selected && w < word_n; w++)
-				is_selected = sel_mask[ri * word_n + w] != 0
-			if (is_selected)
+			if (e.is_row_selected(ri))
 				fn(ri)
 		}
 	}
@@ -2178,6 +2186,7 @@ ui.nav = function(id, opt) {
 
 	let sorted_lookups_change_no = 0 // max rows_change_no of sorted lookup navs
 	let filtered_lookups_change_no = 0
+	let grouped_lookups_change_no = 0 // max rows_change_no of grouped lookup navs
 
 	// -> the first n entries of ris sorted by order_by, in a new array.
 	function sorted_copy(ris, n, order_by) {
@@ -2248,6 +2257,7 @@ ui.nav = function(id, opt) {
 			return
 		let want_sort = false
 		let want_filter = false
+		let want_regroup = false // group labels show lookup values
 		for (let field of e.all_fields) {
 			if (!field.lookup_nav)
 				continue
@@ -2257,17 +2267,19 @@ ui.nav = function(id, opt) {
 			if (field.filter && !field.filter_field.filter_expr
 				&& field.lookup_nav.rows_change_no > filtered_lookups_change_no)
 				want_filter = true
+			if (e.is_grouped && group_fis.has(field.fi)
+				&& field.lookup_nav.rows_change_no > grouped_lookups_change_no)
+				want_regroup = true
 		}
-		if (want_sort) {
+		if (want_sort)
 			sort_placed_rows()
-			if (e.is_grouped)
-				regroup()
-		}
+		if (e.is_grouped && (want_sort || want_regroup))
+			regroup()
 		if (want_filter) {
 			update_row_filter()
 			update_pass()
 		}
-		if (want_sort) {
+		if (want_sort || want_regroup) {
 			update_tree_and_visible_ris(false)
 		} else if (want_filter) {
 			update_pass_desc()
@@ -2424,9 +2436,7 @@ ui.nav = function(id, opt) {
 
 		let shown_text = ri => {
 			let v = col_val(ri, fi)
-			let text = field.lookup_nav
-				? e.build_val(ri, field, v) : val_text(field, v)
-			return fold_text(text ?? '')
+			return fold_text(e.build_val(ri, field, v) ?? '')
 		}
 		expr = fold_text(expr)
 
@@ -3086,10 +3096,10 @@ ui.nav = function(id, opt) {
 
 		// Collect the sort keys for each level. For ranged columns, write range
 		// starts into a separate column.
-		let key_fields = [] // [{field:, vals:, desc:, range_text:}, ...]: all keys
+		let key_fields = [] // [{field:, vals:, desc:}, ...]: all keys
 		let level_ends = [] // end index into key_fields, by level
 		for (let level of levels) {
-			for (let {field, bucket_func, range_text} of level) {
+			for (let {field, bucket_func} of level) {
 				// Keep vals to read existing data rows, even if alloc_slot()
 				// replaces the column arrays. Write new group cells to
 				// e.col_vals.
@@ -3107,7 +3117,6 @@ ui.nav = function(id, opt) {
 					field: field,
 					vals: vals,
 					desc: !!field.sort_desc,
-					range_text: range_text,
 				})
 			}
 			level_ends.push(key_fields.length)
@@ -3153,18 +3162,8 @@ ui.nav = function(id, opt) {
 						storage.get(vals, ri))
 				}
 
-				// write this level's key values, joined with ' / ', into $group.
-				let label = ''
-				// index in key_fields of this level's first key
-				let k1 = level ? level_ends[level - 1] : 0
-				for (let k = k1; k < level_ends[level]; k++) {
-					let {field, vals, range_text} = key_fields[k]
-					let v = field.col_storage.get(vals, ri)
-					let s = range_text && v != null ? range_text(v) : val_text(field, v)
-					label = k > k1 ? label + ' / ' + s : s
-				}
-				group_field.col_storage.set(
-					e.col_vals[group_field.fi], group_ri, label)
+				group_field.col_storage.set(e.col_vals[group_field.fi], group_ri,
+					e.build_group_label(group_ri, level))
 				open_ris[level] = group_ri
 				group_ris.push(group_ri)
 			}
@@ -3174,6 +3173,10 @@ ui.nav = function(id, opt) {
 		}
 		e.group_ris = Uint32Array.from(group_ris)
 		group_fis = new Set(key_fields.map(kf => kf.field.fi))
+		for (let {field} of key_fields)
+			if (field.lookup_nav)
+				grouped_lookups_change_no =
+					max(grouped_lookups_change_no, field.lookup_nav.rows_change_no)
 		e.is_grouped = true
 		for (let ri of e.group_ris)
 			if (toggled_group_paths.has(group_path(ri)) == e.start_expanded)
@@ -4264,16 +4267,9 @@ ui.nav = function(id, opt) {
 		return !!e.cell_errors[fi]?.[ri]
 	}
 
-	function val_text(field, v) {
-		if (v == null)
-			return field.null_text
-		if (v === '')
-			return field.empty_text
-		return field.to_text(v)
-	}
-
+	// -> the text the grid shows for the cell.
 	e.cell_text = function(ri, fi) {
-		return val_text(e.all_fields[fi], e.cell_input_val(ri, fi))
+		return e.build_val(ri, e.all_fields[fi], e.cell_input_val(ri, fi)) ?? ''
 	}
 
 	/// cell lookup display val -----------------------------------------------
@@ -4391,6 +4387,42 @@ ui.nav = function(id, opt) {
 		}
 
 		return field.build(v, opt, e, ri)
+	}
+
+	// build the keys of group row ri at level, joined with ' / ', with null
+	// keys as Unknown. opt: see field.build(). Without opt, return the text.
+	e.build_group_label = function(ri, level, opt) {
+		let label = '' // without opt
+		let has_key = false
+		for (let group_col of e.group_cols) {
+			if (group_col.group_level != level)
+				continue
+			if (has_key && opt) {
+				ui.color(opt.fg)
+				ui.text('', ' / ', 0, 'l', 'c')
+			} else if (has_key) {
+				label += ' / '
+			}
+			let field = group_col.field
+			let v = e.cell_input_val(ri, field.fi)
+			let s
+			if (v == null) {
+				s = S('group_unknown', 'Unknown')
+				if (opt) {
+					ui.color('faint')
+					ui.text('', s, 0, 'l', 'c')
+				}
+			} else if (group_col.range_text) {
+				s = field.build_text(group_col.range_text(v), opt)
+			} else {
+				s = e.build_val(ri, field, v, opt)
+			}
+			if (!opt)
+				label += s ?? ''
+			has_key = true
+		}
+		if (!opt)
+			return label
 	}
 
 	/// row slots and inserting -----------------------------------------------

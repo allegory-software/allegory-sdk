@@ -1453,25 +1453,14 @@ all_field_types.build = function(v, opt) {
 	return this.build_text(s, opt)
 }
 
-filesize.build = function(x, opt) {
-	let s = this.to_text(x)
-	if (opt) {
-		// TODO: requires a faint color
-		// if (this.is_small(x))
-			//	ui.color('label')
-		return this.build_text(s, opt)
-	}
-	return s
+filesize.text_color = function(nav, ri, x) {
+	return this.is_small(x) ? 'faint' : 'text'
 }
 
 bool.build_null = function(opt) {
-	if (opt) {
-		// let text_font = cx.text_font
-		// cx.text_font = cx.icon_font
-		// all_field_types.build.call(this, '\uf0c8', cx)
-		// cx.text_font = text_font
-		// return true
-	}
+	if (!opt)
+		return this.null_text
+
 }
 
 // without a field icon, an editable cell shows the box so that it reads as
@@ -1514,7 +1503,9 @@ file.build = function(v, opt) {
 }
 
 image.build = function(v, opt) {
-	if (!opt || !v.thumb)
+	if (!opt)
+		return this.to_text(v)
+	if (!v.thumb)
 		return
 	ui.img(v.thumb, 1, 'c', 'c')
 }
@@ -1560,6 +1551,8 @@ place.build = function(v, opt) {
 
 // TODO: btn.build, and btn.click calling field.action(v, row, field).
 btn.build = function(v, opt) {
+	if (!opt)
+		return this.to_text(v)
 	// TODO
 }
 
