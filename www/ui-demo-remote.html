@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html>
 <head>
-<script src=../www/glue.js global></script>
-<script src=../www/webrtc.js></script>
+<script src=glue.js global></script>
+<script src=webrtc.js></script>
 <style>
 html, body {
 	margin: 0;
@@ -57,8 +57,8 @@ viewer_frame.onload = frame_loaded
 
 let demo = location.search.match('demo=([^&]+)')?.[1]
 let demo_arg = demo ? '&demo='+demo : ''
-source_frame.src = 'demo.html?remote=source'+demo_arg
-viewer_frame.src = 'demo.html?remote=viewer'+demo_arg
+source_frame.src = 'ui-demo.html?remote=source'+demo_arg
+viewer_frame.src = 'ui-demo.html?remote=viewer'+demo_arg
 
 document.body.appendChild(source_frame)
 document.body.appendChild(viewer_frame)
