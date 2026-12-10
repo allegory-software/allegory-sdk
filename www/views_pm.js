@@ -20,12 +20,8 @@ ui.plan_editor = function(id, opt) {
 
 ui.plan_model_editor = function(id) {
 	let rowset_name = plan_editor_def.rowset_name
-	let master_id = ui.master_id(id, 'plan', rowset_name)
-	if (master_id)
-		ui.mark_follows_source(master_id)
 	ui.v(1, ui.sp())
-		if (ui.has_master_toggle(rowset_name))
-			ui.master_toggle_bar(id, 'plan', rowset_name, true, 'Plan')
+		let master_id = ui.master_toggle_bar(id, 'plan', rowset_name, true, 'Plan')?.id
 		let master = ui.state_of(master_id)
 		let house = master?.nav.focused_ri != null
 			? ui.state_of(master.input_id, 'house') : null

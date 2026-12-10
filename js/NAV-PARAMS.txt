@@ -119,10 +119,12 @@ param_bindings doesn't bind it, the nav binds it to a master by itself, so
 master-detail chains form as the user opens grids anywhere in the app. The
 master supplies values the same way as in BINDINGS.
 
-The nav and ui.db_rows() pick the master with ui.master_id(), which any
-widget can call:
+ui.db_rows() picks the master the same way as the nav, with
+ui.master_toggle_bar(), which any widget can call to pick a master and show
+its toggle bar:
 
-	ui.master_id(id, param, rowset_name) -> master_id | undefined
+	ui.master_toggle_bar(id, param, rowset_name, auto_bind, label)
+		-> {id, label, nav, cols, is_pk} | undefined
 
 ui.db_rows() resolves its master before choosing which table to show: each
 table has its own rowset, so the table can't be a param of the rows nav.

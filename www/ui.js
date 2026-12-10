@@ -2512,7 +2512,7 @@ function hit(id, k) { // looks in prev. frame
 ui.hit = hit
 
 function clicked(id) {
-	return ui.click && hit(id)
+	return !!(ui.click && hit(id))
 }
 ui.clicked = clicked
 
@@ -2521,17 +2521,17 @@ ui.clicked_outside = function(id) {
 }
 
 function rightclicked(id) {
-	return ui.rightclick && hit(id)
+	return !!(ui.rightclick && hit(id))
 }
 ui.rightclicked = rightclicked
 
 function dblclicked(id) {
-	return ui.dblclick && hit(id)
+	return !!(ui.dblclick && hit(id))
 }
 ui.dblclicked = dblclicked
 
 function tripleclicked(id) {
-	return ui.tripleclick && hit(id)
+	return !!(ui.tripleclick && hit(id))
 }
 ui.tripleclicked = tripleclicked
 
@@ -12529,10 +12529,16 @@ ui.end_master_toggle_bar = function(in_dock) {
 ui.master_toggle_bar = function(id, param, rowset_name, auto_bind, label,
 	domain, is_file
 ) {
+	if (!ui.has_master_toggle(rowset_name, domain, id, is_file))
+		return
 	let in_dock = ui.in_dock_tab()
 	ui.begin_master_toggle_bar(in_dock)
-		ui.master_toggle(id, param, rowset_name, auto_bind, label, domain, is_file)
+		let master = ui.master_toggle(id, param, rowset_name, auto_bind, label,
+			domain, is_file)
 	ui.end_master_toggle_bar(in_dock)
+	if (master)
+		ui.mark_follows_source(master.nav.id)
+	return master
 }
 
 //// NAV_EDITOR: a widget that owns and edits a one-row detail nav -----------
@@ -12649,19 +12655,15 @@ ui.file_viewer = function(id) {
 	s.zoom ??= 1 // image zoom, 1 = fitted
 	s.zoom_x ??= .5 // image x at the box center, as a fraction of the image width
 	s.zoom_y ??= .5 // image y at the box center, as a fraction of the image height
-	let master = ui.master_choice(id, 'file', null, true, null, true)
-	if (master)
-		ui.mark_follows_source(master.nav.id)
 	ui.v(1, ui.sp())
-		if (ui.has_master_toggle(null, null, id, true))
-			ui.master_toggle_bar(id, 'file', null, true, 'File', null, true)
+		let master = ui.master_toggle_bar(id, 'file', null, true, 'File', null, true)
 		let nav = master?.nav
 		let content_id = id+'.content'
 		let modal_id = id+'.modal'
 		let menu_id = id+'.menu'
 		// the click with which the user closes the menu is ignored.
 		let is_clicked = ui.clicked(content_id) && !ui.menu_closed(menu_id)
-		let want_menu = !!ui.rightclicked(content_id)
+		let want_menu = ui.rightclicked(content_id)
 		if (nav && ui.focused(content_id)) {
 			let rows = ui.keydown('arrowleft') && -1 || ui.keydown('arrowright') && 1
 			if (rows)

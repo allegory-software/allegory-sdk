@@ -853,7 +853,7 @@ function init(id, e) {
 			)
 				e.focus_cell(ri, field.fi)
 		}
-		let rightclick_empty = !!ui.rightclicked(id+'.cells_scrollbox')
+		let rightclick_empty = ui.rightclicked(id+'.cells_scrollbox')
 		want_menu = rightclick_cell || rightclick_empty
 			|| ui.rightclicked(id+'.header') && e.visible_fields[hit_vfi] != null
 		if (hit_zone == 'gcol' && ui.rightclicked(id+'.gcol.'+hit_gcol))

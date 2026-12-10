@@ -25,14 +25,10 @@ Nav config:
 Master binding:
 
 	nav.master_domains -> {param name -> domain} | null
-	ui.master_id(id, param, rowset_name, auto_bind, [domain])
-		-> master_id | undefined
-	ui.master_choice(id, param, rowset_name, auto_bind, [domain], [is_file])
-		-> {id, label, nav, cols, is_pk} | undefined
 	ui.has_master_toggle(rowset_name, [domain], [id], [is_file]) -> t|f
 	ui.has_master_toggles(nav) -> t|f
 	ui.master_toggle(id, param, rowset_name, auto_bind, label, [domain],
-		[is_file])
+		[is_file]) -> {id, label, nav, cols, is_pk} | undefined
 	nav.set_param_frozen(param, frozen)  keep param val incl. on page reloads
 	nav.param_vals(name) -> [val, ...] | undefined    current param values
 
@@ -757,36 +753,24 @@ function follows_nav(nav, id) {
 }
 
 // the masters of id: the file fields of all navs if is_file, else the sources
-// of domain if given, else the navs with rowset_name. masters must be visible,
-// must not form a cycle and must not be right of or below the current dock tab.
+// of domain if given, else the navs with rowset_name if given, else all navs.
+// masters must be visible, must not form a cycle and must not be right of or
+// below the current dock tab.
 let master_choices = [] // [{id, label, nav, cols, is_pk}, ...], reused
 function fill_master_choices(rowset_name, domain, id, is_file) {
 	master_choices.length = 0
-	if (is_file) {
-		for (let nav_rowset_name in rowset_navs)
-			for (let nav of rowset_navs[nav_rowset_name]) {
-				if (!nav.file_sources.length) continue
-				if (ui.is_state_hidden(nav.id) || follows_nav(nav, id)) continue
-				if (ui.is_after_in_dock(nav.id)) continue
-				for (let source of nav.file_sources)
-					master_choices.push(source)
-			}
-	} else if (domain) {
-		for (let nav_rowset_name in rowset_navs)
-			for (let nav of rowset_navs[nav_rowset_name]) {
-				let sources = nav.master_sources[domain]
-				if (!sources) continue
-				if (ui.is_state_hidden(nav.id) || follows_nav(nav, id)) continue
-				if (ui.is_after_in_dock(nav.id)) continue
-				for (let source of sources)
-					master_choices.push(source)
-			}
-	} else {
-		for (let nav of rowset_navs[rowset_name] ?? empty_array)
-			if (!ui.is_state_hidden(nav.id) && !follows_nav(nav, id)
-				&& !ui.is_after_in_dock(nav.id)
-			)
-				master_choices.push(nav.rowset_master)
+	let is_rowset = !is_file && !domain // masters are navs
+	for (let nav_rowset_name in rowset_navs) {
+		if (is_rowset && rowset_name && nav_rowset_name != rowset_name) continue
+		for (let nav of rowset_navs[nav_rowset_name]) {
+			let sources = is_file ? nav.file_sources
+				: domain ? nav.master_sources[domain] : nav.rowset_masters
+			if (!sources?.length) continue
+			if (ui.is_state_hidden(nav.id) || follows_nav(nav, id)) continue
+			if (ui.is_after_in_dock(nav.id)) continue
+			for (let source of sources)
+				master_choices.push(source)
+		}
 	}
 	return master_choices
 }
@@ -839,11 +823,6 @@ function master_choice(id, param, rowset_name, auto_bind, domain, is_file) {
 	let choices = fill_master_choices(rowset_name, domain, id, is_file)
 	return find_master(choices, picked_id, is_file)
 }
-ui.master_choice = master_choice
-
-ui.master_id = function(id, param, rowset_name, auto_bind, domain) {
-	return master_choice(id, param, rowset_name, auto_bind, domain)?.id
-}
 
 ui.has_master_toggle = function(rowset_name, domain, id, is_file) {
 	return fill_master_choices(rowset_name, domain, id, is_file).length >= 1
@@ -866,8 +845,8 @@ ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
 	let choices = fill_master_choices(rowset_name, domain, nav_id, is_file)
 	if (!choices.length)
 		return
-	let master_id = picked_id !== null
-		? find_master(choices, picked_id, is_file)?.id : undefined
+	let master = picked_id !== null
+		? find_master(choices, picked_id, is_file) : undefined
 	let id = nav_id+'.master.'+param
 	let field = ui.input_field(id) // enum field of the last build, or nothing
 	let has_changed = !field || field.label != label
@@ -892,7 +871,8 @@ ui.master_toggle = function(nav_id, param, rowset_name, auto_bind, label,
 		}, id)
 	}
 	ui.label(id, label, 0)
-	ui.enum_toggle(id, master_id ?? null, field)
+	ui.enum_toggle(id, master?.id ?? null, field)
+	return master
 }
 
 //// NAV ---------------------------------------------------------------------
@@ -4232,6 +4212,7 @@ ui.nav = function(id, opt) {
 	e.is_removed   = function(ri) { return !!(e.row_flags[ri] & ROW_REMOVED  ) }
 	e.is_group_row = function(ri) { return !!(e.row_flags[ri] & ROW_GROUP    ) }
 	e.is_collapsed = function(ri) { return !!(e.row_flags[ri] & ROW_COLLAPSED) }
+	e.has_pass_desc = function(ri) { return !!(e.row_flags[ri] & ROW_PASS_DESC) }
 	e.has_children = function(ri) {
 		return e.desc_count[ri] > 0 || (e.is_tree && has_unloaded_children(ri))
 	}
@@ -6225,7 +6206,7 @@ ui.nav = function(id, opt) {
 		parent_param = rs_parent_param
 
 		// the nav as a master of the widgets that follow its rowset.
-		e.rowset_master = {id: e.id, label: e.label, nav: e, is_pk: true}
+		e.rowset_masters = [{id: e.id, label: e.label, nav: e, is_pk: true}]
 		// the nav's col groups as masters of params of their domain.
 		e.master_sources = obj() // {domain->[{id, label, nav, cols, is_pk},...]}
 		for (let cols in rs.domains) {

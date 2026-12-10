@@ -297,6 +297,7 @@ function action.en()
 	<script src="/ui_field.js"></script>
 	<script src="/ui_nav.js"></script>
 	<script src="/ui_grid.js"></script>
+	<script src="/ui_charts.js"></script>
 	<script src="/ui_code_edit.js" ></script>
 	<script src="/lezer.js"></script>
 	<script src="/webrtc.js"></script>

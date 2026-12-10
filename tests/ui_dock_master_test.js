@@ -36,13 +36,13 @@ vm.runInContext([
 	section(ui_source, 'function is_state_scope_hidden(', '// free_state()'),
 	section(ui_source, 'function find_dock_parent(', '// -> root after'),
 	section(ui_source, 'function dock_tab_panes(', '// draw the drop marker'),
-	section(nav_source, 'function follows_nav(', 'ui.master_id ='),
+	section(nav_source, 'function follows_nav(', 'ui.has_master_toggle ='),
 	'globalThis.set_current_scope = scope => {'
 		+ 'cur_state_scope = scope ?? root_state_scope};',
 ].join('\n'), context)
 function master_nav(id) {
 	let nav = {id, param_sources: {}} // nav with a pk rowset master
-	nav.rowset_master = {id, nav, is_pk: true}
+	nav.rowset_masters = [{id, nav, is_pk: true}]
 	return nav
 }
 function find_master_id(rowset_name, preferred_id) {

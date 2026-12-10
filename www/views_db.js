@@ -36,12 +36,8 @@ ui.db_tables = function(id) {
 
 ui.db_rows = function(id) {
 	let rowset_name = tables_opt.rowset_name
-	let master_id = ui.master_id(id, 'table', rowset_name)
-	if (master_id)
-		ui.mark_follows_source(master_id)
 	ui.v()
-		if (ui.has_master_toggle(rowset_name))
-			ui.master_toggle_bar(id, 'table', rowset_name, true, 'Table')
+		let master_id = ui.master_toggle_bar(id, 'table', rowset_name, true, 'Table')?.id
 		build_table_rows(id, master_id)
 	ui.end_v()
 }
