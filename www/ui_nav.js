@@ -985,10 +985,12 @@ ui.nav = function(id, opt) {
 	e.start_expanded ??= false // rows and groups start expanded
 	e.partial_load ??= false // load a tree's children on expand
 	e.group_by = null // group-by spec
+	e.keep_empty_groups ??= false // a group per lookup row, even with no rows
 	e.group_cols = null // group_by columns from parse_group_by(), in order
 	e.is_grouped = null
 	e.group_ris = null // group ris in key order
 	let group_fis = null // field indices of the grouping columns
+	let has_lookup_groups = false // add_groups() made a group per lookup row
 	// group_path() of groups expanded or collapsed away from start_expanded
 	let toggled_group_paths = new Set()
 	e.aggs = null // aggregates spec, 'col1:agg1 ...', or null
@@ -3096,9 +3098,36 @@ ui.nav = function(id, opt) {
 	// Sort data rows by grouping columns. Create a group whenever a value
 	// differs from the previous row's. Store the group keys in its cells,
 	// using range starts for ranged columns, and null in the other cells.
+	// With keep_empty_groups and one level of one lookup column, also create
+	// a group for each lookup row, in the lookup nav's stored order.
 	function add_groups(levels) {
 		let n = e.row_n
 		let base_ris = e.base_ris
+
+		// Allocate a group for each lookup row, with its key, and rank each key
+		// by the lookup row's index in the lookup nav's stored order.
+		let lookup_group_ris = [] // groups for lookup rows, in stored order
+		let key_ranks = null // {key -> index of its lookup row}
+		let level0_col = levels.length == 1 && levels[0].length == 1
+			? levels[0][0] : null
+		let ln = e.keep_empty_groups && !level0_col?.bucket_func
+			? level0_col?.field.lookup_nav : null
+		let ln_key_field = ln?.ready ? lookup_val_field(level0_col.field, ln) : null
+		if (ln_key_field) {
+			key_ranks = new Map()
+			let field = level0_col.field
+			for (let i = 0; i < ln.row_n; i++) {
+				let key = ln.cell_val(ln.base_ris[i], ln_key_field.name)
+				key_ranks.set(key, i)
+				let group_ri = alloc_slot()
+				e.row_flags[group_ri] = ROW_GROUP | ROW_PASS // shown with no rows
+				e.parent_ri[group_ri] = NONE
+				for (let f of e.all_fields)
+					f.col_storage.set(e.col_vals[f.fi], group_ri, null)
+				field.col_storage.set(e.col_vals[field.fi], group_ri, key)
+				lookup_group_ris.push(group_ri)
+			}
+		}
 
 		// Collect the sort keys for each level. For ranged columns, write range
 		// starts into a separate column.
@@ -3144,14 +3173,35 @@ ui.nav = function(id, opt) {
 			return level_n
 		}
 
-		// Sort and visit the data rows. Find the first level differing from the
-		// previous row, then create new groups at that level and below it.
-		let ris = base_ris.slice(0, n)
-		ris = radix_sort(e.col_vals, ris, n, key_fields)
+		// Sort the lookup rows' groups and the data rows, the groups first so
+		// that each stays ahead of its rows. Rank the keys missing from the
+		// lookup nav after the others.
+		let m = lookup_group_ris.length
+		let ris = new Uint32Array(m + n) // groups for lookup rows, then data rows
+		ris.set(lookup_group_ris)
+		ris.set(base_ris.subarray(0, n), m)
+		let sort_fields = key_fields
+		if (key_ranks) {
+			let {field, vals} = key_fields[0]
+			let rank = ri => key_ranks.get(field.col_storage.get(vals, ri)) ?? m
+			sort_fields = [{rank: rank}, ...key_fields]
+		}
+		ris = radix_sort(e.col_vals, ris, m + n, sort_fields)
+
+		// Visit the rows. Open a lookup row's group when reaching it. Find the
+		// first level differing from the previous row, then create new groups
+		// at that level and below it.
 		let group_ris = [] // group slots in key order
 		let open_ris = [] // the open group, by level
-		for (let i = 0; i < n; i++) {
+		for (let i = 0; i < m + n; i++) {
 			let ri = ris[i]
+			if (e.row_flags[ri] & ROW_GROUP) {
+				group_field.col_storage.set(e.col_vals[group_field.fi], ri,
+					e.build_group_label(ri, 0))
+				open_ris[0] = ri
+				group_ris.push(ri)
+				continue
+			}
 			let level1 = i ? first_diff_level(ri, ris[i - 1]) : 0
 			for (let level = level1; level < level_n; level++) {
 				let group_ri = alloc_slot()
@@ -3184,6 +3234,7 @@ ui.nav = function(id, opt) {
 			if (field.lookup_nav)
 				grouped_lookups_change_no =
 					max(grouped_lookups_change_no, field.lookup_nav.rows_change_no)
+		has_lookup_groups = !!ln_key_field
 		e.is_grouped = true
 		for (let ri of e.group_ris)
 			if (toggled_group_paths.has(group_path(ri)) == e.start_expanded)
@@ -3214,9 +3265,13 @@ ui.nav = function(id, opt) {
 		e.is_grouped = false
 	}
 
-	// Free groups with no rows left. Visit group_ris backward to check
-	// subgroups before their parents.
+	// Free groups with no rows left, unless add_groups() made a group per
+	// lookup row: those are shown with no rows. Visit group_ris backward to
+	// check subgroups before their parents.
 	function drop_empty_groups() {
+		if (has_lookup_groups)
+			return
+
 		// record the selection rectangle before freeing a group at its corner.
 		commit_rect()
 

@@ -140,14 +140,13 @@ N2. Reorder while filtered, including client detail navs.
 
 N3. Insert or reorder within one leaf group.
 	Status: PARTIAL. The nav can reorder rows within a leaf group (KANBAN
-	K1). Inserting while grouped and dragging in the grid are not done.
+	K1). Dragging in the grid is not done.
 	User: focus a row in a leaf group and press Insert, or drag a row
 	between other rows in that group.
-	Current: the nav prohibits grouped insertion and movement (A6).
-	Needed: for insertion, fill grouped values from the focused row and
-	attach through the grouping code. For movement, update row order within
-	the same group and under the same real tree parent, with editable order
-	displayed.
+	Current: insert_rows() inserts into the focused row's leaf group and
+	copies its grouping values (www/ui_nav.js:4597). The grid does not start
+	row drags (www/ui_grid.js:2797).
+	Needed: connect the grid's row drag to move_rows().
 	Source: www/ui_nav.js:1273,3232,1995,1341.
 
 N4. Drop onto an exact-value group header to change grouped values.
@@ -155,11 +154,10 @@ N4. Drop onto an exact-value group header to change grouped values.
 	refuses moves that change a ranged key (KANBAN K1). The grid's drop is
 	not connected.
 	User: drag a row onto another group's header.
-	Current: the nav has no group-aware completion for this gesture.
-	Needed: update the actual grouped fields and row order, and refresh
-	group membership, while preserving real tree parentage. Require
-	writable grouped fields. For a range group, decide which actual field
-	value to assign before enabling that destination.
+	Current: move_rows() writes the target group's keys into the moved rows
+	and keeps their tree parent. The grid does not start row drags
+	(www/ui_grid.js:2797).
+	Needed: connect the grid's row drop on a group header to move_rows().
 	Source: www/ui_nav.js:1964,1995,3688.
 
 N5. Change parent while explicitly sorted.
