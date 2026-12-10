@@ -7602,7 +7602,7 @@ frame.translate = function(a, i, dx, dy) {
 	// clear build-only references before serializing the recording.
 	a[i+FRAME_ON_MEASURE] = null
 	a[i+FRAME_ON_BUILD] = null
-	a[i+FRAME_STATE_SCOPE] = null
+	a.fill(null, i + FRAME_STATE_SCOPE, cmd_arg_end_i(a, i))
 
 }
 
