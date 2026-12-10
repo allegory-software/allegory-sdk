@@ -358,12 +358,12 @@ local function encrypted_files(path, key)
 	end
 end
 
-local function prev_encrypted_file(sc, prev_src, prev_files, rel)
+local function prev_encrypted_file(sc, prev_src, prev_files, rel, encrypted_rel)
 	local prev_file = indir(prev_src, rel)
 	if file_attr(prev_file, 'inode', false) == sc:attr('inode', false)
 		and file_attr(prev_file, 'dev', false) == sc:attr('dev', false)
 	then
-		local encrypted_file = indir(prev_files, rel)
+		local encrypted_file = indir(prev_files, encrypted_rel)
 		if exists(encrypted_file, 'file', false) then return encrypted_file end
 	end
 end
@@ -371,7 +371,9 @@ end
 local function try_encrypt_backup(lock, path, src, key)
 	local cache = indir(path, encrypted_dir)
 	local cached_files = encrypted_files(path, key)
-	if cached_files then return cached_files end
+	if cached_files and exists(indir(cached_files, 'db.mdbx.zst'), 'file', false) then
+		return cached_files
+	end
 	local stage = make_stage(lock, path..'~encrypt-'..getpid(), 'encryption')
 	local files = indir(stage, 'files')
 	mkdir(files, false, '0700', false)
@@ -384,13 +386,23 @@ local function try_encrypt_backup(lock, path, src, key)
 		local rel = sc:relpath()
 		local dst = indir(files, rel)
 		if sc:is('file', false) then
+			local compress = rel == 'db.mdbx' or rel == 'db.delta'
+			local encrypted_rel = compress and rel..'.zst' or rel
+			if compress then dst = dst..'.zst' end
 			local encrypted_file = prev_src
-				and prev_encrypted_file(sc, prev_src, prev_files, rel)
+				and prev_encrypted_file(sc, prev_src, prev_files, rel, encrypted_rel)
 			if encrypted_file then
 				hardlink(dst, encrypted_file, false)
 			else
-				local ok, err = try_backup_command{'age', '-r', key, '-o',
-					abspath(dst), abspath(sc:path())}
+				local src_file, dst_file = abspath(sc:path()), abspath(dst)
+				local ok, err
+				if compress then
+					ok, err = try_backup_command{'bash', '-o', 'pipefail', '-c',
+						'zstd -q -1 -T1 -c -- "$1" | age -r "$2" -o "$3"',
+						'bash', src_file, key, dst_file}
+				else
+					ok, err = try_backup_command{'age', '-r', key, '-o', dst_file, src_file}
+				end
 				if not ok then return nil, err end
 				--a file is not sent if its size and mtime (in whole seconds) match the
 				--previous backup's file, so the encrypted file gets the original's mtime.
