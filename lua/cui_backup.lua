@@ -77,6 +77,14 @@ rowset.backups = virtual_rowset(function(rs)
 		},
 		{name = 'mdbx_base_size', label = 'MDBX base file size', type = 'filesize'},
 		{name = 'mdbx_delta_size', label = 'MDBX delta file size', type = 'filesize'},
+		{
+			name = 'db_compressed_size', label = 'DB compressed upload size',
+			type = 'filesize',
+		},
+		{
+			name = 'db_delta_compressed_size', label = 'DB delta compressed upload size',
+			type = 'filesize',
+		},
 		{name = 'uploads_size', label = 'Uploads size', type = 'filesize'},
 		{name = 'uploaded_to', label = 'Uploaded to'},
 		{name = 'parent', label = 'Base backup'},
@@ -92,6 +100,9 @@ rowset.backups = virtual_rowset(function(rs)
 			local base_size = file_attr(indir(files, 'db.mdbx'), 'size')
 			if not base_size then goto continue end
 			local delta_size = file_attr(indir(files, 'db.delta'), 'size') or 0
+			local encrypted = indir(path, encrypted_dir, 'files')
+			local compressed_size = file_attr(indir(encrypted, 'db.mdbx.zst'), 'size')
+			local delta_compressed_size = file_attr(indir(encrypted, 'db.delta.zst'), 'size')
 			local uploads_size = 0
 			for sc in scandir(indir(files, 'uploads')) do
 				if sc:is('file', false) then
@@ -102,7 +113,8 @@ rowset.backups = virtual_rowset(function(rs)
 			local parent = base_backup_name(files) or null
 			local app_commit = load(indir(files, 'app_commit')) or null
 			local app_version = load(indir(files, 'app_version')) or null
-			add(rows, {name, backup_time(name), base_size, delta_size, uploads_size,
+			add(rows, {name, backup_time(name), base_size, delta_size,
+				compressed_size or null, delta_compressed_size or null, uploads_size,
 				uploaded_to or null, parent, app_commit, app_version})
 			::continue::
 		end
