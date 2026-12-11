@@ -1,15 +1,20 @@
 /*
 
-	UI kanban board: a nav grouped by one lookup column,
-	shown as one column of cards per lookup row.
+	UI kanban board: a nav grouped by one column,
+	shown as one column of cards per group.
 	Written by Cosmin Apreutesei. Public Domain.
 
-	ui.kanban(id, nav, card_h, build_card, col_w=20)
+	ui.kanban(id, nav, card_h, build_card, col_w=20, [lists_nav])
 
 	card_h and col_w are in em. build_card(ri) builds the content of the card of
-	row ri. The nav must be created with start_expanded true. Rows grouped under
-	a key that the lookup nav doesn't have are not shown. The user drags cards
-	within a column and between columns.
+	row ri. The nav must be created with start_expanded true. The user drags
+	cards within a column and between columns.
+
+	Without lists_nav, every group is a column. With lists_nav, the columns are
+	the selected rows of lists_nav, in its display order, each showing the group
+	keyed by the list's pk. The nav must then be grouped by the column that
+	references the lists, with keep_empty_groups and a param for that column
+	bound to lists_nav's widget.
 
 */
 
@@ -83,7 +88,61 @@ function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
 	ui.end_stack()
 }
 
-ui.kanban = function(id, nav, card_h, build_card, col_w) {
+// build the column of the group row at vri: a header and a scrollbox with the
+// rows up to the next group row as its cards. On a lists board, the header
+// shows the name of the list at list_ri.
+// -> visible index of the next group row.
+function build_column(id, nav, vri, card_h, col_w, build_card, cs,
+	lists_nav, list_ri
+) {
+	let ris = nav.visible_ris
+	let n = nav.visible_n
+	let group_ri = ris[vri]
+	let end_vri = vri + 1 // visible index of the next group row
+	while (end_vri < n && !nav.is_group_row(ris[end_vri]))
+		end_vri++
+
+	let key = nav.cell_val(group_ri, nav.group_cols[0].field.name)
+	let card_n = end_vri - vri - 1
+	let sp2 = ui.sp2()
+	ui.min_w(col_w)
+	ui.v(0)
+		if (lists_nav) // for finding the drop target of a dragged column.
+			ui.measure(id+'.col.'+key)
+		ui.bb('bg1')
+		ui.p(sp2)
+		// on a lists board, a press on the header captures it.
+		ui.stack(lists_nav ? id+'.header.'+key : '', 0)
+			ui.h(0)
+				if (lists_nav)
+					ui.text('', lists_nav.cell_val(list_ri, lists_nav.name_field.name),
+						0, 'l', 'c')
+				else
+					nav.build_group_label(group_ri, 0, build_opt)
+			ui.end_h()
+		ui.end_stack()
+		ui.sb(id+'.'+key, 1, 'hide', 'auto-hover')
+			// while dragging, room for the space in any column.
+			ui.min_h((cs?.moved ? card_n + 1 : card_n) * card_h)
+			ui.frame(noop, on_cards_frame, 1, 's', 't',
+				nav, vri + 1, card_n, card_h, build_card,
+				id+'.cards.'+key, cs)
+		ui.end_sb()
+	ui.end_v()
+	return end_vri
+}
+
+let group_ri_by_key = new Map() // {key -> group ri}, refilled each frame
+
+// -> the group row of the column of the list at list_ri, or null if the list
+// is not selected or has no group.
+function list_group_ri(lists_nav, list_ri, pk_name) {
+	if (!lists_nav.is_row_selected(list_ri))
+		return null
+	return group_ri_by_key.get(lists_nav.cell_val(list_ri, pk_name)) ?? null
+}
+
+ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 
 	nav.check_dependencies()
 
@@ -94,7 +153,6 @@ ui.kanban = function(id, nav, card_h, build_card, col_w) {
 	}
 
 	let field = nav.group_cols[0].field
-	let ris = nav.visible_ris
 	let n = nav.visible_n
 	let card_h_px = ui.em(card_h)
 	let col_w_px = ui.em(col_w ?? 20)
@@ -111,38 +169,92 @@ ui.kanban = function(id, nav, card_h, build_card, col_w) {
 	if (cs)
 		cs.group_ri = null // set again by the column under the pointer
 
+	// move the dragged column's list to the target found on the previous frame.
+	let col_key = lists_nav ? ui.capture_match(id+'.header.') : null
+	let col_cs = col_key != null ? ui.drag(id+'.header.'+col_key, 'x') : null
+	if (col_cs?.drop) {
+		if (col_cs.moved && col_cs.is_move)
+			lists_nav.move_rows([col_cs.list_ri], col_cs.at_ri,
+				lists_nav.parent_ri[col_cs.list_ri], {input: true})
+		col_cs = null
+	}
+
 	ui.sb(id, 0)
 		ui.h(0, sp2)
 
-			// a column for each group row in visible_ris, with the rows up to
-			// the next group row as its cards.
-			let end_vri // visible index of the next group row
-			for (let vri = 0; vri < n; vri = end_vri) {
-				let group_ri = ris[vri]
-				end_vri = vri + 1
-				while (end_vri < n && !nav.is_group_row(ris[end_vri]))
-					end_vri++
+			if (lists_nav) {
 
-				let key = nav.cell_val(group_ri, field.name)
-				if (nav.lookup_val(group_ri, field, key) == null)
-					continue
+				// a column for each selected list that has a group, in the lists
+				// nav's display order. A list selected while the cards reload, or
+				// a new list, has no group yet.
+				group_ri_by_key.clear()
+				for (let group_ri of nav.group_ris)
+					group_ri_by_key.set(nav.cell_val(group_ri, field.name), group_ri)
+				let pk_name = lists_nav.pk_fields[0].name
+				let list_n = lists_nav.visible_n
+				let list_ris = lists_nav.visible_ris
+				ui.measure(id+'.cols') // for the dragged column's target
 
-				let card_n = end_vri - vri - 1
-				ui.min_w(col_w_px)
-				ui.v(0)
-					ui.bb('bg1')
-					ui.p(sp2)
-					ui.h(0)
-						nav.build_group_label(group_ri, 0, build_opt)
-					ui.end_h()
-					ui.sb(id+'.'+key, 1, 'hide', 'auto')
-						// while dragging, room for the space in any column.
-						ui.min_h((cs?.moved ? card_n + 1 : card_n) * card_h_px)
-						ui.frame(noop, on_cards_frame, 1, 's', 't',
-							nav, vri + 1, card_n, card_h_px, build_card,
-							id+'.cards.'+key, cs)
-					ui.end_sb()
-				ui.end_v()
+				let col_k = 0 // columns built
+				let col_x = ui.state_of(id+'.cols', 'x') // next column's x, no space
+				let space_k // slot of the space among the columns built
+				for (let i = 0; i < list_n; i++) {
+					let list_ri = list_ris[i]
+					let group_ri = list_group_ri(lists_nav, list_ri, pk_name)
+					if (group_ri == null)
+						continue
+					let key = lists_nav.cell_val(list_ri, pk_name)
+
+					// start dragging the pressed column, from its last frame's rect.
+					if (col_cs?.drag && ui.captured_id == id+'.header.'+key) {
+						let col_s = ui.state_of(id+'.col.'+key)
+						col_cs.list_ri = list_ri
+						col_cs.grab_x = ui.mx0 - col_s.x
+						col_cs.y = col_s.y
+						col_cs.col_w = col_s.w
+						col_cs.h = col_s.h
+						col_cs.col_k = col_k // its slot, which is no move
+					}
+
+					// the dragged column is left out. The space is placed before
+					// the first column whose middle is past the dragged column's
+					// left edge. Positions are summed from the last frame's widths
+					// because the columns were shifted by the last frame's space.
+					if (col_cs?.moved) {
+						if (list_ri == col_cs.list_ri)
+							continue
+						let w = ui.state_of(id+'.col.'+key, 'w')
+						if (space_k == null && ui.mx - col_cs.grab_x < col_x + w / 2) {
+							space_k = col_k
+							col_cs.at_ri = list_ri
+							ui.min_w(col_cs.col_w)
+							ui.box()
+						}
+						col_x += w + sp2
+					}
+
+					build_column(id, nav, nav.visible_i[group_ri], card_h_px,
+						col_w_px, build_card, cs, lists_nav, list_ri)
+					col_k++
+				}
+				if (col_cs?.moved) {
+					if (space_k == null) { // after the last column
+						space_k = col_k
+						col_cs.at_ri = null
+						ui.min_w(col_cs.col_w)
+						ui.box()
+					}
+					col_cs.is_move = space_k != col_cs.col_k
+				}
+
+			} else {
+
+				// a column for each group row in visible_ris.
+				let vri = 0
+				while (vri < n)
+					vri = build_column(id, nav, vri, card_h_px, col_w_px,
+						build_card, cs)
+
 			}
 			ui.box()
 		ui.end_h()
@@ -157,6 +269,19 @@ ui.kanban = function(id, nav, card_h, build_card, col_w) {
 			ui.stack('', 0, 's', 't', false, true, true)
 				build_card(cs.ri)
 			ui.end_stack()
+		ui.end_popup()
+	}
+
+	// the dragged column, moving along x only, at its size on the press frame.
+	if (col_cs?.moved) {
+		let x = ui.mx - col_cs.grab_x
+		let key = lists_nav.cell_val(col_cs.list_ri, lists_nav.pk_fields[0].name)
+		let group_ri = group_ri_by_key.get(key)
+		ui.popup('', 'drag', 'screen', 'it', '[', null, null, x, col_cs.y)
+		ui.nohit()
+			ui.min_h(col_cs.h)
+			build_column(id, nav, nav.visible_i[group_ri], card_h_px,
+				col_cs.col_w, build_card, null, lists_nav, col_cs.list_ri)
 		ui.end_popup()
 	}
 

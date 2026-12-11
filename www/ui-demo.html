@@ -636,7 +636,7 @@ ui.rowsets.kanban_status = {
 		[4, 'Done'   , 4],
 	],
 }
-// 'Review' has no tasks; null and dangling statuses are not shown.
+// 'Review' has no tasks, so it has no column; null and dangling statuses do.
 ui.rowsets.kanban_task = {
 	fields: [
 		{name: 'id'       , type: 'number', not_null: true},
@@ -669,7 +669,6 @@ ui.rowsets.kanban_task = {
 let kanban_nav = ui.nav('kanban_nav', {
 	rowset_name: 'kanban_task',
 	group_by: 'status_id',
-	keep_empty_groups: true,
 	start_expanded: true,
 })
 function build_kanban_card(ri) {
@@ -685,6 +684,76 @@ ui.m(ui.em(2))
 ui.h(0, 0)
 	ui.kanban('kanban', kanban_nav, 8, build_kanban_card)
 ui.end_h()
+}
+}
+
+{
+// lists of two projects; select lists in the grid to show them as columns.
+ui.rowsets.kanban_list = {
+	fields: [
+		{name: 'id'     , type: 'number', not_null: true},
+		{name: 'project'},
+		{name: 'name'},
+		{name: 'pos'    , type: 'number',  decimals: 6},
+	],
+	pk: 'id', name_col: 'name', pos_col: 'pos',
+	rows: [
+		[1, 'Web', 'Todo'   , 1],
+		[2, 'Web', 'Doing'  , 2],
+		[3, 'Web', 'Done'   , 3],
+		[4, 'App', 'Backlog', 4],
+		[5, 'App', 'Doing'  , 5],
+	],
+}
+// 'Done' of Web has no cards.
+ui.rowsets.kanban_card = {
+	fields: [
+		{name: 'id'     , type: 'number', not_null: true},
+		{name: 'title'},
+		{name: 'list_id', type: 'number', label: 'List'},
+		{name: 'pos'    , type: 'number', decimals: 6},
+	],
+	pk: 'id', pos_col: 'pos',
+	rows: [
+		[1, 'Write the plan'    , 1, 1],
+		[2, 'Pick a font'       , 1, 2],
+		[3, 'Build the board'   , 2, 3],
+		[4, 'Sketch the screens', 4, 4],
+		[5, 'Set up the build'  , 4, 5],
+		[6, 'Login screen'      , 5, 7],
+	],
+	params: {list_id: {for_cols: 'list_id'}},
+}
+let kanban_lists_nav = ui.nav('kanban_lists_nav', {
+	rowset_name: 'kanban_list',
+})
+let kanban_cards_nav = ui.nav('kanban_cards_nav', {
+	rowset_name: 'kanban_card',
+	group_by: 'list_id',
+	keep_empty_groups: true,
+	start_expanded: true,
+	param_bindings: {list_id: 'kanban_lists_grid'},
+})
+function build_kanban_lists_card(ri) {
+	ui.m(0, 0, 0, ui.sp1())
+	ui.stack('', 1)
+		ui.bb('bg2', null, 1, 'light', null, ui.sp075())
+		ui.p(ui.sp2())
+		ui.text('', kanban_cards_nav.cell_val(ri, 'title'), 0, 'l', 'c')
+	ui.end_stack()
+}
+demos.kanban_lists = function() {
+ui.m(ui.em(2))
+ui.hvsplit('h', 'kanban_lists_split', .25, 'fr', 2)
+	ui.hvsplit('v', 'kanban_lists_grids_split', .5, 'fr', 2)
+		ui.grid('kanban_lists_grid', {nav: kanban_lists_nav})
+	ui.splitter()
+		ui.grid('kanban_cards_grid', {nav: kanban_cards_nav})
+	ui.end_hvsplit()
+ui.splitter()
+	ui.kanban('kanban_lists', kanban_cards_nav, 8, build_kanban_lists_card, 20,
+		kanban_lists_nav)
+ui.end_hvsplit()
 }
 }
 
