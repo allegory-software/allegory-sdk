@@ -174,46 +174,48 @@ try {
 					}
 				}
 				{
-					// lookup rows in pos order: C, A, D, B.
-					let statuses = {
-						fields: [
-							{name: 'id', not_null: true},
-							{name: 'name'},
-							{name: 'pos', type: 'number'},
-						],
-						pk: 'id', name_col: 'name', pos_col: 'pos',
-						rows: [['A', 'Todo', 2], ['B', 'Doing', 4],
-							['C', 'Done', 1], ['D', 'Blocked', 3]],
-					}
-					ui.rowsets.kanban_statuses = statuses
-					let nav = ui.nav('empty_groups',
-						{start_expanded: true, keep_empty_groups: true})
+					// the cards' status param takes the statuses selected in a
+					// master nav, published under a widget id as a grid does.
+					let master_nav = ui.nav('statuses')
+					master_nav.load({
+						fields: [{name: 'id', not_null: true}],
+						pk: 'id',
+						rows: [['A'], ['B'], ['C'], ['D']],
+					})
+					ui.state('statuses_grid').nav = master_nav
+					let nav = ui.nav('empty_groups', {
+						start_expanded: true,
+						keep_empty_groups: true,
+						param_bindings: {status: 'statuses_grid'},
+					})
 					nav.load({
 						fields: [
 							{name: 'id', type: 'number', not_null: true},
-							{name: 'status', lookup_rowset_name: 'kanban_statuses'},
+							{name: 'status'},
 							{name: 'pos', type: 'number'},
 						],
 						pk: 'id', pos_col: 'pos',
 						rows: [[1, 'A', 1], [2, 'A', 2], [3, 'B', 3], [4, 'X', 4],
 							[5, null, 5]],
+						params: {status: {for_cols: 'status'}},
 					})
 					nav.set_group_by('status')
 					let ri = id => nav.lookup('id', [id])
+					let mri = id => master_nav.lookup('id', [id])
+					let master_fi = master_nav.all_fields_map.id.fi
 					let r = {} // observed state by step
+					master_nav.focus_cell(mri('B'), master_fi)
+					master_nav.focus_cell(mri('C'), master_fi, 'expand')
+					nav.check_dependencies()
 					r.groups = groups(nav, 'status')
 					let group_c = nav.group_ris.find(g =>
 						nav.cell_val(g, 'status') == 'C')
 					r.emptying = nav.move_rows([ri(3)], null, group_c)
 					r.after_emptying = groups(nav, 'status')
-					nav.set_filter(ri => nav.cell_val(ri, 'id') > 2)
-					r.after_filter = groups(nav, 'status')
-					nav.set_filter(null)
-					let ln = nav.all_fields_map.status.lookup_nav
-					ln.reload_rowset({...statuses,
-						rows: [...statuses.rows, ['E', 'New', 0]]})
+					master_nav.focus_cell(mri('C'), master_fi)
+					master_nav.focus_cell(mri('D'), master_fi, 'expand')
 					nav.check_dependencies()
-					r.after_lookup_reload = groups(nav, 'status')
+					r.after_param_change = groups(nav, 'status')
 					results.empty_groups = r
 				}
 				resolve(results)
@@ -260,16 +262,14 @@ try {
 		user_change: false, user_reorder: true, app_change: true,
 	})
 	assert.deepEqual(results.empty_groups, {
-		groups: [['C'], ['A', 1, 2], ['D'], ['B', 3], [null, 5], ['X', 4]],
+		groups: [['B', 3], ['C']],
 		emptying: true,
-		after_emptying: [['C', 3], ['A', 1, 2], ['D'], ['B'], [null, 5], ['X', 4]],
-		after_filter: [['C', 3], ['A'], ['D'], ['B'], [null, 5], ['X', 4]],
-		after_lookup_reload: [['E'], ['C', 3], ['A', 1, 2], ['D'], ['B'],
-			[null, 5], ['X', 4]],
+		after_emptying: [['B'], ['C', 3]],
+		after_param_change: [['C', 3], ['D']],
 	})
 	assert.deepEqual(errors, [])
 	console.log('Grouped moves: reorder, change of group, emptied group, '
-		+ 'regroup, merge, reload, revert, save, refusals and lookup groups '
+		+ 'regroup, merge, reload, revert, save, refusals and param groups '
 		+ 'passed.')
 } finally {
 	await browser.close()

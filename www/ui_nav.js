@@ -985,12 +985,12 @@ ui.nav = function(id, opt) {
 	e.start_expanded ??= false // rows and groups start expanded
 	e.partial_load ??= false // load a tree's children on expand
 	e.group_by = null // group-by spec
-	e.keep_empty_groups ??= false // a group per lookup row, even with no rows
+	e.keep_empty_groups ??= false // a group per param value, even with no rows
 	e.group_cols = null // group_by columns from parse_group_by(), in order
 	e.is_grouped = null
 	e.group_ris = null // group ris in key order
 	let group_fis = null // field indices of the grouping columns
-	let has_lookup_groups = false // add_groups() made a group per lookup row
+	let has_param_groups = false // add_groups() made a group per param value
 	// group_path() of groups expanded or collapsed away from start_expanded
 	let toggled_group_paths = new Set()
 	e.aggs = null // aggregates spec, 'col1:agg1 ...', or null
@@ -2760,6 +2760,11 @@ ui.nav = function(id, opt) {
 		if (is_server_rowset && (force || server_params_changed))
 			e.reload()
 		else {
+			// the groups for the param values change with the values.
+			if (e.is_grouped && e.keep_empty_groups) {
+				regroup()
+				update_tree_ris()
+			}
 			refilter()
 			if (e.focused_ri == null)
 				focus_saved_cell()
@@ -3098,34 +3103,31 @@ ui.nav = function(id, opt) {
 	// Sort data rows by grouping columns. Create a group whenever a value
 	// differs from the previous row's. Store the group keys in its cells,
 	// using range starts for ranged columns, and null in the other cells.
-	// With keep_empty_groups and one level of one lookup column, also create
-	// a group for each lookup row, in the lookup nav's stored order.
+	// With keep_empty_groups and one level of one column that a param is for,
+	// also create a group for each value of that param.
 	function add_groups(levels) {
 		let n = e.row_n
 		let base_ris = e.base_ris
 
-		// Allocate a group for each lookup row, with its key, and rank each key
-		// by the lookup row's index in the lookup nav's stored order.
-		let lookup_group_ris = [] // groups for lookup rows, in stored order
-		let key_ranks = null // {key -> index of its lookup row}
+		// Allocate a group for each param value, with the value as its key.
+		let param_group_ris = [] // groups for param values
 		let level0_col = levels.length == 1 && levels[0].length == 1
 			? levels[0][0] : null
-		let ln = e.keep_empty_groups && !level0_col?.bucket_func
-			? level0_col?.field.lookup_nav : null
-		let ln_key_field = ln?.ready ? lookup_val_field(level0_col.field, ln) : null
-		if (ln_key_field) {
-			key_ranks = new Map()
+		let param_keys = null // the param's values
+		if (e.keep_empty_groups && level0_col && !level0_col.bucket_func)
+			for (let name in e.params)
+				if (e.params[name].for_cols == level0_col.field.name)
+					param_keys = param_vals?.[name]
+		if (param_keys) {
 			let field = level0_col.field
-			for (let i = 0; i < ln.row_n; i++) {
-				let key = ln.cell_val(ln.base_ris[i], ln_key_field.name)
-				key_ranks.set(key, i)
+			for (let key of param_keys) {
 				let group_ri = alloc_slot()
 				e.row_flags[group_ri] = ROW_GROUP | ROW_PASS // shown with no rows
 				e.parent_ri[group_ri] = NONE
 				for (let f of e.all_fields)
 					f.col_storage.set(e.col_vals[f.fi], group_ri, null)
 				field.col_storage.set(e.col_vals[field.fi], group_ri, key)
-				lookup_group_ris.push(group_ri)
+				param_group_ris.push(group_ri)
 			}
 		}
 
@@ -3173,22 +3175,15 @@ ui.nav = function(id, opt) {
 			return level_n
 		}
 
-		// Sort the lookup rows' groups and the data rows, the groups first so
-		// that each stays ahead of its rows. Rank the keys missing from the
-		// lookup nav after the others.
-		let m = lookup_group_ris.length
-		let ris = new Uint32Array(m + n) // groups for lookup rows, then data rows
-		ris.set(lookup_group_ris)
+		// Sort the param values' groups and the data rows, the groups first so
+		// that each stays ahead of its rows.
+		let m = param_group_ris.length
+		let ris = new Uint32Array(m + n) // groups for param values, then data rows
+		ris.set(param_group_ris)
 		ris.set(base_ris.subarray(0, n), m)
-		let sort_fields = key_fields
-		if (key_ranks) {
-			let {field, vals} = key_fields[0]
-			let rank = ri => key_ranks.get(field.col_storage.get(vals, ri)) ?? m
-			sort_fields = [{rank: rank}, ...key_fields]
-		}
-		ris = radix_sort(e.col_vals, ris, m + n, sort_fields)
+		ris = radix_sort(e.col_vals, ris, m + n, key_fields)
 
-		// Visit the rows. Open a lookup row's group when reaching it. Find the
+		// Visit the rows. Open a param value's group when reaching it. Find the
 		// first level differing from the previous row, then create new groups
 		// at that level and below it.
 		let group_ris = [] // group slots in key order
@@ -3234,7 +3229,7 @@ ui.nav = function(id, opt) {
 			if (field.lookup_nav)
 				grouped_lookups_change_no =
 					max(grouped_lookups_change_no, field.lookup_nav.rows_change_no)
-		has_lookup_groups = !!ln_key_field
+		has_param_groups = !!param_keys
 		e.is_grouped = true
 		for (let ri of e.group_ris)
 			if (toggled_group_paths.has(group_path(ri)) == e.start_expanded)
@@ -3266,10 +3261,10 @@ ui.nav = function(id, opt) {
 	}
 
 	// Free groups with no rows left, unless add_groups() made a group per
-	// lookup row: those are shown with no rows. Visit group_ris backward to
+	// param value: those are shown with no rows. Visit group_ris backward to
 	// check subgroups before their parents.
 	function drop_empty_groups() {
-		if (has_lookup_groups)
+		if (has_param_groups)
 			return
 
 		// record the selection rectangle before freeing a group at its corner.

@@ -1299,49 +1299,49 @@ function init(id, e) {
 			&& e.visible_fields[hit_vfi].movable
 		) {
 
-			let mover = ui.live_move_mixin()
-
-			mover.movable_element_size = function(vfi) {
-				return horiz ? e.visible_fields[vfi]._w : e.visible_fields[vfi]._h
-			}
-
-			mover.set_movable_element_pos = function(vfi, pos, moving) {
-				if (horiz)
-					e.visible_fields[vfi]._x = pos
-				else
-					e.visible_fields[vfi]._y = pos
-			}
-
-			mover.move_element_start(hit_vfi, 1,
-				e.visible_fields[0].is_group_field ? 1 : 0,
-				e.visible_fields.length)
-
 			drag_op = 'col_move'
 			ps.op = drag_op
-			ps.mover = mover
 		}
 
 		// column move
 		if (drag_op == 'col_move') {
 
-			let mover = ps.mover
-
+			let edge // leading edge of the moving column
 			if (horiz) {
 				let x0 = ui.state(id+'.header').x
-				let mx = ui.mx - x0 - ps.grab_dx
-				mover.move_element_update(mx)
+				edge = ui.mx - x0 - ps.grab_dx
 			} else {
 				let y0 = ui.state(id+'.header').y
-				let my = ui.my - y0 - ps.grab_dy
-				mover.move_element_update(my)
+				edge = ui.my - y0 - ps.grab_dy
 			}
+
+			// the moving column goes before the first other column whose middle
+			// is past its leading edge. the columns from there on make room for it.
+			let fields = e.visible_fields
+			let n = fields.length
+			let pos_k  = horiz ? '_x' : '_y'
+			let size_k = horiz ? '_w' : '_h'
+			let moving_field = fields[hit_vfi]
+			let vfi1 = fields[0].is_group_field ? 1 : 0 // first movable field
+			let pos1 = vfi1 ? fields[0][size_k] : 0 // its position
+			let pos = pos1 // position among the other columns
+			let over_vfi = n // field to move before
+			for (let vfi = vfi1; vfi < n; vfi++) {
+				if (vfi == hit_vfi)
+					continue
+				let field = fields[vfi]
+				let size = field[size_k]
+				if (over_vfi == n && edge < pos + size / 2)
+					over_vfi = vfi
+				field[pos_k] = over_vfi == n ? pos : pos + moving_field[size_k]
+				pos += size
+			}
+			moving_field[pos_k] = clamp(edge, pos1, pos)
+
 			e.scroll_to_cell(hit_vri ?? 0, hit_vfi)
 
 			if (ps.drop) {
-				// sets x (y in vertical layout) of moved element.
-				let over_fi = mover.move_element_stop()
-				e.move_field(e.visible_fields[hit_vfi], e.visible_fields[over_fi],
-					{input: e})
+				e.move_field(moving_field, fields[over_vfi], {input: e})
 
 				// reset drag state but preserve hover state
 				drag_op = null
@@ -1469,6 +1469,16 @@ function init(id, e) {
 		return 2 * sp2 + gcol_h + levels * sp2 + 2
 	}
 
+	// visual index of a group-bar column while the dragged one is at mover.vi.
+	function gcol_vi(mover, gcol) {
+		if (gcol == mover.col_def)
+			return mover.vi
+		let i = gcol.group_i
+		if (i > mover.col_def.group_i) // after the dragged column
+			i--
+		return i < mover.vi ? i : i + 1
+	}
+
 	function update_group_bar() {
 		// drag column vertically towards group-bar => column move to group
 		let col_group_start
@@ -1522,7 +1532,7 @@ function init(id, e) {
 
 			if (start) {
 
-				gcol_mover = ui.live_move_mixin()
+				gcol_mover = {}
 				mover = gcol_mover
 				ps.mover = gcol_mover
 
@@ -1558,19 +1568,6 @@ function init(id, e) {
 
 				}
 
-				mover.xs = [] // col_index -> col_x
-				mover.is = [] // col_index -> col_visual_index
-				mover.movable_element_size = function() {
-					return gcol_w + gcol_gap
-				}
-				mover.set_movable_element_pos = function(i, x, moving, vi) {
-					this.xs[i] = x
-					if (vi != null)
-						this.is[i] = vi
-				}
-				mover.move_element_start(mover.col_def.group_i, 1, 0,
-					mover.gcols.length)
-
 				// compute the allowed level ranges that the dragged column is
 				// allowed to move vertically in each horizontal position that
 				// it finds itself in (since it can move in both directions).
@@ -1604,12 +1601,12 @@ function init(id, e) {
 			if (mover) {
 
 				// drag column over the group-by header or over the grid's column header.
-				mover.move_element_update(mover.x0 + ps.dx)
-				let vi = mover.is[mover.col_def.group_i]
+				let mx = mover.x0 + ps.dx
+				let last_vi = mover.gcols.length - 1
+				let vi = clamp(round(mx / (gcol_w + gcol_gap)), 0, last_vi)
 				let level = mover.levels[vi]
 				let min_level = mover.min_levels[vi]
 				let max_level = mover.max_levels[vi]
-				let mx = mover.x0 + ps.dx
 				let my = mover.y0 + ps.dy
 				level = clamp(round(my / sp2), min_level, max_level)
 				let min_y = min_level * sp2 - ui.sp4()
@@ -1624,10 +1621,10 @@ function init(id, e) {
 					ui.hovers(id+'.group_bar')
 				) { // move
 					mover.drop_level = level
+					mover.vi = vi // visual index of the dragged column
 				} else {
-					mover.move_element_update(null)
+					mover.vi = last_vi // visual index of the dragged column
 					if (drag_op != 'col_group') { // put back in grid
-						mover.move_element_update(null)
 						if (ui.hovers(id+'.header')) {
 							let hx = ui.state(id+'.header').x
 							for (let field of e.visible_fields) {
@@ -1652,14 +1649,13 @@ function init(id, e) {
 					if (mover.drop_level != null) { // move it between other group columns
 
 						// create a temp array with the dragged column moved to its new position.
-						let over_i = mover.move_element_stop()
 						let a = []
 						for (let gcol of mover.gcols) {
-							let vi = mover.is[gcol.group_i]
+							let vi = gcol_vi(mover, gcol)
 							let level = gcol == mover.col_def ? mover.drop_level : mover.levels[vi]
 							a.push({col_expr: gcol.col_expr, group_level: level})
 						}
-						array_move(a, mover.col_def.group_i, 1, over_i, true)
+						array_move(a, mover.col_def.group_i, 1, mover.vi)
 						e.set_group_cols(a, {input: e})
 
 					} else if (mover.drop_pos != null) { // put it back in grid
@@ -1703,9 +1699,9 @@ function init(id, e) {
 					let h = gcol_h
 
 					if (mover) {
-						let vi = mover.is[gcol.group_i]
+						let vi = gcol_vi(mover, gcol)
 						let level = col == hit_gcol ? mover.drop_level : mover.levels[vi]
-						x = mover.xs[gcol.group_i]
+						x = vi * (gcol_w + gcol_gap)
 						y = level * sp2
 						if (col == hit_gcol) {
 							if (mover.drop_level == null) {
