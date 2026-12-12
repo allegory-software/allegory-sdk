@@ -665,24 +665,26 @@ ui.rowsets.kanban_task = {
 		[16, 'No status'           , null, 16],
 		[17, 'Dangling status'     , 99  , 17],
 	],
+	card_h: 8,
+	build_card: function(nav, ri, focus_state) {
+		ui.m(0, 0, 0, ui.sp1())
+		ui.stack('', 1)
+			ui.bb(focus_state ? 'item' : 'bg2', focus_state, 1, 'light', null,
+				ui.sp075())
+			ui.p(ui.sp2())
+			ui.text('', nav.cell_val(ri, 'title'), 0, 'l', 'c')
+		ui.end_stack()
+	},
 }
 let kanban_nav = ui.nav('kanban_nav', {
 	rowset_name: 'kanban_task',
 	group_by: 'status_id',
 	start_expanded: true,
 })
-function build_kanban_card(ri, focus_state) {
-	ui.m(0, 0, 0, ui.sp1())
-	ui.stack('', 1)
-		ui.bb(focus_state ? 'item' : 'bg2', focus_state, 1, 'light', null, ui.sp075())
-		ui.p(ui.sp2())
-		ui.text('', kanban_nav.cell_val(ri, 'title'), 0, 'l', 'c')
-	ui.end_stack()
-}
 demos.kanban = function() {
 ui.m(ui.em(2))
 ui.h(0, 0)
-	ui.kanban('kanban', kanban_nav, 8, build_kanban_card)
+	ui.kanban('kanban', kanban_nav)
 ui.end_h()
 }
 }
@@ -723,6 +725,16 @@ ui.rowsets.kanban_card = {
 		[6, 'Login screen'      , 5, 7],
 	],
 	params: {list_id: {for_cols: 'list_id'}},
+	card_h: 8,
+	build_card: function(nav, ri, focus_state) {
+		ui.m(0, 0, 0, ui.sp1())
+		ui.stack('', 1)
+			ui.bb(focus_state ? 'item' : 'bg2', focus_state, 1, 'light', null,
+				ui.sp075())
+			ui.p(ui.sp2())
+			ui.text('', nav.cell_val(ri, 'title'), 0, 'l', 'c')
+		ui.end_stack()
+	},
 }
 let kanban_lists_nav = ui.nav('kanban_lists_nav', {
 	rowset_name: 'kanban_list',
@@ -734,14 +746,6 @@ let kanban_cards_nav = ui.nav('kanban_cards_nav', {
 	start_expanded: true,
 	param_bindings: {list_id: 'kanban_lists_grid'},
 })
-function build_kanban_lists_card(ri, focus_state) {
-	ui.m(0, 0, 0, ui.sp1())
-	ui.stack('', 1)
-		ui.bb(focus_state ? 'item' : 'bg2', focus_state, 1, 'light', null, ui.sp075())
-		ui.p(ui.sp2())
-		ui.text('', kanban_cards_nav.cell_val(ri, 'title'), 0, 'l', 'c')
-	ui.end_stack()
-}
 demos.kanban_lists = function() {
 ui.m(ui.em(2))
 ui.hvsplit('h', 'kanban_lists_split', .25, 'fr', 2)
@@ -751,8 +755,7 @@ ui.hvsplit('h', 'kanban_lists_split', .25, 'fr', 2)
 		ui.grid('kanban_cards_grid', {nav: kanban_cards_nav})
 	ui.end_hvsplit()
 ui.splitter()
-	ui.kanban('kanban_lists', kanban_cards_nav, 8, build_kanban_lists_card, 20,
-		kanban_lists_nav)
+	ui.kanban('kanban_lists', kanban_cards_nav, 20, kanban_lists_nav)
 ui.end_hvsplit()
 }
 }

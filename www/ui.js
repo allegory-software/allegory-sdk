@@ -388,6 +388,7 @@ function parse_state(s) {
 	}
 	return state_bits
 }
+ui.parse_state = parse_state
 
 /// color definitions
 

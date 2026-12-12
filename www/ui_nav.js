@@ -609,6 +609,10 @@ function radix_sort(col_vals, ris, n, sort_fields) {
 
 ui.rowsets = {} // {rowset_name -> rowset}
 
+// client-side attributes of server rowsets, like functions, which JSON can't
+// carry. They are assigned over the rowset's attributes on every load reply.
+ui.rowset_attrs = {} // {rowset_name -> {attr -> val}}
+
 //// SHARED NAVS -------------------------------------------------------------
 
 // Ref-counted garbage-collected shared navs for lookup rowsets.
@@ -911,6 +915,8 @@ ui.nav = function(id, opt) {
 	e.rowset_can_change_rows = null
 	e.rowset_can_move_rows   = null
 	e.actions = null // [{name, label, reload}, ...]: the rowset's actions
+	e.build_card = null // the rowset's build_card(nav, ri, focus_state), for ui.kanban
+	e.card_h = null // the rowset's card height in em, for ui.kanban
 
 	// focus and selection modes
 	e.cell_select_mode     ??= true // cell-select vs row-select mode
@@ -1248,6 +1254,18 @@ ui.nav = function(id, opt) {
 		return col_mask
 	}
 
+	// return a column mask for selecting a whole row: all fields in row-select
+	// mode, or all visible focusable fields in cell-select mode.
+	function row_select_mask() {
+		if (!e.cell_select_mode)
+			return all_fields_mask
+		let col_mask = new Uint32Array(e.mask_word_n)
+		for (let field of e.visible_fields)
+			if (is_rect_field(field))
+				col_mask[field.fi >>> 5] |= 1 << (field.fi & 31)
+		return col_mask
+	}
+
 	// exclude rows with no_focus from the selection rectangle. When
 	// can_select_non_siblings is false, include only siblings of the anchor.
 	function is_rect_row(ri) {
@@ -1300,10 +1318,13 @@ ui.nav = function(id, opt) {
 	//   null     : reset to focused cell or row.
 	//   'expand' : select from sel_anchor_ri/fi or focused_ri/fi to ri,fi.
 	//   'invert' : toggle ri,fi only.
+	//   'invert_row': deselect the whole row ri if it is fully selected,
+	//     else select it whole.
 	//   'all'    : select all cells.
 	//   'siblings': select the visible siblings of ri, whole rows.
 	//   'deselect_hidden': deselect hidden rows only.
-	// 'expand' and 'invert' behave as null when can_select_multiple = false.
+	// 'expand', 'invert' and 'invert_row' behave as null when
+	// can_select_multiple = false.
 	function set_focus(ri, fi, select) {
 		// a hidden row or field can't be focused.
 		if (ri != null && e.visible_i[ri] == NONE)
@@ -1315,6 +1336,8 @@ ui.nav = function(id, opt) {
 		let has_target = ri != null && (fi != null || !e.cell_select_mode)
 		if ((select == 'expand' || select == 'invert')
 			&& (!e.can_select_multiple || !has_target))
+			select = null
+		if (select == 'invert_row' && (!e.can_select_multiple || ri == null))
 			select = null
 
 		// change the selection according to select.
@@ -1334,13 +1357,7 @@ ui.nav = function(id, opt) {
 			set_rect(null, null, null, null)
 			if (ri != null) {
 				// a whole row: all fields, or all visible focusable fields.
-				let col_mask = all_fields_mask
-				if (e.cell_select_mode) {
-					col_mask = new Uint32Array(e.mask_word_n)
-					for (let field of e.visible_fields)
-						if (is_rect_field(field))
-							col_mask[field.fi >>> 5] |= 1 << (field.fi & 31)
-				}
+				let col_mask = row_select_mask()
 				let p = e.parent_ri[ri]
 				let word_n = e.mask_word_n
 				for (let i = 0; i < e.visible_n; i++) {
@@ -1373,6 +1390,21 @@ ui.nav = function(id, opt) {
 			} else {
 				set_cell_bit(e.sel_mask, ri, fi, !cell_bit(e.sel_mask, ri, fi))
 			}
+			has_sel_bits = true
+		} else if (select == 'invert_row') {
+			commit_rect()
+			let col_mask = row_select_mask()
+			let word_n = e.mask_word_n
+			let word_i = ri * word_n // first word of the row
+			let is_row_full = true
+			for (let w = 0; w < word_n; w++)
+				if ((e.sel_mask[word_i + w] & col_mask[w]) != col_mask[w])
+					is_row_full = false
+			for (let w = 0; w < word_n; w++)
+				if (is_row_full)
+					e.sel_mask[word_i + w] &= ~col_mask[w]
+				else
+					e.sel_mask[word_i + w] |= col_mask[w]
 			has_sel_bits = true
 		} else {
 			clear_sel()
@@ -5644,6 +5676,12 @@ ui.nav = function(id, opt) {
 		})
 	}
 
+	// -> a server reply rs with ui.rowset_attrs assigned over it, or rs itself.
+	function rowset_with_attrs(rs) {
+		let attrs = ui.rowset_attrs[e.rowset_name]
+		return attrs ? assign({}, rs, attrs) : rs
+	}
+
 	// Check whether rs has the same definition as the loaded rowset.
 	function is_same_rowset(rs) {
 		return rowset_def_json(rs) == rowset_def
@@ -5884,7 +5922,7 @@ ui.nav = function(id, opt) {
 				let params0 = e.params // param defs before the reply
 				e.load_error = null
 				e.loaded = true
-				e.reload_rowset(rs)
+				e.reload_rowset(rowset_with_attrs(rs))
 				let names = rs.missing_params // [param name, ...] | undefined
 				e.missing_params_text = names?.length
 					? S('select_param', 'Select a {0}',
@@ -6137,7 +6175,7 @@ ui.nav = function(id, opt) {
 			params: assign(obj(), param_vals, {[parent_param]: parent_ids}),
 			recursive: recursive,
 		}, function(rs) {
-			if (!is_same_rowset(rs))
+			if (!is_same_rowset(rowset_with_attrs(rs)))
 				e.reload()
 			else
 				merge_children(rs.rows, parent_ids, recursive)
@@ -6472,6 +6510,8 @@ ui.nav = function(id, opt) {
 		e.can_load_changed_rows  = rs.can_load_changed_rows ?? false
 		txn_id = rs.txn_id ?? null
 		e.actions = rs.actions ?? []
+		e.build_card = rs.build_card ?? null
+		e.card_h = rs.card_h ?? null
 
 		e.mask_word_n = (e.all_fields.length + 31) >>> 5
 		all_fields_mask = fields_mask(e.all_fields)

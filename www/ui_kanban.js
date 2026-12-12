@@ -4,13 +4,14 @@
 	shown as one column of cards per group.
 	Written by Cosmin Apreutesei. Public Domain.
 
-	ui.kanban(id, nav, card_h, build_card, col_w=20, [lists_nav])
+	ui.kanban(id, nav, col_w=20, [lists_nav])
 
-	card_h and col_w are in em. build_card(ri, focus_state) builds the content of
-	the card of row ri. focus_state is the color state for drawing the focused
-	card, or null for the other cards. The nav must be created with
-	start_expanded true. The user drags cards within a column and between
-	columns.
+	The rowset gives card_h and build_card(nav, ri, focus_state). card_h and
+	col_w are in em. build_card builds the content of the card of row ri.
+	focus_state is the color state bitmask for drawing the focused card or a
+	selected card, or null for the other cards. The nav must be
+	created with start_expanded true. The user drags cards within a column and
+	between columns, and toggles a card's selection with ctrl+click.
 
 	Without lists_nav, every group is a column. With lists_nav, the columns are
 	the selected rows of lists_nav, in its display order, each showing the group
@@ -35,25 +36,28 @@ let build_opt = {fg: 'text', align: 'l', full_width: true, readonly: true}
 
 // build the cards visible in a column's scrollbox, from the frame's args.
 function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
-	let nav        = a[i+FRAME_ARGS_I+0]
-	let vri0       = a[i+FRAME_ARGS_I+1] // first card's index in visible_ris
-	let card_n     = a[i+FRAME_ARGS_I+2]
-	let card_h     = a[i+FRAME_ARGS_I+3]
-	let build_card = a[i+FRAME_ARGS_I+4]
-	let cards_id   = a[i+FRAME_ARGS_I+5]
-	let cs         = a[i+FRAME_ARGS_I+6] // capture state of a dragged card
-	let focus_state = a[i+FRAME_ARGS_I+7] // color state of the focused card
+	let nav          = a[i+FRAME_ARGS_I+0]
+	let vri0         = a[i+FRAME_ARGS_I+1] // first card's index in visible_ris
+	let card_n       = a[i+FRAME_ARGS_I+2]
+	let card_h       = a[i+FRAME_ARGS_I+3]
+	let cards_id     = a[i+FRAME_ARGS_I+4]
+	let cs           = a[i+FRAME_ARGS_I+5] // capture state of a dragged card
+	let focus_state  = a[i+FRAME_ARGS_I+6] // color state bitmask of the focused card
+	let select_state = a[i+FRAME_ARGS_I+7] // color state bitmask of a selected card
 	let ris = nav.visible_ris
 
-	// focus the pressed card and start dragging it.
+	// focus the pressed card, or with ctrl toggle its selection, and start
+	// dragging it.
 	if (cs?.drag && ui.captured_id == cards_id) {
 		let k = floor((ui.my0 - y) / card_h)
+		let sp = ui.sp() // the card's margin
 		cs.ri = ris[vri0 + k]
-		nav.focus_cell(cs.ri, nav.last_focused_fi)
+		nav.focus_cell(cs.ri, nav.last_focused_fi,
+			ui.keypressed('ctrl') ? 'invert_row' : null)
 		cs.k = k
-		cs.grab_x = ui.mx0 - x
+		cs.grab_x = ui.mx0 - (x + sp)
 		cs.grab_y = ui.my0 - y - k * card_h
-		cs.card_w = w
+		cs.card_w = w - 2 * sp
 	}
 
 	// the dragged card is left out of its column.
@@ -87,7 +91,8 @@ function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
 		ui.min_h(card_h)
 		let ri = ris[vri0 + j]
 		ui.stack('', 0, 's', 't', false, true, true)
-			build_card(ri, ri == nav.focused_ri ? focus_state : null)
+			nav.build_card(nav, ri, ri == nav.focused_ri ? focus_state
+				: nav.is_row_selected(ri) ? select_state : null)
 		ui.end_stack()
 	}
 	ui.end_stack()
@@ -107,18 +112,19 @@ function next_group_vri(nav, vri) {
 // rows up to the next group row as its cards. On a lists board, the header
 // shows the name of the list at list_ri.
 // -> visible index of the next group row.
-function build_column(id, nav, vri, card_h, col_w, build_card, cs,
-	lists_nav, list_ri
-) {
+function build_column(id, nav, vri, card_h, col_w, cs, lists_nav, list_ri) {
 	let group_ri = nav.visible_ris[vri]
 	let end_vri = next_group_vri(nav, vri)
 
 	let key = nav.cell_val(group_ri, nav.group_cols[0].field.name)
 	let card_n = end_vri - vri - 1
 	let sp2 = ui.sp2()
-	let focus_state = ui.focused(id)
+	let focus_state = ui.parse_state(ui.focused(id)
 		? 'item-focused item-selected focused'
-		: 'item-focused item-selected'
+		: 'item-focused item-selected')
+	let select_state = ui.parse_state(ui.focused(id)
+		? 'item-selected focused'
+		: 'item-selected')
 	ui.min_w(col_w)
 	ui.v(0)
 		if (lists_nav) // for finding the drop target of a dragged column.
@@ -139,8 +145,8 @@ function build_column(id, nav, vri, card_h, col_w, build_card, cs,
 			// while dragging, room for the space in any column.
 			ui.min_h((cs?.moved ? card_n + 1 : card_n) * card_h)
 			ui.frame(noop, on_cards_frame, 1, 's', 't',
-				nav, vri + 1, card_n, card_h, build_card,
-				id+'.cards.'+key, cs, focus_state)
+				nav, vri + 1, card_n, card_h,
+				id+'.cards.'+key, cs, focus_state, select_state)
 		ui.end_sb()
 	ui.end_v()
 	return end_vri
@@ -216,7 +222,7 @@ function focus_card_by_key(id, nav, card_h, field, lists_nav) {
 	return group_ri
 }
 
-ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
+ui.kanban = function(id, nav, col_w, lists_nav) {
 
 	nav.check_dependencies()
 
@@ -231,7 +237,7 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 
 	let field = nav.group_cols[0].field
 	let n = nav.visible_n
-	let card_h_px = ui.em(card_h)
+	let card_h_px = ui.em(nav.card_h)
 	let col_w_px = ui.em(col_w ?? 20)
 	let sp2 = ui.sp2()
 
@@ -320,7 +326,7 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 					if (group_ri == reveal_group_ri)
 						ui.scroll_to_view_next_box()
 					build_column(id, nav, nav.visible_i[group_ri], card_h_px,
-						col_w_px, build_card, cs, lists_nav, list_ri)
+						col_w_px, cs, lists_nav, list_ri)
 					col_k++
 				}
 				if (col_cs?.moved) {
@@ -340,8 +346,7 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 				while (vri < n) {
 					if (nav.visible_ris[vri] == reveal_group_ri)
 						ui.scroll_to_view_next_box()
-					vri = build_column(id, nav, vri, card_h_px, col_w_px,
-						build_card, cs)
+					vri = build_column(id, nav, vri, card_h_px, col_w_px, cs)
 				}
 
 			}
@@ -356,7 +361,7 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 		ui.nohit()
 			ui.min_wh(cs.card_w, card_h_px)
 			ui.stack('', 0, 's', 't', false, true, true)
-				build_card(cs.ri)
+				nav.build_card(nav, cs.ri)
 			ui.end_stack()
 		ui.end_popup()
 	}
@@ -370,7 +375,7 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 		ui.nohit()
 			ui.min_h(col_cs.h)
 			build_column(id, nav, nav.visible_i[group_ri], card_h_px,
-				col_cs.col_w, build_card, null, lists_nav, col_cs.list_ri)
+				col_cs.col_w, null, lists_nav, col_cs.list_ri)
 		ui.end_popup()
 	}
 
