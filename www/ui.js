@@ -6715,6 +6715,20 @@ function create_word_wrapper() {
 			+ (line_count-1) * round(gap)
 	}
 
+	// keep only the whole lines that fit in max_h. -> their height.
+	ww.fit = function(max_h) {
+		let line_n = lines.length / 2
+		let line_h = ceil(ww.asc + ww.dsc)
+		let gap = round(last_line_gap)
+		let fit_n = max(0, floor((max_h + gap) / (line_h + gap)))
+		if (fit_n >= line_n) {
+			ww.shown_line_n = line_n
+			return ww.h
+		}
+		ww.shown_line_n = fit_n
+		return max(0, fit_n * (line_h + gap) - gap)
+	}
+
 	ww.clear = function() {
 		s = null
 		words .length = 0
@@ -6834,6 +6848,10 @@ position[CMD_TEXT] = function(a, i, axis, sx, sw) {
 		// store the segment we might have to clip the text to.
 		a[i+TEXT_X] = sx + a[i+MX1] + a[i+PX1]
 		a[i+TEXT_W] = sw - spacings(a, i, 0)
+	} else if (a[i+TEXT_FLAGS] & TEXT_WRAP_WORD) {
+		let ww = a[i+TEXT_S]
+		let sp = spacings(a, i, 1)
+		a[i+3] = ww.fit(sw - sp) + sp
 	} else {
 		a[i+3] = a[i+TEXT_H] // we're positioning text_h, not h!
 	}
@@ -7420,7 +7438,7 @@ draw[CMD_TEXT] = function(a, i) {
 		let x0 = x
 		let ww = s
 
-		for (let k = 0, n = ww.lines.length; k < n; k += 2) {
+		for (let k = 0, n = ww.shown_line_n * 2; k < n; k += 2) {
 
 			let i1     = ww.lines[k]
 			let line_w = ww.lines[k+1]
