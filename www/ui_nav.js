@@ -897,10 +897,13 @@ ui.nav = function(id, opt) {
 	let e = assign({}, opt)
 	e.id = id
 
-	// get option value from saved state or from opt.
-	function saved_opt(k) {
+	// read saved state, then the explicit option, then the default.
+	function saved_opt(k, default_val) {
 		let ss = ui.saved_state[e.id] // {cols:, group_by:, order_by:}
-		return ss?.[k] !== undefined ? ss[k] : opt?.[k]
+		let v = ss?.[k]
+		if (v === undefined)
+			v = opt?.[k]
+		return v === undefined ? default_val : v
 	}
 
 	// permissions for calls from UI, with ev.input.
@@ -917,6 +920,7 @@ ui.nav = function(id, opt) {
 	e.actions = null // [{name, label, reload}, ...]: the rowset's actions
 	e.build_card = null // the rowset's build_card(nav, ri, focus_state), for ui.kanban
 	e.card_h = null // the rowset's card height in em, for ui.kanban
+	e.row_form = null // the open row form: see ui.open_row_form()
 
 	// focus and selection modes
 	e.cell_select_mode     ??= true // cell-select vs row-select mode
@@ -989,10 +993,10 @@ ui.nav = function(id, opt) {
 	e.can_be_tree = null
 	e.is_tree = null
 	e.flat ??= false // flat view of a tree nav
-	e.start_expanded ??= false // rows and groups start expanded
+	e.start_expanded = false // the rowset's: rows and groups start expanded
 	e.partial_load ??= false // load a tree's children on expand
 	e.group_by = null // group-by spec
-	e.keep_empty_groups ??= false // a group per param value, even with no rows
+	e.keep_empty_groups = false // the rowset's: a group per param value, even with no rows
 	e.group_cols = null // group_by columns from parse_group_by(), in order
 	e.is_grouped = null
 	e.group_ris = null // group ris in key order
@@ -4655,31 +4659,33 @@ ui.nav = function(id, opt) {
 		return vals
 	}
 
-	// Accept rows as [[v1, ...] | null, ...], with cells in fi order. Use the
-	// first tuple of each col param, then client_default, for undefined cells
-	// or for a null row. Insert before
-	// at_ri (after it with ev.after), or at the end when at_ri is null.
-	// Return the new ris, or
-	// an empty array if refused. When sorted, insert at the chosen position in
-	// sorted_ris and append to base_ris. Otherwise insert at that position in
-	// base_ris. In a tree nav, use the same parent as at_ri. When grouped,
-	// require a data row and copy its group keys. Refuse insertion under a new
-	// parent because it has no id yet. With ev.input, also refuse a parent
-	// marked for deletion or denied by policy.
+	// Pass [[v1, ...] | null, ...], with cells in fi order. For missing values,
+	// use the first tuple of each column param, then client_default.
+	// Insert before at_ri, after it with ev.after, or at the end with null.
+	// When sorted, use that position in display order and append in stored order.
+	// Use the target row's parent and group keys. A grouped nav requires a target.
+	// In a flat nav grouped by one column without ranges, pass a group row to
+	// append to that group.
+	// Refuse a new tree parent. With ev.input, also refuse a tree parent marked
+	// for deletion or denied by policy. Return the new row indices, or [] on refusal.
 	e.insert_rows = function(rows, at_ri, ev) {
 		let none = new Uint32Array(0) // refused: no rows
 		if (ev?.input)
 			if (!e.can_add_rows || !e.rowset_can_add_rows)
 				return none
 
-		// Use at_ri's parent, or no parent when inserting at the end. When
-		// grouped, look up the tree parent using at_ri's parent_id cell.
+		// In a grouped tree, read the tree parent from the target's parent_id.
 		let parent_ri = NONE // the new rows' parent_ri: tree parent or group
 		let tree_parent_ri = NONE // the new rows' tree parent
+		let at_group = false
 		if (e.is_grouped) {
-			if (at_ri == null || e.row_flags[at_ri] & ROW_GROUP)
+			if (at_ri == null)
 				return none
-			parent_ri = e.parent_ri[at_ri]
+			at_group = e.is_group_row(at_ri)
+			if (at_group && (e.can_be_tree || e.group_cols.length != 1
+				|| e.group_cols[0].bucket_func))
+				return none
+			parent_ri = at_group ? at_ri : e.parent_ri[at_ri]
 			let parent_id = e.can_be_tree
 				? col_val(at_ri, e.parent_field.fi) : null
 			if (parent_id != null)
@@ -4746,7 +4752,7 @@ ui.nav = function(id, opt) {
 				}
 		}
 
-		let base_i = insert_ris(ris, at_ri, ev?.after) // where they went
+		let base_i = insert_ris(ris, at_group ? null : at_ri, ev?.after)
 
 		// update the counts, the pos values, the indexes and the rows shown.
 		e.modified_n += k
@@ -6533,7 +6539,9 @@ ui.nav = function(id, opt) {
 			if (saved_filter !== undefined)
 					field.filter = saved_filter
 			}
-		let group_by = e.loaded ? saved_opt('group_by') : null
+		e.start_expanded    = rs.start_expanded    ?? false
+		e.keep_empty_groups = rs.keep_empty_groups ?? false
+		let group_by = e.loaded ? saved_opt('group_by', rs.group_by) : null
 		let group_levels = group_by ? parse_group_by(group_by) : []
 		e.group_by = group_levels.length ? group_by : null
 		e.group_cols = group_levels.flat()

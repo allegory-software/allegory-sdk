@@ -29,6 +29,7 @@ require'views_os'
 require'views_mm'
 require'webb_call'
 require'views_cpm'
+require'views_pm'
 
 do
 	local test_actions = {

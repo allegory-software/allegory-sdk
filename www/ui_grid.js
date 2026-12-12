@@ -12,7 +12,7 @@ const ui = window.ui
 const {
 	pr,
 	round, min, max, floor, ceil, abs, clamp,
-	array_move, assign, obj, empty_obj, empty_array,
+	array_move, assign, obj, empty_obj,
 	noop, words,
 	S, PI,
 } = glue
@@ -303,6 +303,226 @@ function build_help(id, target_i, help_lines) {
 	ui.end_popup()
 }
 
+//// ROW FORM ----------------------------------------------------------------
+
+function group_form_fields(fields, attr, order) {
+	let groups = new Map()
+	for (let field of fields) {
+		let name = field[attr] ?? ''
+		let group = groups.get(name)
+		if (!group) {
+			group = {name: name, fields: []}
+			groups.set(name, group)
+		}
+		group.fields.push(field)
+	}
+	let ordered_groups = []
+	for (let name of words(order ?? '')) {
+		let group = groups.get(name)
+		if (group) {
+			ordered_groups.push(group)
+			groups.delete(name)
+		}
+	}
+	let unnamed_group = groups.get('')
+	groups.delete('')
+	for (let group of groups.values())
+		ordered_groups.push(group)
+	if (unnamed_group)
+		ordered_groups.push(unnamed_group)
+	return ordered_groups
+}
+
+// open the form of nav e for its focused row, built by the widget owner_id,
+// unless there is no focused row or no field of it can be changed.
+// A nav has one form, stored in e.row_form.
+ui.open_row_form = function(e, owner_id) {
+	if (e.focused_ri == null)
+		return
+	let row_form_id = e.id+'.row_form'
+	let fields = e.all_fields.filter(field =>
+		!field.internal && !field.is_group_field
+		&& (!field.readonly || field.section || field.tab))
+	if (!fields.some(field => e.can_change_val(e.focused_ri, field.fi)))
+		return
+	e.exit_edit()
+	let tabs = group_form_fields(fields, 'tab', e.tabs)
+	for (let tab of tabs) {
+		tab.id = row_form_id+'.tab.'+tab.name
+		tab.sections = group_form_fields(tab.fields, 'section', e.sections)
+		for (let section of tab.sections)
+			section.inputs = section.fields.map(field => {
+				let input = {
+					id: row_form_id+'.input.'+field.name,
+					nav: e, col: field.name, label_pos: 'left',
+				}
+				if (field.control == 'code_edit') {
+					input.min_w = ui.em(ui.input_min_w_em)
+					input.min_h = 5 * round(ui.em(1) * 1.5) + 1
+					input.fr = 1
+				}
+				return input
+			})
+		if (tab.fields.length == 1 && tab.fields[0].control == 'code_edit') {
+			let input = tab.sections[0].inputs[0]
+			input.label_pos = 'top'
+			input.errors = 'label'
+			tab.code_edit_input = input // built alone, filling the tab
+		}
+	}
+	let layout = {
+		tabs: tabs.map(tab => ({
+			id: tab.id, title: tab.name || S('other', 'Other'), live: true,
+		})),
+	}
+	let drag_ids = []
+	for (let tab of tabs)
+		drag_ids.push(tab.id+'.surface', tab.id+'.inputs')
+	let row_form = {
+		fields: e.all_fields, tabs: tabs, layout: layout, drag_ids: drag_ids,
+		focused_id: null,
+		owner_id: owner_id,
+		build_tab: function(dock_tab) { // ui.dock()'s on_build_tab
+			build_row_form_tab(e, row_form, dock_tab)
+		},
+	}
+	e.row_form = row_form
+	ui.focus_first(row_form_id)
+}
+
+function build_row_form_tab(e, row_form, dock_tab) {
+	let tab = row_form.tabs.find(tab => tab.id == dock_tab.id)
+	ui.stack(tab.id+'.surface', 1, 's', 's')
+		if (tab.code_edit_input) {
+			let input = tab.code_edit_input
+			ui.p(ui.sp4())
+			ui.v(1, ui.sp05(), 's', 's') // nav_input() adds the error label after the input
+				ui.nav_input(input.id, input, 1, 's', 's')
+			ui.end_v()
+			ui.end_stack()
+			return
+		}
+		ui.sb_max_wh(ui.em(36), ui.em(30))
+		ui.p(ui.sp4())
+		ui.sb(tab.id+'.inputs', 1, 'auto', 'auto')
+			ui.min_w(ui.em(20))
+			ui.pv(ui.sp1()) // make room for input shadow
+			ui.v_aligned(0, ui.sp2(), 's', 's')
+				ui.h(0)
+					ui.min_w(ui.em(10))
+					ui.box()
+				ui.end_h()
+				for (let section of tab.sections) {
+					if (section.name || tab.sections.length > 1) {
+						ui.color('faint')
+						ui.xlarge()
+						ui.text('', section.name || S('other', 'Other'))
+					}
+					for (let input of section.inputs)
+						ui.nav_input(input.id, input, input.fr ?? 0, 's',
+							input.fr ? 's' : 't')
+				}
+			ui.end_v_aligned()
+		ui.end_sb()
+	ui.end_stack()
+}
+
+// build the form of nav e over target_i if the widget owner_id opened it.
+// On close, focus owner_id.
+ui.row_form = function(e, owner_id, target_i) {
+	let row_form = e.row_form
+	if (row_form?.owner_id != owner_id)
+		return
+	if (e.focused_ri == null || row_form.fields != e.all_fields) {
+		e.row_form = null
+		return
+	}
+
+	let row_form_id = e.id+'.row_form'
+	let tabs = row_form.tabs
+	let prev, next, copy, save, cancel
+	let title = e.label
+	if (e.name_field)
+		title += ' '+e.cell_text(e.focused_ri, e.name_field.fi)
+	else
+		for (let field of e.pk_fields)
+			title += ' '+e.cell_text(e.focused_ri, field.fi)
+	ui.toolbox(row_form_id, title, 'c', 'c', 0, 0, target_i, row_form.drag_ids)
+		let has_focus = ui.focus_inside(row_form_id)
+		if (has_focus)
+			row_form.focused_id = ui.focused_id
+		else if (row_form.focused_id && ui.click
+			&& row_form.drag_ids.includes(ui.captured_id))
+			ui.focus(row_form.focused_id)
+		if (has_focus) {
+			if (ui.keydown('alt arrowup')) {
+				prev = true
+				ui.capture_keys()
+			} else if (ui.keydown('alt arrowdown')) {
+				next = true
+				ui.capture_keys()
+			} else if (ui.keydown('ctrl shift insert')) {
+				copy = true
+				ui.capture_keys()
+			}
+		}
+		ui.focus_group(false)
+			ui.v(1, ui.sp2(), 's', 's')
+				if (tabs.length > 1)
+					ui.dock(row_form_id+'.dock', row_form.layout,
+						row_form.build_tab, {
+							can_add_remove_tabs: false,
+							can_change_layout: false,
+							save_layout: false,
+							strip_max_w: ui.em(60),
+						})
+				else if (tabs.length)
+					build_row_form_tab(e, row_form, tabs[0])
+				ui.ph(ui.sp2())
+				ui.pb(ui.sp2())
+				ui.h(0, ui.sp1(), 's')
+					prev = ui.button(row_form_id+'.prev',
+						'chevron-left', S('prev', 'Prev'),
+						null, null, null, null, false, 'Alt+Up') || prev
+					next = ui.button(row_form_id+'.next',
+						'chevron-right', S('next', 'Next'),
+						null, null, null, null, false, 'Alt+Down') || next
+					copy = ui.button(row_form_id+'.copy',
+						'copy-plus', S('copy', 'Copy'),
+						null, null, null, null,
+						!(e.can_add_rows && e.rowset_can_add_rows),
+						'Insert') || copy
+					ui.box(1)
+					ui.default_button(row_form_id+'.save')
+					ui.cancel_button(row_form_id+'.cancel')
+					save = ui.primary_button(row_form_id+'.save',
+						'device-floppy', S('save', 'Save'),
+						null, null, null, !e.rowset_name || !e.modified_n)
+					cancel = ui.button(row_form_id+'.cancel',
+						'x', S('cancel', 'Cancel'))
+				ui.end_h()
+			ui.end_v()
+		ui.end_focus_group()
+	ui.end_toolbox()
+
+	if (prev || next)
+		e.move_focus(true, true, prev ? -1 : 1, 0,
+			{input: e, must_move: true})
+
+	if (copy)
+		e.insert_rows([e.copy_row_vals(e.focused_ri)], e.focused_ri,
+			{input: e, focus_it: true})
+
+	if (save || cancel) {
+		if (save)
+			e.save()
+		else
+			e.revert_row(e.focused_ri)
+		ui.focus(owner_id)
+		e.row_form = null
+	}
+}
+
 //// GRID --------------------------------------------------------------------
 
 const fill_handle_w = 6 // side of the selection's fill handle square
@@ -404,10 +624,6 @@ function init(id, e) {
 	let menu_items = null // menu commands, including null separators
 	let menu_field = null // column of the right-clicked header
 	let is_menu_gcol = false // the menu is for a group bar column
-
-	// row form state
-	let row_form = null
-	let row_form_id = id+'.row_form'
 
 	// param state
 	let param_bar_vals = obj() // {param name -> value typed in the param bar}
@@ -954,230 +1170,6 @@ function init(id, e) {
 		} else if (e.advance_on_enter) {
 			if (!advance_edit(cross, d))
 				e.exit_edit()
-		}
-	}
-
-	/// row form --------------------------------------------------------------
-
-	function group_form_fields(fields, attr, order) {
-		let groups = new Map()
-		for (let field of fields) {
-			let name = field[attr] ?? ''
-			let group = groups.get(name)
-			if (!group) {
-				group = {name: name, fields: []}
-				groups.set(name, group)
-			}
-			group.fields.push(field)
-		}
-		let ordered_groups = []
-		for (let name of words(order ?? '')) {
-			let group = groups.get(name)
-			if (group) {
-				ordered_groups.push(group)
-				groups.delete(name)
-			}
-		}
-		let unnamed_group = groups.get('')
-		groups.delete('')
-		for (let group of groups.values())
-			ordered_groups.push(group)
-		if (unnamed_group)
-			ordered_groups.push(unnamed_group)
-		return ordered_groups
-	}
-
-	function open_row_form() {
-		let fields = e.all_fields.filter(field =>
-			!field.internal && !field.is_group_field
-			&& (!field.readonly || field.section || field.tab))
-		if (!fields.some(field => e.can_change_val(e.focused_ri, field.fi)))
-			return
-		e.exit_edit()
-		let tabs = group_form_fields(fields, 'tab', e.tabs)
-		for (let tab of tabs) {
-			tab.id = row_form_id+'.tab.'+tab.name
-			tab.sections = group_form_fields(tab.fields, 'section', e.sections)
-			for (let section of tab.sections)
-				section.inputs = section.fields.map(field => {
-					let input = {
-						id: row_form_id+'.input.'+field.name,
-						nav: e, col: field.name, label_pos: 'left',
-					}
-					if (field.control == 'code_edit') {
-						input.min_w = ui.em(ui.input_min_w_em)
-						input.min_h = 5 * round(ui.em(1) * 1.5) + 1
-					}
-					return input
-				})
-		}
-		let layout = {
-			tabs: tabs.map(tab => ({
-				id: tab.id, title: tab.name || S('other', 'Other'), live: true,
-			})),
-		}
-		let drag_ids = []
-		for (let tab of tabs)
-			drag_ids.push(tab.id+'.surface', tab.id+'.inputs')
-		row_form = {
-			fields: e.all_fields, tabs: tabs, layout: layout, drag_ids: drag_ids,
-			focused_id: null,
-		}
-		ui.focus_first(row_form_id)
-	}
-
-	function build_row_form_tab(dock_tab) {
-		let tab = row_form.tabs.find(tab => tab.id == dock_tab.id)
-		ui.stack(tab.id+'.surface', 1, 's', 's')
-			if (tab.fields.length == 1 && tab.fields[0].control == 'code_edit') {
-				let input = tab.sections[0].inputs[0]
-				let field = tab.fields[0]
-				let ri = e.focused_ri
-				let focus_id = input.id+'.focus_group'
-				ui.code_edit_update_value(input.id)
-				if (ui.focus_inside(focus_id) && ui.keydown('escape')) {
-					e.revert_cell(ri, field.fi)
-					ui.capture_keys()
-				}
-				let value = ui.interaction_value(input.id)
-				if (value !== undefined)
-					e.set_cell_val(ri, field.fi, value, {input: e})
-				ui.p(ui.sp4())
-				ui.v(1, ui.sp05(), 's', 's')
-					ui.h(0, ui.sp2(), 's', 'c')
-						ui.label(input.id, field.label, 1, 's', 'c')
-						ui.v(0, ui.sp05(), 'r', 'c')
-							let errors = e.cell_errors[field.fi]?.[ri] ?? empty_array
-							for (let result of errors) {
-								if (!result.failed)
-									continue
-								ui.small()
-								ui.color('error-text')
-								ui.text('', result.error, 0, 'r', 'c')
-							}
-						ui.end_v()
-					ui.end_h()
-					ui.focus_group(null, null, focus_id)
-						field.build_input(input.id, e.cell_input_val(ri, field.fi),
-							input, field.control, !e.can_change_val(ri, field.fi))
-					ui.end_focus_group()
-				ui.end_v()
-				ui.end_stack()
-				return
-			}
-			ui.sb_max_wh(ui.em(36), ui.em(30))
-			ui.p(ui.sp4())
-			ui.sb(tab.id+'.inputs', 1, 'auto', 'auto')
-				ui.min_w(ui.em(20))
-				ui.pv(ui.sp1()) // make room for input shadow
-				ui.v_aligned(0, ui.sp2(), 's', 't')
-					ui.h(0)
-						ui.min_w(ui.em(10))
-						ui.box()
-					ui.end_h()
-					for (let section of tab.sections) {
-						if (section.name || tab.sections.length > 1) {
-							ui.color('faint')
-							ui.xlarge()
-							ui.text('', section.name || S('other', 'Other'))
-						}
-						for (let input of section.inputs)
-							ui.nav_input(input.id, input, 1, 's')
-					}
-				ui.end_v_aligned()
-			ui.end_sb()
-		ui.end_stack()
-	}
-
-	function build_row_form(target_i) {
-		if (!row_form)
-			return
-		if (e.focused_ri == null || row_form.fields != e.all_fields) {
-			row_form = null
-			return
-		}
-
-		let tabs = row_form.tabs
-		let prev, next, copy, save, cancel
-		let title = e.label
-		if (e.name_field)
-			title += ' '+e.cell_text(e.focused_ri, e.name_field.fi)
-		else
-			for (let field of e.pk_fields)
-				title += ' '+e.cell_text(e.focused_ri, field.fi)
-		ui.toolbox(row_form_id, title, 'c', 'c', 0, 0, target_i, row_form.drag_ids)
-			let has_focus = ui.focus_inside(row_form_id)
-			if (has_focus)
-				row_form.focused_id = ui.focused_id
-			else if (row_form.focused_id && ui.click
-				&& row_form.drag_ids.includes(ui.captured_id))
-				ui.focus(row_form.focused_id)
-			if (has_focus) {
-				if (ui.keydown('alt arrowup')) {
-					prev = true
-					ui.capture_keys()
-				} else if (ui.keydown('alt arrowdown')) {
-					next = true
-					ui.capture_keys()
-				} else if (ui.keydown('ctrl shift insert')) {
-					copy = true
-					ui.capture_keys()
-				}
-			}
-			ui.focus_group(false)
-				ui.v(1, ui.sp2(), 's', 's')
-					if (tabs.length > 1)
-						ui.dock(row_form_id+'.dock', row_form.layout,
-							build_row_form_tab, {
-								can_add_remove_tabs: false,
-								can_change_layout: false,
-								save_layout: false,
-								strip_max_w: ui.em(60),
-							})
-					else if (tabs.length)
-						build_row_form_tab(tabs[0])
-					ui.ph(ui.sp2())
-					ui.pb(ui.sp2())
-					ui.h(0, ui.sp1(), 's')
-						prev = ui.button(row_form_id+'.prev',
-							'chevron-left', S('prev', 'Prev'),
-							null, null, null, null, false, 'Alt+Up') || prev
-						next = ui.button(row_form_id+'.next',
-							'chevron-right', S('next', 'Next'),
-							null, null, null, null, false, 'Alt+Down') || next
-						copy = ui.button(row_form_id+'.copy',
-							'copy-plus', S('copy', 'Copy'),
-							null, null, null, null,
-							!(e.can_add_rows && e.rowset_can_add_rows),
-							'Insert') || copy
-						ui.box(1)
-						ui.default_button(row_form_id+'.save')
-						ui.cancel_button(row_form_id+'.cancel')
-						save = ui.primary_button(row_form_id+'.save',
-							'device-floppy', S('save', 'Save'),
-							null, null, null, !e.rowset_name || !e.modified_n)
-						cancel = ui.button(row_form_id+'.cancel',
-							'x', S('cancel', 'Cancel'))
-					ui.end_h()
-				ui.end_v()
-			ui.end_focus_group()
-		ui.end_toolbox()
-
-		if (prev || next)
-			e.move_focus(true, true, prev ? -1 : 1, 0,
-				{input: e, must_move: true})
-
-		if (copy)
-			e.insert_rows([e.copy_row_vals(e.focused_ri)], e.focused_ri,
-				{input: e, focus_it: true})
-
-		if (save || cancel) {
-			if (save)
-				e.save()
-			else
-				e.revert_row(e.focused_ri)
-			row_form = null
-			ui.focus(id)
 		}
 	}
 
@@ -1821,20 +1813,12 @@ function init(id, e) {
 						? number_filter_help_lines : text_filter_help_lines)
 			let input_id = filter_box_id(field)
 			let filter_field = field.filter_field
-			let text_align
-			if (filter_field.control == 'input') {
-				text_align = 's'
-				if (filter_field.align == 'right')
-					text_align = 'sr'
-				else if (filter_field.align == 'center')
-					text_align = 'sc'
-			}
 			let focused = ui.focused(input_id)
 			let state = focused ? 'focused' : null
 			ui.bb(focused ? 'input' : 'bg0', state, 0, 'faint')
 			ui.ph(ui.em(0.5))
 			filter_field.build_input(input_id, field.filter,
-				{min_w: 0, min_h: cell_h, no_box: true, text_align},
+				{min_w: 0, min_h: cell_h, no_box: true},
 				filter_field.control)
 			if (ui.state_of(input_id, 'validation').failed && ui.focused(input_id)) {
 				ui.error_popup(input_id+'.error', cell_i)
@@ -2181,11 +2165,7 @@ function init(id, e) {
 				ui.focus_group(true, null, editor_id)
 				ui.p(pad_l, 0, pad_r, 0)
 				editor_opt.min_w = w - pad_l - pad_r
-				editor_opt.text_align = 's'
-				if (align == 'right')
-					editor_opt.text_align = 'sr'
-				else if (align == 'center')
-					editor_opt.text_align = 'sc'
+				editor_opt.text_align = align
 				editor_opt.open = want_dropdown_open
 				field.build_input(editor_id, input_val ?? null,
 					editor_opt, field.control)
@@ -2536,9 +2516,8 @@ function init(id, e) {
 
 	/// update ----------------------------------------------------------------
 
-	e.update = function() {
+	e.update = function(_, s) {
 
-		let s = ui.state(id)
 		s.picked = false
 		s.clicked_ri = null // row of the cell clicked this pass
 		s.interaction_value = undefined
@@ -2590,7 +2569,7 @@ function init(id, e) {
 
 		if (e.load_error || e.needs_reload) {
 			e.exit_edit()
-			row_form = null
+			e.row_form = null
 			want_menu = false
 			if (ui.menu_open(menu_id))
 				ui.set_menu_open(menu_id, false)
@@ -2908,8 +2887,8 @@ function init(id, e) {
 		// F2: enter edit mode, or toggle the dropdown of the edit in progress
 		if (keydown('f2')) {
 			if (shift && !ctrl) {
-				if (!e.is_picker && ri != null && e.can_change_row(ri))
-					open_row_form()
+				if (!e.is_picker)
+					ui.open_row_form(e, id)
 			} else if (is_edit_built())
 				ui.set_dropdown_open(editor_id, !ui.dropdown_open(editor_id))
 			else
@@ -3360,7 +3339,7 @@ function init(id, e) {
 
 		ui.end_stack()
 
-		build_row_form(grid_i)
+		ui.row_form(e, id, grid_i)
 
 		return value
 

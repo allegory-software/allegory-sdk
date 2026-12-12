@@ -9,9 +9,17 @@
 	The rowset gives card_h and build_card(nav, ri, focus_state). card_h and
 	col_w are in em. build_card builds the content of the card of row ri.
 	focus_state is the color state bitmask for drawing the focused card or a
-	selected card, or null for the other cards. The nav must be
-	created with start_expanded true. The user drags cards within a column and
-	between columns, and toggles a card's selection with ctrl+click.
+	selected card, or null for the other cards. The rowset must
+	have start_expanded true. The user drags cards within a column and
+	between columns, and toggles a card's selection with ctrl+click. With
+	shift+click the selection is expanded within the column. F2, Enter
+	or a double click opens the row form of the focused card. With shift+up/down
+	the selection is expanded. With Delete the marked selected cards are
+	unmarked, or if none is marked, the selected cards are marked for deletion,
+	shown with a diagonal line. With Insert a card is added before the focused
+	card and the row form is opened. With Escape a new card with no edits is removed. With Ctrl+Z the selected
+	cards are reverted. With Ctrl+A the focused card's column is selected, then
+	all cards. With Ctrl+S the nav is saved, and with Ctrl+R reloaded.
 
 	Without lists_nav, every group is a column. With lists_nav, the columns are
 	the selected rows of lists_nav, in its display order, each showing the group
@@ -46,14 +54,19 @@ function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
 	let select_state = a[i+FRAME_ARGS_I+7] // color state bitmask of a selected card
 	let ris = nav.visible_ris
 
-	// focus the pressed card, or with ctrl toggle its selection, and start
+	// focus the pressed card, or with ctrl toggle its selection, or with shift
+	// expand the selection to it within the focused card's column, and start
 	// dragging it.
 	if (cs?.drag && ui.captured_id == cards_id) {
 		let k = floor((ui.my0 - y) / card_h)
 		let sp = ui.sp() // the card's margin
 		cs.ri = ris[vri0 + k]
+		let focused_ri = nav.focused_ri
+		let in_focused_col = focused_ri != null
+			&& nav.parent_ri[focused_ri] == nav.parent_ri[cs.ri]
 		nav.focus_cell(cs.ri, nav.last_focused_fi,
-			ui.keypressed('ctrl') ? 'invert_row' : null)
+			ui.keypressed('ctrl') ? 'invert_row'
+			: ui.keypressed('shift') && in_focused_col ? 'expand' : null)
 		cs.k = k
 		cs.grab_x = ui.mx0 - (x + sp)
 		cs.grab_y = ui.my0 - y - k * card_h
@@ -93,6 +106,12 @@ function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
 		ui.stack('', 0, 's', 't', false, true, true)
 			nav.build_card(nav, ri, ri == nav.focused_ri ? focus_state
 				: nav.is_row_selected(ri) ? select_state : null)
+			// a card marked for deletion is crossed by a diagonal line.
+			if (nav.is_removed(ri)) {
+				let dpr = devicePixelRatio
+				let card_w = (w - 2 * ui.sp()) / dpr // polyline points are in css px
+				ui.polyline('', [0, card_h / dpr, card_w, 0], false, null, null, 'text')
+			}
 		ui.end_stack()
 	}
 	ui.end_stack()
@@ -176,6 +195,8 @@ function focus_card_by_key(id, nav, card_h, field, lists_nav) {
 	let vri = nav.visible_i[ri] + rows
 	if (vri >= nav.visible_n || nav.is_group_row(ris[vri])) // past the column
 		return null
+	// with shift+up/down, the selection is expanded within the column.
+	let select = rows && ui.keypressed('shift') ? 'expand' : null
 	let group_ri = nav.parent_ri[ri]
 	let group_vri = nav.visible_i[group_ri]
 	if (cols) {
@@ -216,7 +237,7 @@ function focus_card_by_key(id, nav, card_h, field, lists_nav) {
 		if (i < 0 || i >= seq_n)
 			return null
 	}
-	nav.focus_cell(ris[vri], nav.last_focused_fi)
+	nav.focus_cell(ris[vri], nav.last_focused_fi, select)
 	let key = nav.cell_val(group_ri, field.name)
 	ui.scroll_to_view_rect(id+'.'+key, 0, (vri - group_vri - 1) * card_h, 0, card_h)
 	return group_ri
@@ -272,7 +293,57 @@ ui.kanban = function(id, nav, col_w, lists_nav) {
 	let reveal_group_ri = ui.focused(id)
 		? focus_card_by_key(id, nav, card_h_px, field, lists_nav) : null
 
-	ui.sb(id, 0)
+	// F2 or Enter: open the row form of the focused card.
+	if (ui.focused(id) && (ui.keydown('f2') || ui.keydown('enter')))
+		ui.open_row_form(nav, id)
+
+	// double click on a card: open the row form of the card focused on the first click.
+	if (ui.dblclick && ui.hit_match(id+'.cards.') != null)
+		ui.open_row_form(nav, id)
+
+	// Delete: unmark the marked selected cards, or if none is marked, mark the
+	// selected cards for deletion.
+	if (ui.focused(id) && ui.keydown('delete') && !ui.keypressed('shift')
+		&& !nav.undelete_selected_rows({input: true})) {
+		let ris = [] // selected rows
+		nav.each_selected_row(ri => ris.push(ri))
+		nav.remove_rows(ris, 'delete', {input: true, refocus: true})
+	}
+
+	// Insert: add a card before the focused card and open the row form here.
+	if (ui.focused(id) && ui.keydown('insert')
+		&& nav.insert_rows([null], nav.focused_ri, {input: true, focus_it: true}).length
+		&& nav.row_form?.owner_id != id)
+		ui.open_row_form(nav, id)
+
+	if (ui.focused(id) && ui.keydown('ctrl s'))
+		nav.save()
+
+	if (ui.focused(id) && ui.keydown('ctrl r'))
+		nav.reload()
+
+	// Ctrl+Z: revert the selected cards.
+	if (ui.focused(id) && ui.keydown('ctrl z'))
+		nav.revert_selected_cells({input: true, refocus: true})
+
+	// Ctrl+A: select the focused card's column, or all cards if it is selected
+	// already.
+	if (ui.focused(id) && ui.keydown('ctrl a')) {
+		if (nav.are_siblings_selected())
+			nav.select_all_cells()
+		else
+			nav.select_sibling_cells()
+	}
+
+	// Escape: remove the focused card if it is new and has no edits. Escape
+	// belongs to the board, as in the grid, so no cancel button is clicked.
+	ui.capture_escape(id)
+	let focused_ri = nav.focused_ri
+	if (ui.focused(id) && ui.keydown('escape') && focused_ri != null
+		&& nav.is_new(focused_ri) && !nav.is_row_edited(focused_ri))
+		nav.remove_rows([focused_ri], 'delete', {input: true, refocus: true})
+
+	let board_i = ui.sb(id, 0)
 		ui.h(0, sp2)
 
 			if (lists_nav) {
@@ -378,6 +449,8 @@ ui.kanban = function(id, nav, col_w, lists_nav) {
 				col_cs.col_w, null, lists_nav, col_cs.list_ri)
 		ui.end_popup()
 	}
+
+	ui.row_form(nav, id, board_i)
 
 }
 

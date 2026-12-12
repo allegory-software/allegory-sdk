@@ -320,6 +320,7 @@ function action.en()
 	<script src="/house_model_editor.js"></script>
 	<script src="/house_plan_editor.js"></script>
 	<script src="/views_cpm.js"></script>
+	<script src="/views_pm.js"></script>
 	<script>
 {{{fonts}}}
 user = {{{user}}}

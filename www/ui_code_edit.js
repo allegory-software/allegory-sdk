@@ -250,6 +250,8 @@ ui.widget('code_edit_text', {
 		let focused     = a[i+17]
 		let vfinds      = a[i+18]
 		let find_landed = a[i+19]
+		let bg_color    = a[i+20]
+		let bg_color_state = a[i+21]
 
 		cx.save()
 
@@ -413,7 +415,7 @@ ui.widget('code_edit_text', {
 		}
 
 		// draw background.
-		cx.fillStyle = ui.color_css('bg0')
+		cx.fillStyle = ui.color_css(bg_color, bg_color_state)
 		cx.fillRect(vx, vy, vw, vh)
 
 		cx.restore()
@@ -455,6 +457,10 @@ function code_edit_view(id, opt, s) {
 	let char_w
 	let sidebar_digits_w
 	let sidebar_margin_l
+	let bg_color // text area background: 'bg0', or 'input' when boxed
+	let bg_color_state // 'focused', 'readonly' or both when boxed, or null
+	let text_pad_x // text area padding inside the scrolled content, 0 unboxed
+	let text_pad_y // text area padding inside the scrolled content, 0 unboxed
 	let last_vline1 = -1
 	let last_vline2 = -1 // visible line range
 	let vlines = [] // visible lines array: [vline1_s, ...]
@@ -515,8 +521,8 @@ function code_edit_view(id, opt, s) {
 
 	function cursor_rect(cursor) {
 		return [
-			cursor_col(cursor) * char_w,
-			cursor.line * line_h,
+			text_pad_x + cursor_col(cursor) * char_w,
+			text_pad_y + cursor.line * line_h,
 			caret_w, line_h
 		]
 	}
@@ -1256,8 +1262,11 @@ function code_edit_view(id, opt, s) {
 		if (find_text)
 			find_scan()
 
-		if (!reparse_all)
+		if (!reparse_all) {
 			value_changed = true
+			if (s.auto_save)
+				e.update_value()
+		}
 		changes.length = 0
 	}
 
@@ -1366,7 +1375,8 @@ function code_edit_view(id, opt, s) {
 			ui.code_edit_text(x, y, vx, vy, vw, vh,
 				line_h, font_size, font_descent, char_w,
 				vline1, vline2, vlines, tab_width, vcolors,
-				hit_line, cursor, ui.focused(id), vfinds, find_landed)
+				hit_line, cursor, ui.focused(id), vfinds, find_landed,
+				bg_color, bg_color_state)
 		ui.end_stack()
 	}
 
@@ -1412,10 +1422,9 @@ function code_edit_view(id, opt, s) {
 
 		if (ui.focused(id)) {
 
-			if (!s.readonly)
+			if (!s.readonly && s.tab_indents)
 				ui.capture_tab(id)
 			ui.capture_enter(id)
-			ui.capture_escape(id)
 
 			for (let [event, full_key, key, key_char, ctrl, alt, shift] of ui.key_events) {
 				if (event != 'down')
@@ -1508,10 +1517,10 @@ function code_edit_view(id, opt, s) {
 					replace_selection(newline)
 				} else if (key == 'backspace' || key == 'delete') {
 					delete_text(key == 'backspace' ? -1 : 1)
-				} else if (full_key == 'tab') {
+				} else if (full_key == 'tab' && s.tab_indents) {
 					undo_group = 'indent'
 					indent_selection()
-				} else if (full_key == 'shift tab') {
+				} else if (full_key == 'shift tab' && s.tab_indents) {
 					undo_group = 'indent'
 					outdent_selection()
 				} else if (full_key == 'ctrl c') { // cut, copy, paste
@@ -1608,9 +1617,17 @@ function code_edit_view(id, opt, s) {
 			}
 		}
 
+		// Escape is left to the cancel button when there's nothing to close or clear.
+		if (ui.focused(id) && (find_open || cursor.block || cursor_has_selection(cursor)))
+			ui.capture_escape(id)
+
 	}
 
-	e.render = function(lang) {
+	e.render = function(lang, no_box, state) {
+		bg_color = no_box ? 'bg0' : 'input'
+		bg_color_state = state
+		text_pad_x = no_box ? 0 : ui.em(ui.input_pad_x_em)
+		text_pad_y = no_box ? 0 : ui.em(ui.input_pad_y_em)
 		let parser1 = Object.hasOwn(Lezer.parsers, lang)
 			? Lezer.parsers[lang] : null
 		if (parser1 != parser) {
@@ -1644,20 +1661,23 @@ function code_edit_view(id, opt, s) {
 		ui.v(1, 0, 's', 's')
 			ui.h(1, ui.sp025())
 
-				ui.stack('', 0)
-					ui.bb('bg1')
-					ui.min_w(sidebar_w)
-					ui.scrollbox(id+'.sidebar_scrollbox', 0, 'hide', 'hide',
-						's', 's', null, null, null, id+'.text_scrollbox')
-						ui.min_wh(sidebar_w, text_h)
-						ui.frame(noop, on_sidebar_frame, 0)
-					ui.end_scrollbox()
-				ui.end_stack()
+				if (no_box) {
+					ui.stack('', 0)
+						ui.bb('bg1')
+						ui.min_w(sidebar_w)
+						ui.scrollbox(id+'.sidebar_scrollbox', 0, 'hide', 'hide',
+							's', 's', null, null, null, id+'.text_scrollbox')
+							ui.min_wh(sidebar_w, text_h)
+							ui.frame(noop, on_sidebar_frame, 0)
+						ui.end_scrollbox()
+					ui.end_stack()
+				}
 
 				ui.stack('', 1, 's', 's')
 
 					ui.scrollbox(id+'.text_scrollbox', 1, 'auto', 'scroll')
 						ui.min_wh(text_w, text_h)
+						ui.p(text_pad_x, text_pad_y)
 						ui.frame(noop, on_text_frame)
 					ui.end_scrollbox()
 
@@ -1748,6 +1768,8 @@ ui.code_edit = function(id, value, field, opt, readonly) {
 	let s = ui.state(id, code_edit_update)
 	let is_new = !s.view
 	s.view ??= code_edit_view(id, opt ?? empty, s)
+	if (is_new)
+		s.auto_save = opt?.auto_save ?? true // report the value on every edit
 	field ??= ui.input_field(id) ?? ui.create_field({maxlen: null})
 	let value0 = s.input_value
 	let field0 = s.field
@@ -1756,7 +1778,23 @@ ui.code_edit = function(id, value, field, opt, readonly) {
 	if (is_new || s.interaction_value === undefined
 			&& (value !== value0 || field != field0))
 		s.view.reset(value == null ? '' : field.to_input(value))
-	s.view.render(opt?.lang)
+	let no_box = opt?.no_box
+	s.tab_indents = opt?.tab_indents ?? !!no_box // tab indents, or moves focus
+	let state
+	if (!no_box) {
+		let focused = ui.focused(id)
+		state = s.readonly
+			? (focused ? 'readonly focused' : 'readonly')
+			: (focused ? 'focused' : null)
+		ui.stack('', 1, 's', 's')
+		ui.shadow('input')
+		ui.bg('input', state)
+	}
+	s.view.render(opt?.lang, no_box, state)
+	if (!no_box) {
+		ui.border(1, 'intense', state) // over the editor's backgrounds
+		ui.end_stack()
+	}
 	return ui.value(id)
 }
 

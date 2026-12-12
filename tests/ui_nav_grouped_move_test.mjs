@@ -184,8 +184,6 @@ try {
 					})
 					ui.state('statuses_grid').nav = master_nav
 					let nav = ui.nav('empty_groups', {
-						start_expanded: true,
-						keep_empty_groups: true,
 						param_bindings: {status: 'statuses_grid'},
 					})
 					nav.load({
@@ -198,8 +196,10 @@ try {
 						rows: [[1, 'A', 1], [2, 'A', 2], [3, 'B', 3], [4, 'X', 4],
 							[5, null, 5]],
 						params: {status: {for_cols: 'status'}},
+						group_by: 'status',
+						start_expanded: true,
+						keep_empty_groups: true,
 					})
-					nav.set_group_by('status')
 					let ri = id => nav.lookup('id', [id])
 					let mri = id => master_nav.lookup('id', [id])
 					let master_fi = master_nav.all_fields_map.id.fi
@@ -216,6 +216,10 @@ try {
 					master_nav.focus_cell(mri('D'), master_fi, 'expand')
 					nav.check_dependencies()
 					r.after_param_change = groups(nav, 'status')
+					let group_d = nav.group_ris.find(g => nav.cell_val(g, 'status') == 'D')
+					let [new_ri] = nav.insert_rows([[6]], group_d, {input: true})
+					r.inserted_status = nav.cell_input_val(new_ri, nav.all_fields_map.status.fi)
+					r.after_insert = groups(nav, 'status')
 					results.empty_groups = r
 				}
 				resolve(results)
@@ -266,6 +270,8 @@ try {
 		emptying: true,
 		after_emptying: [['B'], ['C', 3]],
 		after_param_change: [['C', 3], ['D']],
+		inserted_status: 'D',
+		after_insert: [['C', 3], ['D', 6]],
 	})
 	assert.deepEqual(errors, [])
 	console.log('Grouped moves: reorder, change of group, emptied group, '

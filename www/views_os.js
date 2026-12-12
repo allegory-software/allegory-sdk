@@ -85,7 +85,10 @@ ui.open_ports = function(id) {
 
 // file contents editor
 
-const code_edit_opt = {lang: null} // ui.code_edit() reads it during the call
+// ui.code_edit() reads it during the call
+const code_edit_opt = {lang: null, no_box: true}
+
+const auto_save_max_len = 1024 ** 2 // a larger file's text is taken on save only
 
 const file_editor_def = {
 	rowset_name: 'os_file',
@@ -95,6 +98,7 @@ const file_editor_def = {
 	empty_text: 'Select a file',
 	build: function(input_id, value, field, readonly, path) {
 		code_edit_opt.lang = path.match(/\.([^./]+)$/)?.[1].toLowerCase()
+		code_edit_opt.auto_save = (value?.length ?? 0) < auto_save_max_len
 		ui.code_edit(input_id, value, field, code_edit_opt, readonly)
 	},
 	update_value: ui.code_edit_update_value,

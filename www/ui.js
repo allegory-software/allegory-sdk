@@ -859,6 +859,7 @@ body {
 
 .ui-canvas {
 	position: absolute;
+	user-select: none; /* a selected canvas starts a native drag on press */
 }
 
 .ui-canvas:focus {
@@ -5308,10 +5309,15 @@ translate[CMD_POPUP] = function(a, i) {
 		y -= cdy
 		// publish the offset that fits, so that a widget that keeps its
 		// popup's offset keeps one that it can actually be placed at.
+		// also publish the offset from the target's top-left corner, for
+		// ui.toolbox() to anchor a toolbox there once the user moves it.
 		let id = a[i+POPUP_ID]
 		if (id) {
-			ui.state_of(id).ox = a[i+POPUP_OX+0] - cdx
-			ui.state_of(id).oy = a[i+POPUP_OX+1] - cdy
+			let s = ui.state_of(id)
+			s.ox = a[i+POPUP_OX+0] - cdx
+			s.oy = a[i+POPUP_OX+1] - cdy
+			s.tl_ox = x - tx1 - a[i+MX1+0]
+			s.tl_oy = y - ty1 - a[i+MX1+1]
 		}
 	}
 
@@ -9495,8 +9501,8 @@ ui.input_min_w_em = 10
 ui.input_max_w_em = 12
 ui.input_max_popup_w_em = 24
 
-let input_pad_x_em = 0.5
-let input_pad_y_em = 0.5
+ui.input_pad_x_em = 0.5
+ui.input_pad_y_em = 0.5
 
 ui.input = function(id, value, field, fr, align, valign, text_align, no_box,
 	readonly) {
@@ -9517,12 +9523,12 @@ ui.input = function(id, value, field, fr, align, valign, text_align, no_box,
 			| (focused ? STATE_FOCUSED : 0)
 		ui.shadow('input')
 		ui.bb('input', state, 1, 'intense', state)
-		ui.ph(ui.em(input_pad_x_em))
+		ui.ph(ui.em(ui.input_pad_x_em))
 		ui.color('text', state)
 	}
 	ui.text_w(text_w)
 	value = ui.text_editable(id, value, no_box ? fr : 1,
-		text_align ?? 's', 'c', null, field, readonly)
+		parse_text_align(text_align ?? 's', true), 'c', null, field, readonly)
 	if (!no_box)
 		ui.end_stack()
 	return value
@@ -9722,7 +9728,7 @@ ui.num_slider = function(id, value, field, fr, align, valign, readonly) {
 				}
 			ui.end_stack()
 		ui.end_h()
-		ui.ph(ui.em(input_pad_x_em))
+		ui.ph(ui.em(ui.input_pad_x_em))
 		ui.color('text', state)
 		ui.text_w(min_w)
 		if (show_input)
@@ -10598,7 +10604,7 @@ ui.dropdown = function(id, update, want_open, fr, align, valign, no_box,
 	if (!s.readonly)
 		ui.capture_enter(id)
 
-	let box_pad_x = no_box ? 0 : thin ? ui.sp() : ui.em(input_pad_x_em)
+	let box_pad_x = no_box ? 0 : thin ? ui.sp() : ui.em(ui.input_pad_x_em)
 	s.pad_l = px1 + box_pad_x
 	s.pad_r = px2 + box_pad_x
 	let pad_t = py1
@@ -10820,7 +10826,7 @@ ui.list_dropdown = function(
 					picker_opt.max_w = max_w ?? ui.em(ui.input_max_popup_w_em)
 					picker_opt.item_pad_l = s.pad_l
 					picker_opt.item_pad_r = s.pad_r
-					picker_opt.item_pad_y = ui.em(input_pad_y_em)
+					picker_opt.item_pad_y = ui.em(ui.input_pad_y_em)
 					picker_opt.build_item = opt?.build_item
 					picker_opt.build_value = opt?.build_value ?? field?.build_value
 					let build_list = field?.is_values ? ui.bare_list : ui.list
@@ -12424,7 +12430,8 @@ function build_input_row(id, value, opt, is_bound, fr, align, valign) {
 					ui.box()
 			}
 		} else {
-			ui.label(id, field?.label, 0, is_label_r_aligned ? 'r' : 'l', 'c')
+			ui.label(id, field?.label, 0, is_label_r_aligned ? 'r' : 'l',
+				control == 'code_edit' ? 't' : 'c')
 		}
 		ui.h(1, gap, 's', 's')
 	} else {
@@ -12650,7 +12657,8 @@ const text_mimes = { // {mime -> true}: text files besides text/*
 	'application/javascript': true,
 }
 
-const code_edit_opt = {lang: null} // ui.code_edit() reads it during the call
+// ui.code_edit() reads it during the call
+const code_edit_opt = {lang: null, no_box: true}
 
 const cursor_left  = 'url(cursors/cursor_left.svg) 16 16, w-resize'
 const cursor_right = 'url(cursors/cursor_right.svg) 16 16, e-resize'
@@ -14402,7 +14410,9 @@ ui.toolbox = function(
 	let ts = ui.state(tid)
 	if (hovers(id) && ui.click) {
 		ts.to_top = id
-		ui.tab_into(id)
+		// a click on an input inside already focused it: Tab goes on from there.
+		if (!ui.focus_inside(id))
+			ui.tab_into(id)
 	}
 	let drag_id = drag_ids ?? id+'.title'
 	if (isarray(drag_id))
@@ -14419,15 +14429,19 @@ ui.toolbox = function(
 	let saved = ui.saved_state[id]
 	let ox = s.ox ?? (saved?.ox != null ? saved.ox * dpr :  align_start ? x0 : -x0)
 	let oy = s.oy ?? (saved?.oy != null ? saved.oy * dpr : valign_start ? y0 : -y0)
-	if (cs?.drag) { cs.ox0 = ox; cs.oy0 = oy }
+	// once the user moves it, the toolbox is anchored to the target's top-left
+	// corner, so that it keeps its top-left corner when its size changes. The
+	// offset is saved only on a drop.
+	let is_moved = cs?.dragging || saved?.ox != null
+	if (cs?.drag) { cs.ox0 = s.tl_ox; cs.oy0 = s.tl_oy }
 	if (cs?.dragging) { ox = cs.ox0 + cs.dx; oy = cs.oy0 + cs.dy }
 	if (cs?.drop) {
 		ui.save_state(id, 'ox', ox / dpr)
 		ui.save_state(id, 'oy', oy / dpr)
 	}
-	let side = valign_center ? 'ic' : valign_start ? 'it' : 'ib'
+	let side = is_moved ? 'it' : valign_center ? 'ic' : valign_start ? 'it' : 'ib'
 	let i = ui.popup(id, 'toolbox', target_i ?? 'screen',
-		side, align, 'constrain solid', null,
+		side, is_moved ? '[' : align, 'constrain solid', null,
 		ox, oy
 	)
 		ts.popups.set(id, i)
