@@ -466,6 +466,7 @@ local function try_restic(repo, args, dir)
 		AWS_ACCESS_KEY_ID = repo_config'key_id',
 		AWS_SECRET_ACCESS_KEY = repo_config'key',
 	})
+	insert(args, 2, '--cache-dir='..varpath'restic-cache')
 	local stdout, stderr, code = try_wait_exec(args, proc_env, dir)
 	if not stdout then return nil, stderr end
 	if code ~= 0 then return nil, _('restic failed (%s): %s', code, stderr) end
