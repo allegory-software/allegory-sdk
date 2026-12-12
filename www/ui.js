@@ -1052,7 +1052,7 @@ MOUSE HIT STATE
 
 HIT CONTROL
 
-	ui.nohit           ()    exclude last command from hit-testing
+	ui.nohit           (i=ct_i)  exclude command i (or the current container) from hit-testing
 
 CURSOR
 

@@ -3,6 +3,9 @@
 
 const ui = window.ui
 
+let tags_opt = {fg: 'faint', align: 'l', fr: 1}
+let user_opt = {fg: 'text' , align: 'r', full_width: true}
+
 ui.rowset_attrs.table_task = {
 	group_by: 'task_list',
 	keep_empty_groups: true,
@@ -14,8 +17,21 @@ ui.rowset_attrs.table_task = {
 			ui.bb(focus_state ? 'item' : 'bg2', focus_state, 1, 'light', null,
 				ui.sp075())
 			ui.p(ui.sp2())
-			let title = nav.cell_input_val(ri, nav.all_fields_map.title.fi)
-			ui.text('', title, 0, 'l', 'c')
+			ui.v(1, ui.sp())
+				let title = nav.cell_input_val(ri, nav.all_fields_map.title.fi)
+				ui.text('', title, 0, 'l', 'c')
+
+				let note = nav.cell_input_val(ri, nav.all_fields_map.note.fi)
+				ui.color('label')
+				ui.min_h(0)
+				ui.text_wrapped(nav.id+'.note.'+ri, note, 1, 'l', 't')
+				ui.nohit(ui.last_i())
+
+				ui.h(0, ui.sp2())
+					nav.build_cell_val(ri, nav.all_fields_map.tags.fi, tags_opt)
+					nav.build_cell_val(ri, nav.all_fields_map.assigned_to.fi, user_opt)
+				ui.end_h()
+			ui.end_v()
 		ui.end_stack()
 	},
 }

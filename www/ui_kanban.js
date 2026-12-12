@@ -148,16 +148,17 @@ function build_column(id, nav, vri, card_h, col_w, cs, lists_nav, list_ri) {
 	ui.v(0)
 		if (lists_nav) // for finding the drop target of a dragged column.
 			ui.measure(id+'.col.'+key)
-		ui.bb('bg1')
+		ui.bb('bg1', null, 1, 'light', null, ui.sp05())
 		ui.p(sp2)
 		// on a lists board, a press on the header captures it.
 		ui.stack(lists_nav ? id+'.header.'+key : '', 0)
 			ui.h(0)
-				if (lists_nav)
-					ui.text('', lists_nav.cell_val(list_ri, lists_nav.name_field.name),
-						0, 'l', 'c')
-				else
+				if (lists_nav) {
+					let v = lists_nav.cell_val(list_ri, lists_nav.name_field.name)
+					ui.text('', v, 0, 'l', 'c')
+				} else {
 					nav.build_group_label(group_ri, 0, build_opt)
+				}
 			ui.end_h()
 		ui.end_stack()
 		ui.sb(id+'.'+key, 1, 'hide', 'auto-hover')
@@ -344,6 +345,7 @@ ui.kanban = function(id, nav, col_w, lists_nav) {
 		nav.remove_rows([focused_ri], 'delete', {input: true, refocus: true})
 
 	let board_i = ui.sb(id, 0)
+		ui.m(ui.sp1())
 		ui.h(0, sp2)
 
 			if (lists_nav) {

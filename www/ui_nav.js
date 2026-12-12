@@ -4428,7 +4428,12 @@ ui.nav = function(id, opt) {
 
 	// -> the text the grid shows for the cell.
 	e.cell_text = function(ri, fi) {
-		return e.build_val(ri, e.all_fields[fi], e.cell_input_val(ri, fi)) ?? ''
+		return e.build_cell_val(ri, fi) ?? ''
+	}
+
+	// opt: see field.build(). Without opt, return the text.
+	e.build_cell_val = function(ri, fi, opt) {
+		return e.build_val(ri, e.all_fields[fi], e.cell_input_val(ri, fi), opt)
 	}
 
 	/// cell lookup display val -----------------------------------------------
@@ -4471,7 +4476,7 @@ ui.nav = function(id, opt) {
 		let ln_ri = e.lookup_val(ri, nf, nv)              ; if (ln_ri == null) return
 		let dcol = field.null_display_col ?? field.name
 		let df = ln.all_fields_map[dcol]                  ; if (!df) return
-		return ln.build_val(ln_ri, df, ln.cell_input_val(ln_ri, df.fi), opt)
+		return ln.build_cell_val(ln_ri, df.fi, opt)
 	}
 
 	// a lookup cell builds the display field's value, so the column aligns
@@ -4540,8 +4545,7 @@ ui.nav = function(id, opt) {
 			if (df) {
 				let ln = field.lookup_nav
 				// we don't have recursive lookups, but reusing build_val is simpler.
-				return ln.build_val(ln_ri, df,
-					ln.cell_input_val(ln_ri, df.fi), opt)
+				return ln.build_cell_val(ln_ri, df.fi, opt)
 			}
 		}
 

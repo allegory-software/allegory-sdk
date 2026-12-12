@@ -1230,7 +1230,7 @@ enm.build_value = enum_list.build_value = function(
 enm.build_icons = enum_list.build_icons = function(v, opt) {
 	if (!opt)
 		return this.to_text(v)
-	build_enum_value(this, v, 0, 's', 'c',
+	build_enum_value(this, v, opt.fr ?? 0, 's', 'c',
 		opt.full_width ? null : 0, opt.fg)
 	return true
 }
@@ -1437,14 +1437,14 @@ field_types.private_key = {w: 10, icon: 'key'}
 
 //// CELL BUILDERS ------------------------------------------------------------
 
-// opt: {fg:, align:, full_width:, readonly:}. Without opt, return the text
+// opt: {fg:, align:, full_width:, readonly:, fr:}. Without opt, return the text
 // instead of building it.
 
 all_field_types.build_text = function(s, opt) {
 	if (!opt)
 		return s
 	ui.color(opt.fg)
-	ui.text('', s, 0, opt.align, 'c', opt.full_width ? null : 0)
+	ui.text('', s, opt.fr ?? 0, opt.align, 'c', opt.full_width ? null : 0)
 	return true
 }
 
@@ -1476,14 +1476,14 @@ bool.build = function(v, opt) {
 			: (v ? 'check' : null))
 	if (icon) {
 		ui.color(this.icon && !v ? 'faint' : opt.fg)
-		ui.icon('', icon, 0, opt.align, 'c')
+		ui.icon('', icon, opt.fr ?? 0, opt.align, 'c')
 	}
 }
 
 color.build = function(v, opt) {
 	if (!opt)
 		return v
-	ui.stack('', 0, 's', 's')
+	ui.stack('', opt.fr ?? 0, 's', 's')
 		ui.m(ui.em(ui.color_swatch_margin_em))
 		ui.min_w(ui.em(1))
 		ui.stack('', 1, 's', 's')
@@ -1495,7 +1495,7 @@ color.build = function(v, opt) {
 file.build = function(v, opt) {
 	if (!opt)
 		return this.to_text(v)
-	ui.h(0, ui.sp05())
+	ui.h(opt.fr ?? 0, ui.sp05())
 		ui.color(opt.fg)
 		ui.icon('', 'file', 0, opt.align, 'c')
 		this.build_text(this.to_text(v), opt)
@@ -1515,7 +1515,7 @@ percent.build = function(p, opt) {
 	if (!opt)
 		return s
 	let f = clamp(p / this.scale / 100, 0, 1)
-	ui.stack('', 0, 's', 'c')
+	ui.stack('', opt.fr ?? 0, 's', 'c')
 		ui.h(0, 0, 's', 's')
 			ui.stack('', f, 's', 's')
 				ui.bb('bg3')
@@ -1532,7 +1532,7 @@ icon.build = function(v, opt) {
 	if (!opt)
 		return this.to_text(v)
 	ui.color(opt.fg)
-	ui.icon('', v, 0, opt.align, 'c')
+	ui.icon('', v, opt.fr ?? 0, opt.align, 'c')
 }
 
 // place vals are {place_id:, description:} or a plain description string.
@@ -1542,7 +1542,7 @@ place.build = function(v, opt) {
 	if (!opt)
 		return descr
 	ui.color(place_id ? 'text' : 'label')
-	ui.h(0, ui.sp05())
+	ui.h(opt.fr ?? 0, ui.sp05())
 		ui.color(opt.fg)
 		ui.icon('', 'map-pin', 0, opt.align, 'c')
 		this.build_text(descr, opt)
