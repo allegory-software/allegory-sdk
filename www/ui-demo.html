@@ -671,10 +671,10 @@ let kanban_nav = ui.nav('kanban_nav', {
 	group_by: 'status_id',
 	start_expanded: true,
 })
-function build_kanban_card(ri) {
+function build_kanban_card(ri, focus_state) {
 	ui.m(0, 0, 0, ui.sp1())
 	ui.stack('', 1)
-		ui.bb('bg2', null, 1, 'light', null, ui.sp075())
+		ui.bb(focus_state ? 'item' : 'bg2', focus_state, 1, 'light', null, ui.sp075())
 		ui.p(ui.sp2())
 		ui.text('', kanban_nav.cell_val(ri, 'title'), 0, 'l', 'c')
 	ui.end_stack()
@@ -734,10 +734,10 @@ let kanban_cards_nav = ui.nav('kanban_cards_nav', {
 	start_expanded: true,
 	param_bindings: {list_id: 'kanban_lists_grid'},
 })
-function build_kanban_lists_card(ri) {
+function build_kanban_lists_card(ri, focus_state) {
 	ui.m(0, 0, 0, ui.sp1())
 	ui.stack('', 1)
-		ui.bb('bg2', null, 1, 'light', null, ui.sp075())
+		ui.bb(focus_state ? 'item' : 'bg2', focus_state, 1, 'light', null, ui.sp075())
 		ui.p(ui.sp2())
 		ui.text('', kanban_cards_nav.cell_val(ri, 'title'), 0, 'l', 'c')
 	ui.end_stack()

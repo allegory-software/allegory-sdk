@@ -6,9 +6,11 @@
 
 	ui.kanban(id, nav, card_h, build_card, col_w=20, [lists_nav])
 
-	card_h and col_w are in em. build_card(ri) builds the content of the card of
-	row ri. The nav must be created with start_expanded true. The user drags
-	cards within a column and between columns.
+	card_h and col_w are in em. build_card(ri, focus_state) builds the content of
+	the card of row ri. focus_state is the color state for drawing the focused
+	card, or null for the other cards. The nav must be created with
+	start_expanded true. The user drags cards within a column and between
+	columns.
 
 	Without lists_nav, every group is a column. With lists_nav, the columns are
 	the selected rows of lists_nav, in its display order, each showing the group
@@ -40,12 +42,14 @@ function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
 	let build_card = a[i+FRAME_ARGS_I+4]
 	let cards_id   = a[i+FRAME_ARGS_I+5]
 	let cs         = a[i+FRAME_ARGS_I+6] // capture state of a dragged card
+	let focus_state = a[i+FRAME_ARGS_I+7] // color state of the focused card
 	let ris = nav.visible_ris
 
-	// start dragging the pressed card.
+	// focus the pressed card and start dragging it.
 	if (cs?.drag && ui.captured_id == cards_id) {
 		let k = floor((ui.my0 - y) / card_h)
 		cs.ri = ris[vri0 + k]
+		nav.focus_cell(cs.ri, nav.last_focused_fi)
 		cs.k = k
 		cs.grab_x = ui.mx0 - x
 		cs.grab_y = ui.my0 - y - k * card_h
@@ -81,11 +85,22 @@ function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
 		ui.mh(ui.sp())
 		ui.mt(k * card_h)
 		ui.min_h(card_h)
+		let ri = ris[vri0 + j]
 		ui.stack('', 0, 's', 't', false, true, true)
-			build_card(ris[vri0 + j])
+			build_card(ri, ri == nav.focused_ri ? focus_state : null)
 		ui.end_stack()
 	}
 	ui.end_stack()
+}
+
+// -> visible index of the next group row after vri, or visible_n.
+function next_group_vri(nav, vri) {
+	let ris = nav.visible_ris
+	let n = nav.visible_n
+	vri++
+	while (vri < n && !nav.is_group_row(ris[vri]))
+		vri++
+	return vri
 }
 
 // build the column of the group row at vri: a header and a scrollbox with the
@@ -95,16 +110,15 @@ function on_cards_frame(a, i, x, y, w, h, vx, vy, vw, vh) {
 function build_column(id, nav, vri, card_h, col_w, build_card, cs,
 	lists_nav, list_ri
 ) {
-	let ris = nav.visible_ris
-	let n = nav.visible_n
-	let group_ri = ris[vri]
-	let end_vri = vri + 1 // visible index of the next group row
-	while (end_vri < n && !nav.is_group_row(ris[end_vri]))
-		end_vri++
+	let group_ri = nav.visible_ris[vri]
+	let end_vri = next_group_vri(nav, vri)
 
 	let key = nav.cell_val(group_ri, nav.group_cols[0].field.name)
 	let card_n = end_vri - vri - 1
 	let sp2 = ui.sp2()
+	let focus_state = ui.focused(id)
+		? 'item-focused item-selected focused'
+		: 'item-focused item-selected'
 	ui.min_w(col_w)
 	ui.v(0)
 		if (lists_nav) // for finding the drop target of a dragged column.
@@ -126,7 +140,7 @@ function build_column(id, nav, vri, card_h, col_w, build_card, cs,
 			ui.min_h((cs?.moved ? card_n + 1 : card_n) * card_h)
 			ui.frame(noop, on_cards_frame, 1, 's', 't',
 				nav, vri + 1, card_n, card_h, build_card,
-				id+'.cards.'+key, cs)
+				id+'.cards.'+key, cs, focus_state)
 		ui.end_sb()
 	ui.end_v()
 	return end_vri
@@ -142,9 +156,72 @@ function list_group_ri(lists_nav, list_ri, pk_name) {
 	return group_ri_by_key.get(lists_nav.cell_val(list_ri, pk_name)) ?? null
 }
 
+// focus the card up or down from the focused card in its column, or the card
+// at the same height on screen in the next column left or right that has
+// cards, and scroll it into view in its column.
+// -> the group row of the focused card's column, or null if no key moved it.
+function focus_card_by_key(id, nav, card_h, field, lists_nav) {
+	let rows = ui.keydown('arrowup') && -1 || ui.keydown('arrowdown') && 1
+	let cols = ui.keydown('arrowleft') && -1 || ui.keydown('arrowright') && 1
+	let ri = nav.focused_ri
+	if (!(rows || cols) || ri == null || nav.is_group_row(ri))
+		return null
+	let ris = nav.visible_ris
+	let vri = nav.visible_i[ri] + rows
+	if (vri >= nav.visible_n || nav.is_group_row(ris[vri])) // past the column
+		return null
+	let group_ri = nav.parent_ri[ri]
+	let group_vri = nav.visible_i[group_ri]
+	if (cols) {
+		let key = nav.cell_val(group_ri, field.name)
+		let sy = ui.state_of(id+'.'+key, 'scroll_y') ?? 0
+		let y = (vri - group_vri - 1) * card_h - sy + card_h / 2 // card's middle
+
+		// the board's columns in order: the group rows in visible_ris, or the
+		// lists nav's visible rows that have a group.
+		let pk_name = lists_nav?.pk_fields[0].name
+		let seq_ris = lists_nav ? lists_nav.visible_ris : ris
+		let seq_n = lists_nav ? lists_nav.visible_n : nav.visible_n
+		let i = group_vri
+		if (lists_nav) {
+			i = 0
+			while (i < seq_n && list_group_ri(lists_nav, seq_ris[i], pk_name) != group_ri)
+				i++
+			if (i == seq_n) // the card's list is not shown
+				return null
+		}
+		for (i += cols; i >= 0 && i < seq_n; i += cols) {
+			let seq_ri = seq_ris[i]
+			let group_ri1 = lists_nav ? list_group_ri(lists_nav, seq_ri, pk_name)
+				: nav.is_group_row(seq_ri) ? seq_ri : null
+			if (group_ri1 == null)
+				continue
+			let group_vri1 = nav.visible_i[group_ri1]
+			let card_n = next_group_vri(nav, group_vri1) - group_vri1 - 1
+			if (!card_n)
+				continue
+			let key1 = nav.cell_val(group_ri1, field.name)
+			let sy1 = ui.state_of(id+'.'+key1, 'scroll_y') ?? 0
+			group_ri = group_ri1
+			group_vri = group_vri1
+			vri = group_vri1 + 1 + clamp(floor((y + sy1) / card_h), 0, card_n - 1)
+			break
+		}
+		if (i < 0 || i >= seq_n)
+			return null
+	}
+	nav.focus_cell(ris[vri], nav.last_focused_fi)
+	let key = nav.cell_val(group_ri, field.name)
+	ui.scroll_to_view_rect(id+'.'+key, 0, (vri - group_vri - 1) * card_h, 0, card_h)
+	return group_ri
+}
+
 ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 
 	nav.check_dependencies()
+
+	// one focusable for the board; the focused card is the nav's focused row.
+	ui.focusable(id)
 
 	if (!nav.ready || !nav.is_grouped) {
 		ui.stack('', 1)
@@ -179,6 +256,16 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 		col_cs = null
 	}
 
+	if (lists_nav) {
+		group_ri_by_key.clear()
+		for (let group_ri of nav.group_ris)
+			group_ri_by_key.set(nav.cell_val(group_ri, field.name), group_ri)
+	}
+
+	// the column of a card focused by key is scrolled into view when built.
+	let reveal_group_ri = ui.focused(id)
+		? focus_card_by_key(id, nav, card_h_px, field, lists_nav) : null
+
 	ui.sb(id, 0)
 		ui.h(0, sp2)
 
@@ -187,9 +274,6 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 				// a column for each selected list that has a group, in the lists
 				// nav's display order. A list selected while the cards reload, or
 				// a new list, has no group yet.
-				group_ri_by_key.clear()
-				for (let group_ri of nav.group_ris)
-					group_ri_by_key.set(nav.cell_val(group_ri, field.name), group_ri)
 				let pk_name = lists_nav.pk_fields[0].name
 				let list_n = lists_nav.visible_n
 				let list_ris = lists_nav.visible_ris
@@ -233,6 +317,8 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 						col_x += w + sp2
 					}
 
+					if (group_ri == reveal_group_ri)
+						ui.scroll_to_view_next_box()
 					build_column(id, nav, nav.visible_i[group_ri], card_h_px,
 						col_w_px, build_card, cs, lists_nav, list_ri)
 					col_k++
@@ -251,9 +337,12 @@ ui.kanban = function(id, nav, card_h, build_card, col_w, lists_nav) {
 
 				// a column for each group row in visible_ris.
 				let vri = 0
-				while (vri < n)
+				while (vri < n) {
+					if (nav.visible_ris[vri] == reveal_group_ri)
+						ui.scroll_to_view_next_box()
 					vri = build_column(id, nav, vri, card_h_px, col_w_px,
 						build_card, cs)
+				}
 
 			}
 			ui.box()

@@ -301,7 +301,8 @@ UNSET CELL
 	- a cell in a new row with no value and no client_default at insert is unset;
 	  cell_input_val is undefined and save omits it.
 	- validate row checks it unless the field has a server default.
-	- an edit, including null, gives it a value; revert cell makes it unset again.
+	- an edit gives it a value, null only when the field has a server default;
+	  revert cell makes it unset again.
 
 REVERT ROW
 	- drop a new row; otherwise revert each edited cell.
@@ -977,7 +978,7 @@ ui.nav = function(id, opt) {
 	// sorting, filtering, tree view and grouping
 	e.order_by = null // sort columns, sort function, or null
 	e.filter ??= null // filter function, or null
-	e.is_filtered = false // row_filter is set: the nav filters rows itself
+	e.is_filtered = false // row_filter has tests other than params
 	let row_filter = null // fn(ri) combining all filters, or null
 	e.can_be_tree = null
 	e.is_tree = null
@@ -1300,6 +1301,7 @@ ui.nav = function(id, opt) {
 	//   'expand' : select from sel_anchor_ri/fi or focused_ri/fi to ri,fi.
 	//   'invert' : toggle ri,fi only.
 	//   'all'    : select all cells.
+	//   'siblings': select the visible siblings of ri, whole rows.
 	//   'deselect_hidden': deselect hidden rows only.
 	// 'expand' and 'invert' behave as null when can_select_multiple = false.
 	function set_focus(ri, fi, select) {
@@ -1327,6 +1329,30 @@ ui.nav = function(id, opt) {
 					e.visible_fields[e.visible_fields.length - 1].fi)
 			else
 				set_rect(null, null, null, null)
+		} else if (select == 'siblings') {
+			clear_sel()
+			set_rect(null, null, null, null)
+			if (ri != null) {
+				// a whole row: all fields, or all visible focusable fields.
+				let col_mask = all_fields_mask
+				if (e.cell_select_mode) {
+					col_mask = new Uint32Array(e.mask_word_n)
+					for (let field of e.visible_fields)
+						if (is_rect_field(field))
+							col_mask[field.fi >>> 5] |= 1 << (field.fi & 31)
+				}
+				let p = e.parent_ri[ri]
+				let word_n = e.mask_word_n
+				for (let i = 0; i < e.visible_n; i++) {
+					let ri1 = e.visible_ris[i]
+					if (e.parent_ri[ri1] != p || has_row_option(ri1, e.no_focus_field))
+						continue
+					let word_i = ri1 * word_n // first word of the row
+					for (let w = 0; w < word_n; w++)
+						e.sel_mask[word_i + w] |= col_mask[w]
+				}
+				has_sel_bits = true
+			}
 		} else if (select == 'expand') {
 			let has_focused_target = e.focused_ri != null
 				&& (e.focused_fi != null || !e.cell_select_mode)
@@ -1400,9 +1426,11 @@ ui.nav = function(id, opt) {
 	}
 
 	// Use the selection modes of set_focus(). End the edit before focusing
-	// another cell or selecting 'all'.
+	// another cell or selecting 'all' or 'siblings'.
 	e.focus_cell = function(ri, fi, select) {
-		if (ri != e.focused_ri || fi != e.focused_fi || select == 'all')
+		if (ri != e.focused_ri || fi != e.focused_fi
+			|| select == 'all' || select == 'siblings'
+		)
 			e.exit_edit()
 		set_focus(ri, fi, select)
 	}
@@ -1676,6 +1704,34 @@ ui.nav = function(id, opt) {
 	// Select all cells without changing focus.
 	e.select_all_cells = function() {
 		e.focus_cell(e.focused_ri, e.focused_fi, 'all')
+	}
+
+	// Select the visible siblings of the focused row, whole rows, without
+	// changing focus.
+	e.select_sibling_cells = function() {
+		e.focus_cell(e.focused_ri, e.focused_fi, 'siblings')
+	}
+
+	// -> true if every visible sibling of the focused row is selected whole,
+	// or if no row is focused.
+	e.are_siblings_selected = function() {
+		let ri = e.focused_ri
+		if (ri == null)
+			return true
+		let p = e.parent_ri[ri]
+		for (let i = 0; i < e.visible_n; i++) {
+			let ri1 = e.visible_ris[i]
+			if (e.parent_ri[ri1] != p || has_row_option(ri1, e.no_focus_field))
+				continue
+			if (e.cell_select_mode) {
+				for (let field of e.visible_fields)
+					if (is_rect_field(field) && !e.is_cell_selected(ri1, field.fi))
+						return false
+			} else if (!e.is_row_selected(ri1)) {
+				return false
+			}
+		}
+		return true
 	}
 
 	/// editing state ---------------------------------------------------------
@@ -2519,6 +2575,7 @@ ui.nav = function(id, opt) {
 		let tests = [] // [fn(ri) -> passes, ...]
 		if (e.filter)
 			tests.push(e.filter)
+		let param_test_n = 0 // tests from params
 		for (let name in param_vals) {
 			if (is_server_rowset && !e.params[name]?.client_filter)
 				continue
@@ -2528,6 +2585,7 @@ ui.nav = function(id, opt) {
 				.map(col => e.all_fields_map[col].fi)
 			tests.push(ri => has_tuple(vals, fis.length,
 				j => col_val(ri, fis[j])))
+			param_test_n++
 		}
 		for (let field of e.all_fields) {
 			if (field.filter) {
@@ -2547,7 +2605,8 @@ ui.nav = function(id, opt) {
 			if (field.exclude_vals)
 				tests.push(ri => !field.exclude_vals.has(col_val(ri, field.fi)))
 		}
-		e.is_filtered = tests.length > 0
+		// params scope the rows, as on the server, so they don't count as a filter.
+		e.is_filtered = tests.length > param_test_n
 		let n = tests.length
 		row_filter = n == 0 ? null : n == 1 ? tests[0] : function(ri) {
 			for (let i = 0; i < n; i++)
@@ -3597,9 +3656,11 @@ ui.nav = function(id, opt) {
 	// set cell's edited value; clear the edit if v equals server value (revert).
 	function set_input_val(ri, fi, v) {
 		let was_modified = is_row_modified(ri)
-		// for an unset cell, clear the edit only for undefined.
-		// treat null as an input value.
-		if (cell_bit(e.unset_mask, ri, fi) ? v === undefined
+		// for an unset cell, clear the edit for undefined, and for null when the
+		// field has no server default: saving null or omitting the cell then
+		// gives the same result.
+		if (cell_bit(e.unset_mask, ri, fi)
+			? v === undefined || v === null && !e.all_fields[fi].has_server_default
 			: v === col_val(ri, fi)
 		) {
 			set_cell_bit(e.modified_mask, ri, fi, false)

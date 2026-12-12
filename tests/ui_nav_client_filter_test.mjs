@@ -21,7 +21,7 @@ const rowset = {
 	params: {
 		parent: {
 			for_cols: 'parent_a parent_b', lookup_cols: 'a b',
-			lookup_rowset_name: 'master', client_filter: true,
+			lookup_rowset_name: 'master', domain: 'master', client_filter: true,
 		},
 		scope: {},
 	},
@@ -95,7 +95,7 @@ try {
 				{name: 'a', type: 'number', not_null: true},
 				{name: 'b', type: 'number', not_null: true},
 			],
-			pk: 'a b', rows: [[1, 10], [1, 20], [2, 10]],
+			pk: 'a b', domains: {'a b': 'master'}, rows: [[1, 10], [1, 20], [2, 10]],
 		}
 		probe.ids = function() {
 			let nav = probe.detail
@@ -208,7 +208,7 @@ try {
 	assert.deepEqual(await page.evaluate(() => probe.ids()), [2, 5])
 	assert.deepEqual(requests.at(-1).params, {scope: ['x']})
 	await page.evaluate(rs => {
-		rs.params.parent.lookup_rowset_name = 'absent'
+		rs.params.parent.domain = 'absent'
 		probe.detail.reload_rowset(rs)
 		ui.animate()
 	}, {...rowset, rows})

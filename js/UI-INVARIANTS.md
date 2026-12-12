@@ -344,7 +344,8 @@ NAV
 
 Order. The nav uses custom order (pos_col) only while no sort and no filter
 are set. With a sort or a filter it uses sorted order, where hidden rows are
-fine.
+fine. A param filter is not a filter here: it scopes the rows, as a server
+param does.
 
 While grouped, the nav moves data rows only into groups of the last level.
 When a row changes group, the target group's keys are written into the

@@ -452,14 +452,14 @@ function init(id, e) {
 	}
 
 	// -> true if the row has an editable visible cell and every editable
-	// visible cell is selected and null.
-	function is_empty_selected_row(ri) {
+	// visible cell is null.
+	function is_empty_row(ri) {
 		let has_editable = false
 		for (let field of e.visible_fields) {
 			let fi = field.fi
 			if (!e.can_change_val(ri, fi))
 				continue
-			if (!e.is_cell_selected(ri, fi) || e.cell_input_val(ri, fi) != null)
+			if (e.cell_input_val(ri, fi) != null)
 				return false
 			has_editable = true
 		}
@@ -630,6 +630,8 @@ function init(id, e) {
 			items.push(
 				{id: 'select_all', label: 'Select all', icon: 'select-all',
 					disabled: !e.visible_n},
+				{id: 'select_all_siblings', label: 'Select all siblings',
+					icon: 'layers-selected', disabled: ri == null},
 				{id: 'revert_selected', label: 'Revert selected cells',
 					icon: 'arrow-back-up',
 					disabled: !can_revert && !has_removed && !has_blank_new},
@@ -772,6 +774,9 @@ function init(id, e) {
 				break
 			case 'select_all':
 				e.select_all_cells()
+				break
+			case 'select_all_siblings':
+				e.select_sibling_cells()
 				break
 			case 'revert_selected':
 				e.revert_selected_cells({input: e, refocus: true})
@@ -2073,7 +2078,8 @@ function init(id, e) {
 		CS.input_val = input_val
 		CS.bg = bg
 		CS.bgs = bgs
-		CS.dot_state = cell_invalid ? 'item-error'
+		CS.dot_state = field.is_group_field ? null // holds no row data
+			: cell_invalid ? 'item-error'
 			: is_new ? (modified ? 'new modified' : 'new')
 			: modified ? 'modified' : null
 		CS.fg = fg
@@ -2982,9 +2988,9 @@ function init(id, e) {
 						return false
 				} else {
 					// rows emptied by this press are removed on the next press.
-					let empty_ris = [] // fully selected rows with no values
+					let empty_ris = [] // selected rows with no values
 					e.each_selected_row(ri => {
-						if (is_empty_selected_row(ri))
+						if (is_empty_row(ri))
 							empty_ris.push(ri)
 					})
 					e.set_null_selected_cells({input: e})
@@ -3004,8 +3010,13 @@ function init(id, e) {
 			return false
 		}
 
+		// Ctrl+A: select the focused row's siblings, or all cells if they are
+		// selected already.
 		if (!e.editing && ctrl && keydown('a')) {
-			e.select_all_cells()
+			if (e.are_siblings_selected())
+				e.select_all_cells()
+			else
+				e.select_sibling_cells()
 			return false
 		}
 
