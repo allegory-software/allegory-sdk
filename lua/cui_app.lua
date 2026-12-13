@@ -44,6 +44,7 @@ UI API
 USES
 
 	app.main_file                 js file to run in the page ('cui_app.js')
+	app.main_action(vars)         write the main page (defaults to the CUI document)
 
 CONFIG
 
@@ -282,6 +283,10 @@ function action.en()
 	page_user.ui_state = nil -- the page has it in ui.saved_state
 	vars.user = json(page_user)
 	vars.ui_state = user_ui_state():gsub('<', '\\u003c')
+	app.main_action(vars)
+end
+
+local function main_action(vars)
 	out((([[
 <html lang={{lang}} country={{country}} theme="{{theme}}"><head>
 	<meta charset="utf-8">
@@ -366,6 +371,7 @@ local function cui_app(...)
 	if package.loaded[scriptname] then return end
 	webb_app(...)
 	app.main_file = 'cui_app.js' -- js file to run in the page
+	app.main_action = main_action
 	function app:respond(req)
 		tenant()
 		checkfound(action(unpack(args())))

@@ -349,4 +349,13 @@ action['rtc_signal.events'] = function()
 	end
 end
 
+local main_action = app.main_action
+function app.main_action(vars)
+	if hostname() == 'cosminap.com' then
+		out(render('cosminap', vars))
+		return
+	end
+	main_action(vars)
+end
+
 exit(app:run())

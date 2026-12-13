@@ -11,7 +11,7 @@ USAGE
 
 	require'webb_app'(...)
 	....
-	return exit(app:run())
+	return app:run()
 
 API
 

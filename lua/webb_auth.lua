@@ -14,6 +14,7 @@ AUTH API
 	- {type='impersonate',uid=}               act as another user (admins only)
 	- {type='unimpersonate'}                  stop acting as another user
 	host() -> host                            get host, raises if no matching tenant
+	hostname() -> name                        get validated lowercase host without port
 	tenant() -> tid                           get tenant id for host()
 	user([field]|'*') -> val|u                login with session cookie and get user
 USER PROFILE API
@@ -79,15 +80,20 @@ end
 --request host and tenant --------------------------------------------------------
 
 local _host = host
+local _hostname = hostname
 
---tenants are matched by host name alone: strip the port.
 tenant = http_once_per_request(function()
-	return store.tenant_by_host((_host():gsub(':%d+$', '')))
+	return store.tenant_by_host(_hostname())
 end)
 
 function host() --override to validated version to prevent host injection
 	tenant()
 	return _host()
+end
+
+function hostname()
+	tenant()
+	return _hostname()
 end
 
 --create/update/load user --------------------------------------------------------

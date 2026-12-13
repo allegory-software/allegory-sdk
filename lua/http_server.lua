@@ -156,7 +156,7 @@ function http_server(...)
 
 	if not self.listen then
 		self.listen = {}
-		local host = config'http_host'
+		local host = assert(config'http_host', 'http_host required')
 		if config'http_addr' ~= false then
 			add(self.listen, {
 				host = host,

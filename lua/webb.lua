@@ -33,6 +33,7 @@ REQUEST
 	scheme() -> s                           get request scheme
 	scheme(s) -> t|f                        scheme() == s
 	host() -> s                             get request host
+	hostname() -> s                         get lowercase request host without port
 	port() -> p                             get server port
 	email(user) -> s                        get email address of user
 	client_ip() -> s                        get client's ip address
@@ -298,9 +299,20 @@ function scheme(s)
 		or (req().tcp.istlssocket and 'https' or 'http')
 end
 
-function host()
+local function request_host()
 	return config'x_forwarded_headers' and assert(headers'x-forwarded-host')
 		or req().headers['host']
+end
+host = request_host
+
+function hostname()
+	local req = req()
+	local name = req.hostname
+	if not name then
+		name = request_host():gsub(':%d+$', ''):trim():lower()
+		req.hostname = name
+	end
+	return name
 end
 
 function port()
