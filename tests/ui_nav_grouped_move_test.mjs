@@ -34,7 +34,7 @@ try {
 				const results = {} // case name -> observed nav state
 				// rows: [[id, status, pos, amount], ...]
 				function make_nav(id, rows, group_by, is_status_readonly) {
-					let nav = ui.nav(id, {start_expanded: true})
+					let nav = ui.nav(id)
 					let rowset = { // grouped rowset with a pos column
 						fields: [
 							{name: 'id', type: 'number', not_null: true,
@@ -45,6 +45,7 @@ try {
 						],
 						pk: 'id',
 						pos_col: 'pos',
+						start_expanded: true,
 						rows: rows,
 						save: req => ({rows: req.rows.map(() => ({}))}),
 					}

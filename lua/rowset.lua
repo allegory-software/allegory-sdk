@@ -56,6 +56,7 @@ Rowset attributes to set (* = server-only):
 		                                 action works on: none, one, or one or more
 		                                 (default 'n')
 	*	allow           : f|'r1 ...'    allow only if current user has a matching role
+	*	can_read_file   : f(self, name) allow download or copy of an uploaded file
 
 Field attributes to set:
 
@@ -135,6 +136,7 @@ Methods to implement:
 		load_row(vals)
 		load_changed_rows(result, param_vals, since_txn_id)   optional
 		reserve_ids(n) -> {id1,...}    required for a single auto_increment pk
+		save_txn_id() -> id            required for file fields
 
 	param_vals is {name -> val}: the request's values for rs.params. The row
 	methods read them from self.param_vals. load_opt is {recursive = true |
@@ -275,6 +277,7 @@ local function client_file_path(file_name)
 	rs:check_allow()
 	--file_name comes from the client: it must not leave the rowset's dir.
 	checkarg(name ~= '.' and name ~= '..')
+	if rs.can_read_file then checkfound(rs:can_read_file(name)) end
 	return varpath('uploads', rs.name, name)
 end
 
@@ -430,8 +433,8 @@ function virtual_rowset(init, ...)
 				add(rs.file_fields, f)
 			end
 		end
-		assertf(not rs.file_fields or rs.load_row,
-			'rowset %s: file fields require load_row()', rs.name)
+		assertf(not rs.file_fields or rs.load_row and rs.save_txn_id,
+			'rowset %s: file fields require load_row() and save_txn_id()', rs.name)
 
 		local hide_cols = index(collect(words(rs.hide_cols) or empty))
 		local ro_cols = index(collect(words(rs.ro_cols) or empty))
@@ -797,14 +800,14 @@ function virtual_rowset(init, ...)
 	end
 
 	--name of a row's uploaded file, 'ROWSET/NAME', with NAME made from the row's
-	--pk, and the extension of the value's MIME type if the file is served
-	--inline, or else of the value's name. the pk is readonly, so the name
-	--never changes.
+	--pk and the id of the save's write txn, and the extension of the value's
+	--MIME type if the file is served inline, or else of the value's name.
+	--txn ids are never reused, so no name is written by two saves.
 	local function upload_file_name(f, vals, pk_names, v)
 		local pks = {}
 		for i, name in ipairs(pk_names) do
-			local pk = vals[name]
-			if pk == nil then pk = vals[name..':old'] end
+			local pk = vals[name..':old']
+			if pk == nil then pk = vals[name] end
 			--'-' separates the pk parts.
 			pks[i] = path_escape(tostring(pk), '-')
 		end
@@ -813,7 +816,8 @@ function virtual_rowset(init, ...)
 			ext = path_ext(v.name)
 			ext = ext and ext:lower():match'^%w+$'
 		end
-		return rs.name..'/'..f.name..'-'..cat(pks, '-')..(ext and '.'..ext or '')
+		return rs.name..'/'..f.name..'-'..cat(pks, '-')..'-'..rs:save_txn_id()
+			..(ext and '.'..ext or '')
 	end
 
 	--replace the file of each file value with the file's contents, before the
@@ -934,13 +938,6 @@ function virtual_rowset(init, ...)
 					rt.field_errors = field_errors
 				end
 			elseif row.type == 'update' then
-				if rs.file_fields then --file names are made from the pk.
-					for _, name in ipairs(pk_names) do
-						local pk = row.values[name]
-						checkarg(pk == nil or pk == row.values[name..':old'],
-							'rowset %s: files are not compatible with r/w pks', rs.name)
-					end
-				end
 				local files = take_files(row.values, pk_names)
 				local can, err, field_errors = rs:can_change_row(row.values)
 				if can ~= false then

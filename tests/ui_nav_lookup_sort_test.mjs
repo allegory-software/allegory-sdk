@@ -91,12 +91,12 @@ try {
 		})
 		ui.rowsets.named = {
 			fields: [probe.id_field, {name: 'name'}, {name: 'label'}],
-			pk: 'id', rows: [[1, 'A', 'Z'], [2, 'Z', 'A']],
+			pk: 'id', name_col: 'label', rows: [[1, 'A', 'Z'], [2, 'Z', 'A']],
 		}
 		const named = ui.nav('named', {order_by: 'fk'})
 		named.load({fields: [probe.id_field,
-			{name: 'fk', type: 'number', lookup_rowset_name: 'named',
-				display_col: 'label'}], pk: 'id', rows: [[1, 1], [2, 2]]})
+			{name: 'fk', type: 'number', lookup_rowset_name: 'named'}],
+			pk: 'id', rows: [[1, 1], [2, 2]]})
 		return {asc, desc, numbers: probe.ids(numbers),
 			composite: probe.ids(composite), named: probe.ids(named),
 			ready: nav.ready}
@@ -110,8 +110,9 @@ try {
 			['ai_ci', [['b', 'A'], ['a', null]]],
 			['list\0z\0a', [['a', 'z'], ['z', null]]],
 		]) {
-			const nav = ui.nav('collated_tree', {start_expanded: true})
+			const nav = ui.nav('collated_tree')
 			nav.load({
+				start_expanded: true,
 				fields: [{name: 'id', not_null: true, readonly: true,
 					sort_collation: collation},
 					{name: 'parent_id', sort_collation: collation}],

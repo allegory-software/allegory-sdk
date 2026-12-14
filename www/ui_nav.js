@@ -3712,6 +3712,10 @@ ui.nav = function(id, opt) {
 		end_quicksearch_at(ri, fi)
 	}
 
+	function is_cell_immutable(ri, fi) {
+		return e.all_fields[fi].immutable && !(e.row_flags[ri] & ROW_NEW)
+	}
+
 	function is_cell_editable(ri, fi) {
 		if (e.row_flags[ri] & ROW_GROUP) // group row cell
 			return false
@@ -3719,7 +3723,7 @@ ui.nav = function(id, opt) {
 			return false
 		if (fi == e.pos_field?.fi)
 			return false
-		if (e.all_fields[fi].immutable && !(e.row_flags[ri] & ROW_NEW))
+		if (is_cell_immutable(ri, fi))
 			return false
 		if (e.can_be_tree && (fi == e.id_field.fi || fi == e.parent_field.fi))
 			return false
@@ -4982,9 +4986,15 @@ ui.nav = function(id, opt) {
 			if (!e.pos_field)
 				return false
 		} else if (e.is_grouped) {
-			for (let {field, bucket_func} of e.group_cols)
-				if (!bucket_func && field.readonly)
+			for (let {field, bucket_func} of e.group_cols) {
+				if (bucket_func)
+					continue
+				if (field.readonly)
 					return false
+				for (let ri of ris)
+					if (is_cell_immutable(ri, field.fi))
+						return false
+			}
 		} else if (!e.is_tree || !e.can_change_parent
 			|| e.parent_field.readonly
 			|| parent_ri != NONE && e.row_flags[parent_ri] & ROW_REMOVED

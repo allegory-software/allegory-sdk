@@ -103,9 +103,11 @@ local function is_link_table(schema)
 end
 
 --the client sends a row's key under 'COL:old', a changed value under 'COL'.
-local function val_or_old(vals, name)
-	local v = vals[name]
-	if v == nil then v = vals[name..':old'] end
+--a new row has no 'COL:old'. any other row is found by its 'COL:old', and a
+--key value sent under 'COL' is ignored.
+local function old_or_val(vals, name)
+	local v = vals[name..':old']
+	if v == nil then v = vals[name] end
 	return v
 end
 
@@ -466,7 +468,7 @@ local function scan_rowset_init(rs, opt, ...)
 	--[[local]] function load_row(self, vals)
 		local args = {}
 		for _, name in ipairs(key_names) do
-			args[name] = val_or_old(vals, name)
+			args[name] = old_or_val(vals, name)
 		end
 		return row_scan:first('[]', args)
 	end
@@ -511,7 +513,7 @@ local function scan_rowset_init(rs, opt, ...)
 			local t = written_vals(vals)
 			local keys = {}
 			for i, name in ipairs(key_names) do
-				keys[i] = val_or_old(vals, name)
+				keys[i] = old_or_val(vals, name)
 				t[key_cols[i]] = keys[i]
 			end
 			--row deleted by another user: write nothing; reload_row() finds
@@ -527,7 +529,7 @@ local function scan_rowset_init(rs, opt, ...)
 		rs.db():atomic('w', function()
 			local keys = {}
 			for i, name in ipairs(key_names) do
-				keys[i] = val_or_old(vals, name)
+				keys[i] = old_or_val(vals, name)
 			end
 			rs.db():del(write_table, unpack(keys, 1, #key_names))
 		end)
@@ -536,6 +538,10 @@ local function scan_rowset_init(rs, opt, ...)
 	local apply_changes = rs.apply_changes
 	function rs:apply_changes(...)
 		return rs.db():atomic('w', apply_changes, self, ...)
+	end
+
+	function rs:save_txn_id()
+		return rs.db():txn_id()
 	end
 
 end
@@ -918,7 +924,7 @@ local function members_rowset_init(rs, link_table)
 	function rs:load_row(vals)
 		local param_vals = {}
 		for _, lookup in ipairs(lookups) do
-			param_vals[lookup.param] = {val_or_old(vals, lookup.key_col)}
+			param_vals[lookup.param] = {old_or_val(vals, lookup.key_col)}
 		end
 		return read_rows(param_vals)[1]
 	end
@@ -928,7 +934,7 @@ local function members_rowset_init(rs, link_table)
 			local db = rs.db()
 			local keys = {}
 			for i, lookup in ipairs(lookups) do
-				keys[i] = val_or_old(vals, lookup.key_col)
+				keys[i] = old_or_val(vals, lookup.key_col)
 			end
 			if vals['$member'] == false then
 				db:del(link_table, unpack(keys, 1, #lookups))
@@ -951,6 +957,10 @@ local function members_rowset_init(rs, link_table)
 	local apply_changes = rs.apply_changes
 	function rs:apply_changes(...)
 		return rs.db():atomic('w', apply_changes, self, ...)
+	end
+
+	function rs:save_txn_id()
+		return rs.db():txn_id()
 	end
 
 	function rs:on_rows_changed(changes, param_vals)

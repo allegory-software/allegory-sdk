@@ -33,7 +33,7 @@ try {
 			try {
 				const results = {} // case name -> observed nav state
 				function make_nav(id, is_tree, start_expanded) {
-					let nav = ui.nav(id, {start_expanded: start_expanded})
+					let nav = ui.nav(id)
 					let rowset = { // rowset for a collapsed or filtered edit
 						fields: [
 							{name: 'id', type: 'number', not_null: true,
@@ -43,6 +43,7 @@ try {
 							{name: 'text'},
 						],
 						pk: 'id',
+						start_expanded: start_expanded,
 						can_add_rows: false,
 						can_change_rows: true,
 						rows: [
