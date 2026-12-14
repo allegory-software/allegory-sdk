@@ -186,7 +186,7 @@ footer a { margin: 0 8px; }
 
 <div class="top">
 	<span class="name">Cosmin Apreutesei</span>
-	<a class="button" href="mailto:cosmin@cosminap.com?subject=Call">Book a call</a>
+	<a class="button" href="https://cal.com/cosminap/hi">Book a call</a>
 </div>
 
 <!-- headline ------------------------------------------------------------ -->
@@ -199,7 +199,7 @@ footer a { margin: 0 8px; }
 		business owners an independent, plain-English assessment of their systems,
 		their vendors, and the big technology decisions in front of them.
 	</p>
-	<a class="button" href="mailto:cosmin@cosminap.com?subject=Call">
+	<a class="button" href="https://cal.com/cosminap/hi">
 		Book a free 30-minute call</a>
 </section>
 
@@ -425,7 +425,7 @@ footer a { margin: 0 8px; }
 	<h2>Tell me what's going on.</h2>
 	<p>The 30-minute call is free, and by the end of it you'll know whether I can
 		help.</p>
-	<a class="button" href="mailto:cosmin@cosminap.com?subject=Call">
+	<a class="button" href="https://cal.com/cosminap/hi">
 		Book a free 30-minute call</a>
 </section>
 
