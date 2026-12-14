@@ -354,6 +354,9 @@ function app.main_action(vars)
 	if hostname() == 'cosminap.com' then
 		out(render('cosminap', vars))
 		return
+	elseif hostname() == 'ale.makeup' then
+		out(render('ale_makeup', vars))
+		return
 	end
 	main_action(vars)
 end
