@@ -139,8 +139,8 @@ function base64_decode_tobuffer(s, sn, dbuf, dn)
 			n = n + 1
 		end
 	end
-	if n == 0 or band(n, 3) ~= 0 then
-		return nil, 0
+	if band(n, 3) ~= 0 then
+		return nil, 'invalid length'
 	end
 
 	local min_dn = n / 4 * 3
@@ -184,7 +184,9 @@ function base64_decode_tobuffer(s, sn, dbuf, dn)
 end
 
 function base64_decode(...)
-	return str(base64_decode_tobuffer(...))
+	local buf, len = base64_decode_tobuffer(...)
+	if not buf then return nil, len end
+	return str(buf, len)
 end
 
 function base64url_encode(s)
@@ -192,5 +194,6 @@ function base64url_encode(s)
 end
 
 function base64url_decode(s)
-	return base64_decode(s):gsub('_', '/'):gsub('-', '+'):gsub('=*$', '')
+	s = s:gsub('_', '/'):gsub('-', '+')
+	return base64_decode(s..('='):rep(-#s % 4))
 end

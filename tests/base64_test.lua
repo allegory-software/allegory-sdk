@@ -18,6 +18,13 @@ assert(base64_decode((base64_encode'')) == '')
 assert(base64_decode((base64_encode'x')) == 'x')
 assert(base64_decode((base64_encode'xx')) == 'xx')
 assert(base64_decode'.!@#$%^&*( \n\r\t' == '')
+assert(base64_decode'YW5' == nil)
+assert(base64_decode'Y===' == nil)
+
+for _, s in ipairs{'', 'x', 'xx', 'xxx', '\251\255\191'} do
+	assert(base64url_decode((base64url_encode(s))) == s)
+end
+assert(base64url_decode'Y' == nil)
 
 local function encln(s, n) return base64_encode(s:rep(n), nil, nil, nil, 76) end
 assert(encln('.', 1) == 'Lg==\r\n')

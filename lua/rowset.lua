@@ -830,11 +830,10 @@ function virtual_rowset(init, ...)
 			for _, f in ipairs(rs.file_fields) do
 				local v = row.values[f.name]
 				if istab(v) and v.file then
-					local b64 = isstr(v.file) and v.file:match'^data:[^,]*;base64,(.*)$'
-					checkarg(b64, 'invalid file: %s', f.name)
-					local buf, len = base64_decode_tobuffer(b64)
-					checkarg(buf, 'invalid file: %s', f.name)
-					v.file = str(buf, len)
+					local encoded_file = isstr(v.file)
+						and v.file:match'^data:[^,]*;base64,(.*)$'
+					v.file = checkarg(encoded_file and base64_decode(encoded_file),
+						'invalid file: %s', f.name)
 				elseif istab(v) and v.file_name then
 					local src_path = client_file_path(v.file_name)
 					v.file = checkarg(load(src_path), 'file not found: %s',
