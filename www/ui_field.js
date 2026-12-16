@@ -1272,8 +1272,8 @@ ui.add_validation_rule({
 
 //// FILE --------------------------------------------------------------------
 
-// file vals are {mime, name, time}, plus file_name once saved, and file while
-// picked: see file.value_from_file(), file.file_url().
+// file vals are {mime, name, time}, plus file_name once saved, file while
+// picked, and src_cell while pasted: see file.value_from_file(), nav.file_url().
 let file = {
 	control: 'file_input', builds_text: false, has_file: true,
 }
@@ -1287,12 +1287,6 @@ file.value_from_file = function(f) {
 		name: f.name,
 		time: f.lastModified / 1000,
 	}))
-}
-
-// -> the URL of a value's file: the file itself while picked, else the
-// uploaded file.
-file.file_url = function(v) {
-	return v.file ?? href('/rowset.file/' + encodeURIComponent(v.file_name))
 }
 
 // -> [file1, ...]: the files with a MIME type in this.accept, in files order.
@@ -1342,6 +1336,8 @@ file.update_nav_input = function(nav, ri, input_id) {
 		ui.capture_keys()
 	if (ui.button_clicked(input_id+'.upload') || enter)
 		ui.pick_files(this.accept, files => nav.upload_files(ri, fi, files, true))
+	if (ui.button_clicked(input_id+'.download'))
+		ui.download_file(nav.file_url(ri, fi), nav.cell_input_val(ri, fi).name)
 	if (!ui.focused(input_id))
 		return
 	if (ui.keydown('ctrl c') && nav.cell_input_val(ri, this.fi) != null)

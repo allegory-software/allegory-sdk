@@ -3990,6 +3990,7 @@ ui.nav = function(id, opt) {
 		let rows = []
 		let vri0
 		let vfi0 = fields.length
+		let copied_ri // the row of the last copied cells
 		function add_row(ri) {
 			if (e.is_group_row(ri))
 				return
@@ -4003,13 +4004,20 @@ ui.nav = function(id, opt) {
 				vfi0 = min(vfi0, i)
 				let v = e.cell_input_val(ri, field.fi)
 				if (v !== undefined) {
+					// a saved file is pasted from the cell it was copied from.
+					if (field.has_file && v?.file_name != null) {
+						v = assign({}, v)
+						v.src_cell = file_cell(ri, field.fi, v)
+					}
 					cells ??= obj()
 					selected_cols[i] = field
 					cells[field.name] = v
 				}
 			}
-			if (cells)
+			if (cells) {
 				rows.push([vri - vri0, cells])
+				copied_ri = ri
+			}
 		}
 		if (cell_ri != null)
 			add_row(cell_ri)
@@ -4061,7 +4069,7 @@ ui.nav = function(id, opt) {
 		let image_v = is_single_image ? rows[0][1][cols[0].name] : null
 		if (image_v != null) {
 			let image_field = fields[vfi0 + cols[0].offset]
-			ui.copy_image(e.load_file(image_field, image_v), data)
+			ui.copy_image(e.load_file(copied_ri, image_field.fi), data)
 			return
 		}
 
@@ -5645,16 +5653,45 @@ ui.nav = function(id, opt) {
 
 	/// files -----------------------------------------------------------------
 
-	// -> Promise(data URL): the file of field's value v. A saved file is
-	// loaded from the server and not kept in the value: a file in a value is
-	// uploaded when the row is saved.
+	// -> {rowset, field, pk}: the cell to read the saved file of value v from:
+	// the cell v was copied from, or else cell (ri, fi).
+	function file_cell(ri, fi, v) {
+		if (v.src_cell)
+			return v.src_cell
+		let pk_vals = []
+		for (let field of e.pk_fields)
+			pk_vals.push(col_val(ri, field.fi))
+		return {
+			rowset: e.rowset_name,
+			field: e.all_fields[fi].name,
+			pk: pk_vals,
+		}
+	}
+
+	// -> the URL of the file of cell (ri, fi): the file itself while picked,
+	// else the saved file.
+	e.file_url = function(ri, fi) {
+		let v = e.cell_input_val(ri, fi)
+		if (v.file)
+			return v.file
+		let src_cell = file_cell(ri, fi, v)
+		return href('/rowset.file/' + encodeURIComponent(src_cell.rowset)
+			+ '/' + encodeURIComponent(src_cell.field)
+			+ '?pk=' + encodeURIComponent(json(src_cell.pk))
+			+ '&file=' + encodeURIComponent(v.file_name))
+	}
+
+	// -> Promise(data URL): the file of cell (ri, fi). A saved file is loaded
+	// from the server and not kept in the value: a file in a value is uploaded
+	// when the row is saved.
 	// This request is not the live request: it changes no rows.
-	e.load_file = function(field, v) {
+	e.load_file = function(ri, fi) {
+		let v = e.cell_input_val(ri, fi)
 		if (v.file)
 			return Promise.resolve(v.file)
 		return new Promise(function(resolve, reject) {
 			ajax({
-				url: field.file_url(v),
+				url: e.file_url(ri, fi),
 				response_type: 'blob',
 				success: function(blob) {
 					let reader = new FileReader()

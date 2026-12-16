@@ -52,7 +52,8 @@ TABLE SCAN
 	scan.next_group    () -> true | nil
 	scan.next_in_group () -> true | nil
 	scan.found         () -> true | nil
-	scan.has_rec       (key_rec, val_rec) -> true | nil   after reset()
+	scan.set_row       (pk, pk_sz, val, val_sz)   make a base row the current row
+	scan.is_row_in_scan () -> true | nil   the current row is in the scan; after reset()
 	scan.close         ()
 	scan:col_decoder   (member, col, [comparison]) -> getter, collator
 	scan.key_rec, scan.val_rec, scan.is_index, scan.can_next_group
@@ -614,6 +615,9 @@ function Db:scan(tbl, path, alias)
 	--param reading / encoder compilation --------------------------------------
 
 	local exact_write
+	--the exact key, written by reset(). it is kept apart from key_rec because
+	--set_row() can point key_rec at a row that the cursor did not find.
+	local exact_rec = MDBX_val()
 	if exact_key then
 		local direct_mode, direct_rec, direct_key_schema =
 			direct_read_rec(db, schema, eq_params)
@@ -621,7 +625,7 @@ function Db:scan(tbl, path, alias)
 			local found = eq_params[1].scan.found
 			exact_write = function()
 				if not found() then return false end
-				copy(key_rec, direct_rec, MDBX_val_size)
+				copy(exact_rec, direct_rec, MDBX_val_size)
 				return true
 			end
 		elseif direct_mode == 'reencode' then
@@ -630,7 +634,7 @@ function Db:scan(tbl, path, alias)
 			exact_write = function()
 				if not found() then return false end
 				return C.schema_key_reencode_rec(direct_key_schema._st,
-					schema._st, direct_rec, key_rec, out,
+					schema._st, direct_rec, exact_rec, out,
 					schema.key_fields.max_rec_size) == 1
 			end
 		else
@@ -639,7 +643,7 @@ function Db:scan(tbl, path, alias)
 			exact_write = function()
 				local data, sz = write(out)
 				if not data then return false end
-				key_rec.data, key_rec.size = data, sz
+				exact_rec.data, exact_rec.size = data, sz
 				return true
 			end
 		end
@@ -919,17 +923,16 @@ function Db:scan(tbl, path, alias)
 		--a record is in the scan when it has the exact key, if any, and its
 		--range_rec part falls in one sub-range: [lo, hi), as seek_next() walks.
 		local lo_rec, hi_rec -- MDBX_val: one sub-range's bounds
-		function scan.has_rec(rec_key, rec_val) -- -> true | nil
+		function scan.is_row_in_scan() -- -> true | nil
 			if empty_scan then return end
 			if not lo_rec then
 				lo_rec, hi_rec = MDBX_val(), MDBX_val()
 			end
 			if exact_write
-				and C.schema_key_cmp_rec(rec_key, key_rec) ~= 0
+				and C.schema_key_cmp_rec(key_rec, exact_rec) ~= 0
 			then
 				return
 			end
-			local test_rec = range_in_val and rec_val or rec_key
 			for i = 1, range_n do
 				local ok, seek_data, seek_sz, limit_data, limit_sz =
 					compute_bounds(range_at(i))
@@ -943,12 +946,12 @@ function Db:scan(tbl, path, alias)
 					local is_above_lo = true
 					if lo_sz then
 						lo_rec.data, lo_rec.size = lo_data, lo_sz
-						is_above_lo = C.schema_key_cmp_rec(test_rec, lo_rec) >= 0
+						is_above_lo = C.schema_key_cmp_rec(range_rec, lo_rec) >= 0
 					end
 					local is_below_hi = true
 					if hi_sz then
 						hi_rec.data, hi_rec.size = hi_data, hi_sz
-						is_below_hi = C.schema_key_cmp_rec(test_rec, hi_rec) < 0
+						is_below_hi = C.schema_key_cmp_rec(range_rec, hi_rec) < 0
 					end
 					if is_above_lo and is_below_hi then return true end
 				end
@@ -979,10 +982,10 @@ function Db:scan(tbl, path, alias)
 		end
 
 		--a record is in the scan when it has the exact key, if any.
-		function scan.has_rec(rec_key) -- -> true | nil
+		function scan.is_row_in_scan() -- -> true | nil
 			if empty_scan then return end
 			if not exact_write then return true end
-			return C.schema_key_cmp_rec(rec_key, key_rec) == 0 or nil
+			return C.schema_key_cmp_rec(key_rec, exact_rec) == 0 or nil
 		end
 	end
 
@@ -1049,6 +1052,8 @@ function Db:scan(tbl, path, alias)
 				cur = db:cursor(schema.name)
 			end
 			local start_op = must_seek and seek_op or first_op
+			--key_rec is both the seek's input key and where the found key is written.
+			if exact_write then copy(key_rec, exact_rec, MDBX_val_size) end
 			local landed = cur:move_raw_into(start_op, key_rec, val_rec)
 			if landed and last_dup_op and not must_seek then
 				landed = cur:move_raw_into(last_dup_op, key_rec, val_rec)
@@ -1129,6 +1134,21 @@ function Db:scan(tbl, path, alias)
 		scan.base_val_rec = base_val_rec
 	end
 
+	--make the base row (pk, val) the current row, for is_row_in_scan() and the col
+	--decoders, without moving the cursor.
+	function scan.set_row(pk, pk_sz, val, val_sz)
+		if is_index then
+			key_rec.data, key_rec.size = schema:row_key(db, pk, pk_sz, val, val_sz)
+			val_rec.data, val_rec.size = pk, pk_sz
+			if base_val_rec then
+				base_val_rec.data, base_val_rec.size = val, val_sz
+			end
+		else
+			key_rec.data, key_rec.size = pk, pk_sz
+			val_rec.data, val_rec.size = val, val_sz
+		end
+	end
+
 	--col decoder -------------------------------------------------------------
 
 	--folded requests the column's collation key instead of its display form.
@@ -1196,7 +1216,7 @@ function Db:scan(tbl, path, alias)
 		}
 	end
 	scan.source_tables = {[base_schema.name] = true} -- {table -> true}
-	--has_rec() checks a fetched row against the args, but not against another
+	--is_row_in_scan() checks a fetched row against the args, but not against another
 	--scan's current row.
 	scan.can_fetch_by_pk = true
 	for _, param in ipairs(eq_params) do
@@ -1288,8 +1308,10 @@ local function col_specs(scan, spec, what)
 end
 
 function Scan:filter(cols, accept)
-	self.can_fetch_by_pk = false
 	if accept == nil then
+		--accept can read more than the current row, so is_row_in_scan() can't
+		--check it.
+		self.can_fetch_by_pk = false
 		cols, accept = nil, cols
 	else
 		local members, col_list, names = col_specs(self, cols, 'filter')
@@ -1308,6 +1330,12 @@ function Scan:filter(cols, accept)
 	self.next = function(by_group)
 		while next_row(by_group) do
 			if accept() then return true end
+		end
+	end
+	if self.can_fetch_by_pk then
+		local is_row_in_scan = self.is_row_in_scan
+		self.is_row_in_scan = function()
+			if is_row_in_scan() and accept() then return true end
 		end
 	end
 	self.can_next_group = nil --a retry would jump past a same-key candidate
@@ -2773,21 +2801,25 @@ function Db:values_scan(values)
 	return scan
 end
 
---LOAD CHANGED ROWS ----------------------------------------------------------
+--LOAD ROWS BY PK ------------------------------------------------------------
 
-function Scan:make_load_changed_rows(pk)
-	if not self.can_fetch_by_pk or not self.out_cols then
+--load_row_raw(raw_pk, raw_pk_size) -> row | nil: the base row with that pk,
+--made the scan's current row and read in output-column order, or nil when it
+--is missing or outside the scan for the args of the last reset(). returns
+--nothing when the scan can't load rows by pk.
+local function make_load_row_raw(scan, key_names)
+	if not scan.can_fetch_by_pk or not scan.out_cols then
 		return
 	end
-	local db = self.db
-	local tbl = self.base_table
+	local db = scan.db
+	local tbl = scan.base_table
 	local schema = db:table_schema(tbl)
-	local out_cols, out_specs = self.out_cols, self.out_specs
-	if #pk ~= #schema.pk then return end
+	local out_cols, out_specs = scan.out_cols, scan.out_specs
+	if #key_names ~= #schema.pk then return end
 	local key_cols = {} -- {source_pk_col -> true}
-	for _, name in ipairs(pk) do
+	for _, name in ipairs(key_names) do
 		local spec = assertf(out_specs[name],
-			'make_load_changed_rows: pk col not in output: %s', name)
+			'make_load_row_raw: pk col not in output: %s', name)
 		if spec.table ~= tbl or not schema.fields[spec.col].key_index
 			or key_cols[spec.col]
 		then
@@ -2795,17 +2827,36 @@ function Scan:make_load_changed_rows(pk)
 		end
 		key_cols[spec.col] = true
 	end
-	local key_rec = MDBX_val() -- {data, size}, encoded source PK
-	local value, value_size -- current row data and byte size
-	local function get_value() return value, value_size end
-	local getters = {} -- {output_i -> get()}
+	local getters = {} -- {output_i -> get()}, reading the current row
 	for output_i, name in ipairs(out_cols) do
-		local spec = out_specs[name]
-		getters[output_i] = db:col_decoder(schema, spec.col, nil,
-			key_rec, get_value)
+		getters[output_i] = scan:col_decoder(name)
 	end
-	local ix_schema = self.is_index and db:table_schema(self.table)
-	local ix_key_rec = ix_schema and MDBX_val() -- {data, size}, row's index key
+	return function(raw_pk, raw_pk_size)
+		local exists, value, value_size = db:find_raw(tbl, raw_pk, raw_pk_size)
+		if not exists then return end
+		scan.set_row(raw_pk, raw_pk_size, value, value_size)
+		if not scan.is_row_in_scan() then return end
+		local row = {} -- {val1, ...}, output-column order
+		for output_i, get in ipairs(getters) do
+			local v = get()
+			row[output_i] = v == nil and null or v
+		end
+		return row
+	end
+end
+
+function Scan:make_load_changed_rows(pk)
+	local load_row_raw = make_load_row_raw(self, pk)
+	if not load_row_raw then return end
+	local db = self.db
+	local tbl = self.base_table
+	local schema = db:table_schema(tbl)
+	local key_rec = MDBX_val() -- {data, size}, encoded source PK
+	local pk_getters = {} -- {key_i -> get()}, result-PK order
+	for key_i, name in ipairs(pk) do
+		pk_getters[key_i] = db:col_decoder(schema, self.out_specs[name].col,
+			nil, key_rec)
+	end
 	local function load_changed_rows(changes, param_vals)
 		local rows = {} -- {row1, ...}, rows in output-column order
 		local removed_pks = {} -- {pk1, ...}, keys in result-PK order
@@ -2814,32 +2865,16 @@ function Scan:make_load_changed_rows(pk)
 		for table_name, raw_pk in changes do
 			if table_name == tbl and not seen_keys[raw_pk] then
 				seen_keys[raw_pk] = true
-				key_rec.data, key_rec.size = raw_pk, #raw_pk
-				local exists -- source row found by PK
-				exists, value, value_size = db:find_raw(tbl, raw_pk, #raw_pk)
-				--a row outside the scan's bounds for these args is sent as
-				--removed, like a deleted row.
-				local is_in_scan -- source row found and inside the scan
-				if exists then
-					if ix_schema then
-						ix_key_rec.data, ix_key_rec.size = ix_schema:row_key(db,
-							raw_pk, #raw_pk, value, value_size)
-						is_in_scan = self.has_rec(ix_key_rec, key_rec)
-					else
-						is_in_scan = self.has_rec(key_rec)
-					end
-				end
-				if is_in_scan then
-					local row = {} -- {val1, ...}, output-column order
-					for output_i, get in ipairs(getters) do
-						local v = get()
-						row[output_i] = v == nil and null or v
-					end
+				--a row outside the scan for these args is sent as removed,
+				--like a deleted row.
+				local row = load_row_raw(raw_pk, #raw_pk)
+				if row then
 					add(rows, row)
 				else
+					key_rec.data, key_rec.size = raw_pk, #raw_pk
 					local result_pk = {} -- {val1, ...}, result-PK order
-					for key_i, name in ipairs(pk) do
-						result_pk[key_i] = getters[out_specs[name].i]()
+					for key_i, get in ipairs(pk_getters) do
+						result_pk[key_i] = get()
 					end
 					add(removed_pks, result_pk)
 				end
@@ -2848,4 +2883,20 @@ function Scan:make_load_changed_rows(pk)
 		return {rows = rows, removed_pks = removed_pks}
 	end
 	return load_changed_rows
+end
+
+--load_row(args, pk_val1, ...) -> row | nil: see make_load_row_raw(); the pk
+--vals are in the base table's pk order.
+function Scan:make_load_row(key_names)
+	local load_row_raw = make_load_row_raw(self, key_names)
+	if not load_row_raw then return end
+	local db = self.db
+	local schema = db:table_schema(self.base_table)
+	local pk_buf = u8a(MDBX_MAX_KEY_SIZE) -- the encoded pk
+	return function(args, ...)
+		self.reset(args)
+		local pk_size = mdbx_encode_key(db, schema, 'get', nil, false,
+			pk_buf, MDBX_MAX_KEY_SIZE, schema.key_cols, nil, ...)
+		return load_row_raw(pk_buf, pk_size)
+	end
 end

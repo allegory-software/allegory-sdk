@@ -2695,10 +2695,10 @@ function test.scan_nested_txn_cleanup()
 	end)
 end
 
---has_rec() takes a base row's scanned record and agrees with the rows that
---next() walks, for every kind of path and both directions.
-function test.scan_has_rec()
-	with_db('scan_has_rec', function(db)
+--is_row_in_scan() on a base row made current by set_row() agrees with the rows
+--that next() walks, for every kind of path and both directions, with filters.
+function test.scan_is_row_in_scan()
+	with_db('scan_is_row_in_scan', function(db)
 		add_scan_data(db)
 		db:begin'w'
 		db:create_table('hr_rows', {fields = {
@@ -2723,8 +2723,9 @@ function test.scan_has_rec()
 		db:commit()
 		db:begin'r'
 
-		local function check(tbl, path, args)
+		local function check(tbl, path, args, filter_cols, accept)
 			local scan = db:scan(tbl, path)
+			if filter_cols then scan:filter(filter_cols, accept) end
 			local pk_rec = scan.is_index and scan.val_rec or scan.key_rec
 			local walked = {} -- {raw pk -> true}
 			scan.reset(args)
@@ -2732,22 +2733,12 @@ function test.scan_has_rec()
 				walked[str(pk_rec.data, pk_rec.size)] = true
 			end
 			scan.close()
-			local ix_schema = scan.is_index and db:table_schema(scan.table)
-			local base_pk_rec = MDBX_val() -- the base row's pk
-			local ix_key_rec = MDBX_val() -- the base row's index key
 			scan.reset(args)
 			for _, k, k_sz, v, v_sz in db:each_raw(scan.base_table) do
-				base_pk_rec.data, base_pk_rec.size = k, k_sz
-				local is_in_scan
-				if ix_schema then
-					ix_key_rec.data, ix_key_rec.size =
-						ix_schema:row_key(db, k, k_sz, v, v_sz)
-					is_in_scan = scan.has_rec(ix_key_rec, base_pk_rec)
-				else
-					is_in_scan = scan.has_rec(base_pk_rec)
-				end
+				scan.set_row(k, k_sz, v, v_sz)
+				local is_in_scan = scan.is_row_in_scan()
 				assertf(not is_in_scan == not walked[str(k, k_sz)],
-					'%s %s: has_rec() disagrees with next()', tbl, path)
+					'%s %s: is_row_in_scan() disagrees with next()', tbl, path)
 			end
 		end
 
@@ -2779,6 +2770,11 @@ function test.scan_has_rec()
 		check(g_score, 'g = ?, score ~= ?', {1, 10})
 		check(g_score, 'g = ?, score <= ? desc', {1, 10})
 		check(g_score, 'g = ?', {2})
+		check('scan_rows', 'tenant_id = ?', {1}, 'status',
+			function(row) return row.status == 'ready' end)
+		check(g_score, 'g = ?', {1}, 'id', function(row) return row.id ~= 3 end)
+		check(score_asc, 'score is_not_null', nil, 'g',
+			function(row) return row.g == 1 end)
 
 		db:commit()
 	end)

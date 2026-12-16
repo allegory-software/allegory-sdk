@@ -11524,9 +11524,9 @@ ui.box_widget('img', img)
 //   readonly=) -> v
 //
 // v is made by field.value_from_file() from a picked file, and drawn by
-// field.build(). The upload and download buttons show on hover. The upload
-// button and Enter are handled by field.update_nav_input(), which puts the
-// picked files into the input's nav.
+// field.build(). The upload and download buttons show on hover. The buttons
+// and Enter are handled by field.update_nav_input(), which puts the picked
+// files into the input's nav and downloads the file of the input's cell.
 //
 // ui.set_file_input_value (id, v)
 //
@@ -11733,12 +11733,11 @@ function download_file(url, name) {
 	a.download = name
 	a.click()
 }
+ui.download_file = download_file
 
 function file_input_update(id, s) {
 	s.interaction_value = undefined
 	let interaction_value
-	if (ui.button_clicked(id+'.download'))
-		download_file(s.field.file_url(s.input_value), s.input_value.name)
 	if (s.readonly)
 		return
 	if (ui.focused(id) && ui.keydown('delete'))
@@ -12751,7 +12750,7 @@ ui.file_viewer = function(id) {
 			ui.pick_files(field.accept,
 				files => nav.upload_files(ri, field.fi, files), false)
 		else if (picked_id == 'download')
-			download_file(field.file_url(v), v.name)
+			download_file(nav.file_url(ri, field.fi), v.name)
 		if (!ui.menu_open(menu_id) && ui.focus_inside(menu_id))
 			ui.focus(content_id)
 		let title = '' // modal title, built only while the modal is open
@@ -12775,15 +12774,15 @@ ui.file_viewer = function(id) {
 					ui.text('', 'Select a file', 1, 'c', 'c')
 			} else if (v.mime?.startsWith('image/')) {
 				ui.capture_ctrl_wheel(content_id)
-				ui.img(field.file_url(v), 1, 'c', 'c', null, image_id,
+				ui.img(nav.file_url(ri, field.fi), 1, 'c', 'c', null, image_id,
 					s.zoom, s.zoom_x, s.zoom_y)
 			} else if (v.mime?.startsWith('text/') || text_mimes[v.mime]) {
-				let url = field.file_url(v)
+				let url = nav.file_url(ri, field.fi)
 				if (url != s.text_url) {
 					s.text_url = url // url of the shown text file
 					s.text = null // its text, once loaded
 					s.lang = v.name.match(/\.([^./]+)$/)?.[1].toLowerCase() // its language
-					nav.load_file(field, v)
+					nav.load_file(ri, field.fi)
 						.then(data_url => fetch(data_url))
 						.then(res => res.text())
 						.then(function(text) {

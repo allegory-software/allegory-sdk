@@ -56,7 +56,6 @@ Rowset attributes to set (* = server-only):
 		                                 action works on: none, one, or one or more
 		                                 (default 'n')
 	*	allow           : f|'r1 ...'    allow only if current user has a matching role
-	*	can_read_file   : f(self, name) allow download or copy of an uploaded file
 
 Field attributes to set:
 
@@ -133,7 +132,8 @@ Methods to implement:
 		insert_row(vals)
 		update_row(vals)
 		delete_row(vals)
-		load_row(vals)
+		load_row(vals)                   the row by pk without request params
+		load_row_by_pk(vals)             unfiltered for saves; required for file fields
 		load_changed_rows(result, param_vals, since_txn_id)   optional
 		reserve_ids(n) -> {id1,...}    required for a single auto_increment pk
 		save_txn_id() -> id            required for file fields
@@ -269,16 +269,25 @@ action['rowset.xlsx'] = function(name)
 	return checkfound(rowset[checkarg(name)])('xlsx')
 end
 
---path of an uploaded file by the file_name of its file value,
---'ROWSET/NAME', sent by the client.
-local function client_file_path(file_name)
-	local rs_name, name = checkarg(file_name):match'^([^/%z]+)/([^/%z]+)$'
+--path of the uploaded file of a cell, sent by the client as the rowset, field
+--and pk {val1, ...} of the cell, and the file_name of its file value. the row
+--is loaded through the rowset, so only rows of the rowset are read.
+local function cell_file_path(rs_name, field_name, pk_vals, file_name)
 	local rs = checkfound(rowset[checkarg(rs_name)])
 	rs:check_allow()
-	--file_name comes from the client: it must not leave the rowset's dir.
-	checkarg(name ~= '.' and name ~= '..')
-	if rs.can_read_file then checkfound(rs:can_read_file(name)) end
-	return varpath('uploads', rs.name, name)
+	if rs.prepare then rs:prepare() end
+	local f = checkfound(rs.fields[checkarg(field_name)])
+	checkfound(f.has_file)
+	local pk_names = collect(words(rs.pk))
+	checkarg(istab(pk_vals) and #pk_vals == #pk_names)
+	local vals = {} -- {pk name -> val}
+	for i, name in ipairs(pk_names) do
+		vals[name] = pk_vals[i]
+	end
+	local row = checkfound(rs:load_row(vals))
+	local v = row[f.index]
+	checkfound(istab(v) and v.file_name == file_name)
+	return varpath('uploads', file_name)
 end
 
 --extensions of the uploaded files that are served inline, by MIME type.
@@ -287,8 +296,11 @@ local inline_exts = {
 	['image/webp'] = 'webp', ['image/gif'] = 'gif',
 }
 
-action['rowset.file'] = function(file_name)
-	local path = client_file_path(file_name)
+--/rowset.file/ROWSET/FIELD?pk=[VAL1,...]&file=FILE_NAME
+action['rowset.file'] = function(rs_name, field_name)
+	local file_name = checkarg(args'file')
+	local pk_vals = json_decode(checkarg(args'pk'))
+	local path = cell_file_path(rs_name, field_name, pk_vals, file_name)
 	local ext = path_ext(file_name)
 	if ext and inline_exts[mime_types[ext]] == ext then
 		setmime(ext)
@@ -428,13 +440,16 @@ function virtual_rowset(init, ...)
 			assertf(not rs.fields[f.name], 'duplicate field name: %s.%s', rs.name, f.name)
 			rs.fields[i] = f
 			rs.fields[f.name] = f
+			f.index = i
 			if f.has_file then
 				rs.file_fields = rs.file_fields or {}
 				add(rs.file_fields, f)
 			end
 		end
-		assertf(not rs.file_fields or rs.load_row and rs.save_txn_id,
-			'rowset %s: file fields require load_row() and save_txn_id()', rs.name)
+		assertf(not rs.file_fields
+			or rs.load_row and rs.load_row_by_pk and rs.save_txn_id,
+			'rowset %s: file fields require load_row(), load_row_by_pk() '
+			..'and save_txn_id()', rs.name)
 
 		local hide_cols = index(collect(words(rs.hide_cols) or empty))
 		local ro_cols = index(collect(words(rs.ro_cols) or empty))
@@ -717,8 +732,9 @@ function virtual_rowset(init, ...)
 	end
 
 	local function reload_row(op, rt, row_values)
-		if not rs.load_row then return end
-		local ok, row = catch(row_errtypes, rs.load_row, rs, row_values)
+		local load_row = rs.load_row_by_pk or rs.load_row
+		if not load_row then return end
+		local ok, row = catch(row_errtypes, load_row, rs, row_values)
 		if ok then
 			if op == 'insert' or op == 'update' then
 				if not row then
@@ -823,9 +839,10 @@ function virtual_rowset(init, ...)
 	--replace the file of each file value with the file's contents, before the
 	--write txn: no file I/O is done while the db is locked. an uploaded file is
 	--decoded from its data URL. a pasted file value has no file but the
-	--file_name of the file it was copied from, and its file is loaded from
-	--there, before any file of this save is written.
-	local function load_files(changes)
+	--file_name of the file it was copied from and the cell it was copied from,
+	--src_cell = {rowset=, field=, pk=}, and its file is loaded from there,
+	--before any file of this save is written.
+	local function set_file_contents(changes)
 		for _, row in ipairs(changes.rows) do
 			for _, f in ipairs(rs.file_fields) do
 				local v = row.values[f.name]
@@ -835,9 +852,13 @@ function virtual_rowset(init, ...)
 					v.file = checkarg(encoded_file and base64_decode(encoded_file),
 						'invalid file: %s', f.name)
 				elseif istab(v) and v.file_name then
-					local src_path = client_file_path(v.file_name)
-					v.file = checkarg(load(src_path), 'file not found: %s',
-						v.file_name)
+					local src_cell = v.src_cell
+					checkarg(istab(src_cell), 'invalid file: %s', f.name)
+					local src_path = cell_file_path(src_cell.rowset, src_cell.field,
+						src_cell.pk, v.file_name)
+					v.file = checkarg(load(src_path),
+						'file not found: %s', v.file_name)
+					v.src_cell = nil
 				end
 			end
 		end
@@ -878,7 +899,7 @@ function virtual_rowset(init, ...)
 			if vals[f.name] ~= nil then is_changed = true end
 		end
 		if not is_changed then return end
-		local row = rs:load_row(vals)
+		local row = rs:load_row_by_pk(vals)
 		if not row then return end
 		local names = {} --{field -> file name}
 		for fi, f in ipairs(rs.fields) do
@@ -1091,7 +1112,7 @@ function virtual_rowset(init, ...)
 
 	function rs:exec_save(params, post)
 		local file_ops = {} --see apply_changes()
-		if rs.file_fields then load_files(post.changes) end
+		if rs.file_fields then set_file_contents(post.changes) end
 		local res = rs:apply_changes(post.changes, params, file_ops)
 		--the changes are committed, so the files can be written.
 		for _, op in ipairs(file_ops) do

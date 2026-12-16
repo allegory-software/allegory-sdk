@@ -325,6 +325,78 @@ function test.changed_rows_with_params()
 	end, schema)
 end
 
+--one row and the changed rows of a rowset over a filtered scan are loaded by
+--pk: a row rejected by the filter or by the scan's exact key is not loaded,
+--and is sent as removed.
+function test.filtered_rowset_rows_by_pk()
+	local schema = mdbx_schema()
+	schema:import(function()
+		import'schema_mdbx'
+		tables.doc = {
+			id, idpk,
+			owner, id,
+			name, text,
+		}
+	end)
+	with_db('filtered_rowset_rows_by_pk', function(tdb)
+		tdb:atomic('w', function()
+			tdb:insert('doc', '{}', {id = 1, owner = 1, name = 'a'})
+			tdb:insert('doc', '{}', {id = 2, owner = 2, name = 'b'})
+			tdb:insert('doc', '{}', {id = 3, owner = 1, name = 'c'})
+		end)
+		local function is_owned(row) return row.owner == 1 end
+		rowset.docs = scan_rowset{
+			scan = function(db)
+				return db:scan('doc', ''):filter('owner', is_owned)
+					:select('id, owner, name')
+			end,
+			pk = 'id',
+		}
+		rowset.doc = scan_rowset{
+			scan = function(db)
+				return db:scan('doc', 'id = :id'):filter('owner', is_owned)
+					:select('id, owner, name')
+			end,
+			pk = 'id',
+		}
+		local rs = rowset.docs
+		rs:prepare()
+		assert(rs:load_row{['id:old'] = 1}[3] == 'a')
+		assert(rs:load_row{['id:old'] = 2} == nil)
+		local res = rs:load({})
+		assert(#res.col_vals[1] == 2 and res.can_load_changed_rows)
+		local doc_rs = rowset.doc
+		doc_rs:prepare()
+		local doc_res = doc_rs:load({id = 1})
+		assert(#doc_res.col_vals[1] == 1 and doc_res.can_load_changed_rows)
+
+		tdb:atomic('w', function()
+			tdb:update('doc', '{}', {id = 1, name = 'a2'})
+			tdb:update('doc', '{}', {id = 2, name = 'b2'})
+			tdb:update('doc', '{}', {id = 3, name = 'c2'})
+		end)
+		local function fetch(rs, params, txn_id)
+			local res = {}
+			rs:load_changed_rows(res, params, txn_id)
+			assert(not res.reload)
+			local names = {} -- {id -> name}
+			for _, row in ipairs(res.rows) do names[row[1]] = row[3] end
+			local removed_ids = {} -- {id -> true}
+			for _, pk in ipairs(res.removed_pks) do removed_ids[pk[1]] = true end
+			return names, removed_ids
+		end
+		local names, removed_ids = fetch(rs, {}, res.txn_id)
+		assert(names[1] == 'a2' and names[3] == 'c2' and not names[2])
+		assert(removed_ids[2] and not removed_ids[1] and not removed_ids[3])
+		names, removed_ids = fetch(doc_rs, {id = 1}, doc_res.txn_id)
+		assert(names[1] == 'a2' and not names[2] and not names[3])
+		assert(removed_ids[2] and removed_ids[3] and not removed_ids[1])
+
+		rowset.docs = nil
+		rowset.doc = nil
+	end, schema)
+end
+
 --a table rowset filters by its one auto_bind fk param on the server, through
 --the fk's index, and fetches by it; without the param it loads every row.
 function test.table_rowset_server_param()

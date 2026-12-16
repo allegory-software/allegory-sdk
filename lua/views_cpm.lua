@@ -197,7 +197,6 @@ local function document_rowset(opt)
 	if detail then cols = cols..', data' end
 	local pk_filter = tbl..' = :'..tbl
 	local old_pk = tbl..':old'
-	local changed_scan
 	return scan_rowset{
 		label = opt.label,
 		category = schema.category,
@@ -222,29 +221,6 @@ local function document_rowset(opt)
 			local scan = db:scan(tbl,
 				detail and param_names[tbl] and pk_filter or '')
 			return scan:filter('public, user', can_see_document):select(cols)
-		end,
-		on_rows_changed = function(self, changes, param_vals)
-			if not changed_scan then
-				changed_scan = (self.db or db()):scan(tbl, pk_filter)
-					:filter('public, user', can_see_document):select(cols)
-					:null_value(null)
-			end
-			local rows, removed_pks, seen = {}, {}, {}
-			for changed_tbl, pk in changes do
-				if changed_tbl == tbl and not seen[pk] then
-					seen[pk] = true
-					local row
-					if not detail or param_vals[tbl] == pk then
-						row = changed_scan:first('[]', {[tbl] = pk})
-					end
-					if row then
-						add(rows, row)
-					else
-						add(removed_pks, {pk})
-					end
-				end
-			end
-			return {rows = rows, removed_pks = removed_pks}
 		end,
 		can_change_row = function(self, vals)
 			local public, owner, locked = db():find(tbl,

@@ -258,7 +258,8 @@ local function scan_rowset_init(rs, opt, ...)
 
 	local scan     --the prepared scan, built on first use
 	local scans_by_params = {} --{'NAME1 NAME2' -> scan}; params sorted; '' for none.
-	local row_scan        --loads one row by params + pk; nil if it can't be built
+	local row_scan        --unfiltered pk lookup for saves
+	local load_scan_row   --pk lookup through the scan for no params
 	local is_prepared     --prepare() ran to the end
 	local write_table
 	local key_names = {}  --{NAME,...} outputs holding write_table's pk
@@ -266,7 +267,7 @@ local function scan_rowset_init(rs, opt, ...)
 	local seq_name        --output holding write_table's auto-inc col
 	local is_seq_pk       --the auto-inc col is the whole pk: ids reservable
 
-	local insert_row, update_row, delete_row, load_row --fw. decl.
+	local insert_row, update_row, delete_row, load_row, load_row_by_pk --fw. decl.
 	local reserve_ids --fw. decl.
 	local changed_rows_loader, load_scan_changed_rows --fw. decl.
 
@@ -313,7 +314,6 @@ local function scan_rowset_init(rs, opt, ...)
 				f = {readonly = true}
 			end
 			f.name = name
-			f.index = i
 			fields[i] = f
 		end
 		rs.fields = fields
@@ -387,8 +387,8 @@ local function scan_rowset_init(rs, opt, ...)
 			end
 		end
 
-		--reloading one row repeats the same output over a pk lookup, which
-		--is only possible with one member and every output col coming
+		--reading one row unfiltered repeats the same output over a pk lookup,
+		--which is only possible with one member and every output col coming
 		--from a table col.
 		local member = next(scan.member_scans)
 		local outputs = write_table and not next(scan.member_scans, member)
@@ -408,8 +408,10 @@ local function scan_rowset_init(rs, opt, ...)
 			end
 			row_scan = db:scan(write_table, cat(terms, ', '), member)
 				:select(outputs):null_value(null)
-			--reload_row() reads a missing load_row() as nothing to reload,
-			--but a load_row() returning nothing as the row being gone.
+			rs.load_row_by_pk = load_row_by_pk
+		end
+
+		if write_table and scan.can_fetch_by_pk then
 			rs.load_row = load_row
 		end
 
@@ -465,7 +467,20 @@ local function scan_rowset_init(rs, opt, ...)
 		return load(changes, param_vals)
 	end
 
+	--loading one row
+
 	--[[local]] function load_row(self, vals)
+		load_scan_row = load_scan_row or scan:make_load_row(key_names)
+		local pk_vals = {}
+		for i, name in ipairs(key_names) do
+			pk_vals[i] = old_or_val(vals, name)
+		end
+		--the row of a file read is loaded outside of a save's txn.
+		return rs.db():atomic('any', load_scan_row, empty,
+			unpack(pk_vals, 1, #key_names))
+	end
+
+	--[[local]] function load_row_by_pk(self, vals)
 		local args = {}
 		for _, name in ipairs(key_names) do
 			args[name] = old_or_val(vals, name)
