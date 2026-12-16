@@ -113,7 +113,8 @@ SCHEMA WORDS AND METHODS
 TABLE ACTIONS
 
 	table_schema.actions = {def1,...}
-		def: {name = 'foo', label = 'Foo', reload = false, fn = fn(db, pks)}
+		def: {name = 'foo', label = 'Foo', reload = false,
+			allow = fn(db)|'role', fn = fn(db, pks)}
 
 	- declared in paper schema with `action(def)` as a table-level flag, or
 	  with `action(table_name, def)` after the table.
@@ -608,6 +609,13 @@ function schema.env.label(text)
 	return attr_flag('label', text)
 end
 
+function schema.env.allow(role)
+	return function(self, tbl, fld)
+		assert(tbl.is_table and not fld, 'allow is a table flag')
+		tbl.allow = role
+	end
+end
+
 function schema.env.name_col(self, tbl, fld)
 	assert(tbl.is_table and fld, 'name_col is a table field flag')
 	tbl.name_col = fld.col
@@ -645,6 +653,9 @@ end
 function schema:add_action(arg1, arg2)
 	local function add_action(tbl, def)
 		if getfenv(def.fn) == self.env then setfenv(def.fn, _G) end
+		if isfunc(def.allow) and getfenv(def.allow) == self.env then
+			setfenv(def.allow, _G)
+		end
 		add(attr(tbl, 'actions'), def)
 	end
 	if isstr(arg1) then --standalone: action('user', def)

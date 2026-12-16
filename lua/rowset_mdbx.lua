@@ -364,10 +364,15 @@ local function scan_rowset_init(rs, opt, ...)
 					assertf(not names[action.name],
 						'rowset %s: action name taken: %s', rs.name, action.name)
 					names[action.name] = true
+					local allow = action.allow
+					if isfunc(allow) then
+						allow = function() return action.allow(rs.db()) end
+					end
 					add(rs.actions, {
 						name = action.name, label = action.label,
 						reload = action.reload,
 						accept_rows = action.accept_rows,
+						allow = allow,
 						fn = function(self, pks)
 							action.fn(rs.db(), pks)
 						end,
@@ -673,6 +678,7 @@ dynamic_rowset('^lookup_(.+)$', function(tbl)
 	local sel = cat(cols, ', ')
 	return scan_rowset{
 		is_lookup = true,
+		allow = schema.allow,
 		scan = function(db) return db:scan(tbl, ''):select(sel) end,
 		pk = cat(schema.pk, ' '),
 		name_col = name_col,
@@ -705,6 +711,7 @@ dynamic_rowset('^table_(.+)$', function(tbl)
 		rs.category = schema.category
 		rs.icon = schema.icon
 		rs.internal = schema.internal
+		rs.allow = schema.allow
 		return rs
 	end
 	local params = {}
@@ -748,6 +755,7 @@ dynamic_rowset('^table_(.+)$', function(tbl)
 		category = schema.category,
 		icon = schema.icon,
 		internal = schema.internal,
+		allow = schema.allow,
 		scan = function(db, param_names)
 			if server_param and param_names[server_param] then
 				local fk = db:table_schema(tbl).fks[server_param]

@@ -50,11 +50,14 @@ Rowset attributes to set (* = server-only):
 	ACTIONS
 		actions          : [{name = 'foo', label = 'Foo', reload = false,
 		                     accept_rows = 0|1|'n',
+		                     allow = fn(rs)|'role',
 		                     fn = fn(rs, pks, params)},...]
 		                                 custom actions, in the grid's Actions menu;
 		                                 accept_rows: number of selected rows the
 		                                 action works on: none, one, or one or more
 		                                 (default 'n')
+		                                 allow: optional additional access rule for
+		                                 the menu and action execution
 	*	allow           : f|'r1 ...'    allow only if current user has a matching role
 
 Field attributes to set:
@@ -410,6 +413,16 @@ function decode_params(param_defs)
 	return param_vals
 end
 
+local function is_allowed(rule, rs)
+	if isfunc(rule) then
+		return rule(rs)
+	elseif isstr(rule) then
+		local roles = user'roles'
+		return roles and roles[rule]
+	end
+	return true
+end
+
 function virtual_rowset(init, ...)
 
 	local rs = {}
@@ -657,17 +670,19 @@ function virtual_rowset(init, ...)
 			rs.client_params[name] = client_param
 		end
 		local client_actions = rs.actions and {}
-		for i, action in ipairs(rs.actions or empty) do
-			local label = action.label
-			if translate and label then
-				label = S_for('rowset', action.name, label)
+		for _, action in ipairs(rs.actions or empty) do
+			if is_allowed(action.allow, rs) then
+				local label = action.label
+				if translate and label then
+					label = S_for('rowset', action.name, label)
+				end
+				add(client_actions, {
+					name   = action.name,
+					label  = label,
+					reload = action.reload,
+					accept_rows = action.accept_rows or 'n',
+				})
 			end
-			client_actions[i] = {
-				name   = action.name,
-				label  = label,
-				reload = action.reload,
-				accept_rows = action.accept_rows or 'n',
-			}
 		end
 		merge(res, {
 			can_add_rows = rs.can_add_rows,
@@ -1053,11 +1068,7 @@ function virtual_rowset(init, ...)
 	end
 
 	function rs:check_allow()
-		if isfunc(rs.allow) then
-			allow(rs:allow())
-		elseif isstr(rs.allow) then
-			allow(user('roles')[rs.allow])
-		end
+		allow(is_allowed(rs.allow, rs))
 	end
 
 	function rs:respond(out_format)
@@ -1140,6 +1151,7 @@ function virtual_rowset(init, ...)
 			if a.name == post.action then action = a end
 		end
 		checkfound(action, 'action not found')
+		allow(is_allowed(action.allow, rs))
 		local pks = checkarg(post.pks)
 		local accept_rows = action.accept_rows or 'n'
 		if accept_rows == 1 then
