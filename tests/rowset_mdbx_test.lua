@@ -325,6 +325,182 @@ function test.changed_rows_with_params()
 	end, schema)
 end
 
+function test.join_changed_rows()
+	local schema = mdbx_schema()
+	schema:import(function()
+		import'schema_mdbx'
+		tables.team = {id, idpk, name, text}
+		tables.player = {id, idpk, team_id, id, ix, name, text}
+	end)
+	with_db('join_changed_rows', function(tdb)
+		tdb:atomic('w', function()
+			tdb:insert('team', '{}', {id = 1, name = 'red'})
+			tdb:insert('player', '{}', {id = 2, team_id = 1, name = 'a'})
+		end)
+		rowset.players = scan_rowset{
+			pk = 'player_id',
+			scan = function(db)
+				return db:scan('player/team_id', 'team_id = :team')
+					:join'team.id = player.team_id'
+					:select'player.id player_id, player.name, team.name team_name'
+			end,
+		}
+		rowset.pairs = scan_rowset{
+			pk = 'id',
+			scan = function(db)
+				return db:scan('player', '', 'a'):join'player@b.id = a.id'
+					:select'a.id, b.name'
+			end,
+		}
+		--the child scan reads the outer table, so a player change can affect
+		--other players' rows.
+		rowset.staffed = scan_rowset{
+			pk = 'player_id',
+			scan = function(db)
+				local p = db:scan('player', '', 'p')
+				local t = db:scan('team', {{'id', '=', {scan = p, col = 'team_id'}}})
+					:where_has'player@x.team_id = team.id'
+				return p:join(t):select'p.id player_id, team.name team_name'
+			end,
+		}
+		local rs = rowset.players
+		rs:prepare()
+		rowset.pairs:prepare()
+		rowset.staffed:prepare()
+		local args = {team = 1}
+		local since = {since_txn_id = rs:load(args).txn_id}
+		tdb:atomic('w', function()
+			tdb:insert('player', '{}', {id = 3, team_id = 1, name = 'b'})
+			tdb:update('player', '{}', {id = 2, team_id = 2})
+		end)
+		tdb:atomic('w', tdb.update, tdb, 'player', '{}', {id = 3, name = 'c'})
+		local res = rs:exec_load_changed_rows(args, since)
+		assert(not res.reload and #res.rows == 1 and #res.removed_pks == 1)
+		local row = res.rows[1]
+		assert(row[1] == 3 and row[2] == 'c' and row[3] == 'red')
+		assert(res.removed_pks[1][1] == 2)
+		assert(rowset.pairs:exec_load_changed_rows({}, since).reload)
+		assert(rowset.staffed:exec_load_changed_rows({}, since).reload)
+		tdb:atomic('w', tdb.update, tdb, 'team', '{}', {id = 1, name = 'blue'})
+		res = rs:exec_load_changed_rows(args, since)
+		assert(res.reload and not res.rows and not res.removed_pks)
+		rowset.players = nil
+		rowset.pairs = nil
+		rowset.staffed = nil
+	end, schema)
+end
+
+function test.join_save()
+	local schema = mdbx_schema()
+	schema:import(function()
+		import'schema_mdbx'
+		tables.person = {id, idpk, boss_id, id, name, text}
+	end)
+	with_db('join_save', function(tdb)
+		tdb:atomic('w', function()
+			tdb:insert('person', '{}', {id = 1, name = 'a'})
+			tdb:insert('person', '{}', {id = 2, name = 'b'})
+			tdb:insert('person', '{}', {id = 3, name = 'c', boss_id = 1})
+		end)
+		rowset.people = scan_rowset{
+			pk = 'person_id',
+			scan = function(db)
+				local p = db:scan('person', 'id = :id', 'p')
+					:filter('name', function(r) return r.name ~= 'd' end)
+				local b = db:scan('person', {{'id', '=', {scan = p, col = 'boss_id'}}}, 'b')
+					:filter('name', function(r) return r.name ~= 'c' end)
+				return p:join(b)
+					:filter('b.name', function(r) return r.name ~= 'b' end)
+					:select'p.id person_id, p.name, p.boss_id, b.id manager, b.name boss, p.id copy_id'
+			end,
+		}
+		local rs = rowset.people
+		rs:prepare()
+		assert(rs.fields.boss.readonly and rs.fields.manager.readonly)
+		local function save(op, vals)
+			local res = rs:apply_changes({rows = {{type = op, values = vals}}}, {})
+			return res.rows[1]
+		end
+		--the pk is selected twice: the row is found by person_id, not copy_id.
+		local rt = save('update', {
+			['person_id:old'] = 3, name = 'd', boss_id = 2, boss = 'x', manager = 1,
+			copy_id = 2,
+		})
+		assert(not rt.error and rt.values[1] == 3 and rt.values[2] == 'd')
+		assert(rt.values[4] == 2 and rt.values[5] == 'b')
+		rt = save('new', {person_id = 4, name = 'e', boss_id = 99})
+		assert(rt.remove and not rt.error)
+		rt = save('update', {['person_id:old'] = 3, name = 'c', boss_id = 3})
+		assert(rt.remove and not rt.error)
+		rt = save('update', {['person_id:old'] = 99, name = 'gone'})
+		assert(rt.remove and rt.error)
+		tdb:atomic('r', function()
+			assert(tdb:find('person', 'name', 2) == 'b')
+			assert(tdb:find('person', 'boss_id', 3) == 3)
+			assert(tdb:find('person', 'boss_id', 4) == 99)
+		end)
+		rowset.people = nil
+	end, schema)
+end
+
+function test.join_row_options()
+	local schema = mdbx_schema()
+	schema:import(function()
+		import'schema_mdbx'
+		tables.invoice = {id, idpk, closed, bool}
+		tables.line = {id, idpk, invoice_id, id, name, text}
+	end)
+	with_db('join_row_options', function(tdb)
+		tdb:atomic('w', function()
+			tdb:insert('invoice', '{}', {id = 1, closed = true})
+			tdb:insert('invoice', '{}', {id = 2, closed = false})
+			tdb:insert('line', '{}', {id = 1, invoice_id = 1, name = 'a'})
+			tdb:insert('line', '{}', {id = 2, invoice_id = 2, name = 'b'})
+			tdb:insert('line', '{}', {id = 3, invoice_id = 9, name = 'c'})
+		end)
+		rowset.lines = scan_rowset{
+			pk = 'id',
+			readonly_col = 'locked',
+			no_remove_col = 'closed',
+			field_attrs = {
+				locked = {
+					compute = function(rs, vals)
+						--a number, to check JS truthiness: 0 is unset, 1 is set.
+						return vals.closed and vals.name == 'a' and 1 or 0
+					end,
+				},
+			},
+			scan = function(db)
+				return db:scan('line', '', 'l'):join'invoice@i.id = l.invoice_id'
+					:select'l.id, l.invoice_id, l.name, i.closed, i.closed locked'
+			end,
+		}
+		local rs = rowset.lines
+		rs:prepare()
+		local rows = rs:load({}, {rows = true}).rows
+		assert(rows[1][5] == 1 and rows[2][5] == 0)
+		local res = rs:apply_changes({rows = {
+			{type = 'update', values = {
+				['id:old'] = 1, name = 'x', invoice_id = 2, locked = false, closed = false,
+			}},
+			{type = 'remove', values = {['id:old'] = 1, closed = false}},
+			{type = 'remove', values = {['id:old'] = 3}},
+			{type = 'update', values = {['id:old'] = 99, name = 'x'}},
+			{type = 'update', values = {['id:old'] = 2, name = 'a', invoice_id = 1}},
+			{type = 'remove', values = {['id:old'] = 2}},
+		}}, {})
+		for i = 1, 4 do assert(res.rows[i].error and not res.rows[i].remove) end
+		assert(not res.rows[5].error and res.rows[5].values[5] == 1)
+		assert(res.rows[6].error and not res.rows[6].remove)
+		tdb:atomic('r', function()
+			assert(tdb:find('line', 'name', 1) == 'a')
+			assert(tdb:find('line', 'invoice_id', 2) == 1)
+			assert(tdb:exists('line', 3))
+		end)
+		rowset.lines = nil
+	end, schema)
+end
+
 --one row and the changed rows of a rowset over a filtered scan are loaded by
 --pk: a row rejected by the filter or by the scan's exact key is not loaded,
 --and is sent as removed.

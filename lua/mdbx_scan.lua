@@ -478,7 +478,8 @@ function Db:scan(tbl, path, alias)
 	scan.db = db
 	scan.table = schema.name --the index's own name when scanning an index
 	scan.base_table = base_schema.name
-	scan.member_scans = {[alias or base_schema.name] = scan}
+	scan.pk_member = alias or base_schema.name
+	scan.member_scans = {[scan.pk_member] = scan}
 	scan.arg_fields = {}
 
 	--path parsing, validation, analysis --------------------------------------
@@ -583,6 +584,16 @@ function Db:scan(tbl, path, alias)
 	local is_index = schema.is_index
 	local key_n = #schema.key_fields
 	local exact_key = eq_n >= key_n
+	if exact_key and (not is_index or schema.is_unique) then
+		scan.unique_key_params = eq_params
+		--a unique index allows repeated null keys. '=' skips nulls.
+		for i = 1, key_n do
+			if path[i][2] == 'is' and not schema.key_fields[i].not_null then
+				scan.unique_key_params = nil
+				break
+			end
+		end
+	end
 	scan.is_index = is_index
 	scan.can_next_group = not exact_key --no groups when entire key is pinned
 	reverse = reverse or false
@@ -907,12 +918,12 @@ function Db:scan(tbl, path, alias)
 			end
 		end
 
-		function scan.reset(args)
+		function scan.reset(args, unfiltered)
 			scan.args = args
 			empty_scan = false
-			if exact_write and not exact_write() then
+			if not unfiltered and exact_write and not exact_write() then
 				empty_scan = true
-			elseif order_ranges then
+			elseif not unfiltered and order_ranges then
 				order_ranges(args)
 			end
 			range_i = 0
@@ -923,7 +934,8 @@ function Db:scan(tbl, path, alias)
 		--a record is in the scan when it has the exact key, if any, and its
 		--range_rec part falls in one sub-range: [lo, hi), as seek_next() walks.
 		local lo_rec, hi_rec -- MDBX_val: one sub-range's bounds
-		function scan.is_row_in_scan() -- -> true | nil
+		function scan.is_row_in_scan(unfiltered) -- -> true | nil
+			if unfiltered then return true end
 			if empty_scan then return end
 			if not lo_rec then
 				lo_rec, hi_rec = MDBX_val(), MDBX_val()
@@ -970,10 +982,10 @@ function Db:scan(tbl, path, alias)
 			return true
 		end
 
-		function scan.reset(args)
+		function scan.reset(args, unfiltered)
 			scan.args = args
 			empty_scan = false
-			if exact_write and not exact_write() then
+			if not unfiltered and exact_write and not exact_write() then
 				empty_scan = true
 			end
 			yielded = false
@@ -982,7 +994,8 @@ function Db:scan(tbl, path, alias)
 		end
 
 		--a record is in the scan when it has the exact key, if any.
-		function scan.is_row_in_scan() -- -> true | nil
+		function scan.is_row_in_scan(unfiltered) -- -> true | nil
+			if unfiltered then return true end
 			if empty_scan then return end
 			if not exact_write then return true end
 			return C.schema_key_cmp_rec(key_rec, exact_rec) == 0 or nil
@@ -1137,6 +1150,7 @@ function Db:scan(tbl, path, alias)
 	--make the base row (pk, val) the current row, for is_row_in_scan() and the col
 	--decoders, without moving the cursor.
 	function scan.set_row(pk, pk_sz, val, val_sz)
+		found = true
 		if is_index then
 			key_rec.data, key_rec.size = schema:row_key(db, pk, pk_sz, val, val_sz)
 			val_rec.data, val_rec.size = pk, pk_sz
@@ -1312,6 +1326,7 @@ function Scan:filter(cols, accept)
 		--accept can read more than the current row, so is_row_in_scan() can't
 		--check it.
 		self.can_fetch_by_pk = false
+		self.unique_key_params = nil
 		cols, accept = nil, cols
 	else
 		local members, col_list, names = col_specs(self, cols, 'filter')
@@ -1334,8 +1349,8 @@ function Scan:filter(cols, accept)
 	end
 	if self.can_fetch_by_pk then
 		local is_row_in_scan = self.is_row_in_scan
-		self.is_row_in_scan = function()
-			if is_row_in_scan() and accept() then return true end
+		self.is_row_in_scan = function(unfiltered)
+			if is_row_in_scan(unfiltered) and (unfiltered or accept()) then return true end
 		end
 	end
 	self.can_next_group = nil --a retry would jump past a same-key candidate
@@ -1599,6 +1614,7 @@ end
 local function set_filter(scan1, scan2, keep_matched, what)
 	update(scan1.source_tables, scan2.source_tables)
 	scan1.can_fetch_by_pk = false
+	scan1.unique_key_params = nil
 	local names = scan1.out_cols
 	assertf(names and scan2.out_cols,
 		'%s: select()/aggregate() required first', what)
@@ -1732,7 +1748,6 @@ local function join_scan(outer, inner, left, accept)
 	local join = object(Scan)
 	join.source_tables = -- {table -> true}
 		update({}, outer.source_tables, inner.source_tables)
-	join.can_fetch_by_pk = false
 	join.db = outer.db
 	join.arg_fields = merge_arg_fields(outer.arg_fields, inner.arg_fields)
 	--col_decoder() resolves a member against outer first, so a duplicate
@@ -1757,25 +1772,47 @@ local function join_scan(outer, inner, left, accept)
 		end
 	end
 	local in_inner, args
+	local function first_inner()
+		inner.reset(args)
+		return next_inner()
+	end
 	function join.next()
 		if in_inner then
 			if next_inner() then return true end
 			in_inner = nil
 		end
 		while outer.next() do
-			inner.reset(args)
-			if next_inner() then
+			if first_inner() then
 				in_inner = true
 				return true
 			end
 			if left then return true end
 		end
 	end
-	function join.reset(reset_args)
+	function join.reset(reset_args, unfiltered)
 		args = reset_args
 		join.args = reset_args
-		outer.reset(reset_args)
+		outer.reset(reset_args, unfiltered)
 		in_inner = nil
+	end
+	join.can_fetch_by_pk = outer.can_fetch_by_pk and inner.unique_key_params ~= nil
+	if join.can_fetch_by_pk then
+		for _, param in ipairs(inner.unique_key_params) do
+			local src = param.scan
+			if param.get or src and outer.member_scans[src.pk_member] ~= src then
+				join.can_fetch_by_pk = false
+				break
+			end
+		end
+	end
+	if join.can_fetch_by_pk then
+		join.base_table = outer.base_table
+		join.pk_member = outer.pk_member
+		join.set_row = outer.set_row
+		function join.is_row_in_scan(unfiltered)
+			if not outer.is_row_in_scan(unfiltered) then return end
+			return first_inner() or left
+		end
 	end
 	join.found = left and outer_found or function()
 		return outer_found() and inner_found()
@@ -1840,6 +1877,7 @@ function Scan:child_scan(child)
 	if isstr(child) then child = inner_scan(parent, child) end
 	update(child.source_tables, parent.source_tables)
 	child.can_fetch_by_pk = false
+	child.unique_key_params = nil
 	local reset, next_row, found = child.reset, child.next, child.found
 	function child.reset(args)
 		if parent.found() then reset(args) end
@@ -2083,6 +2121,7 @@ local row_count_field = {type = 'number', min = 0, decimals = 0,
 --the underlying scan to exhaustion for a match that will never come.
 function Scan:limit(limit, offset)
 	self.can_fetch_by_pk = false
+	self.unique_key_params = nil
 	local scan = self
 	local next_row, reset = scan.next, scan.reset
 	local limit_arg = type(limit) == 'table' and limit.arg
@@ -2141,6 +2180,7 @@ NOTE: Sort result is unstable!
 ]]
 function Scan:sort(spec)
 	self.can_fetch_by_pk = false
+	self.unique_key_params = nil
 	local scan = self
 	local get = scan.get
 	assert(get, 'sort: select()/aggregate() required first')
@@ -2238,6 +2278,7 @@ end
 --next() iterates groups; next_in_group() iterates pks in current group.
 function Scan:group_by(cols)
 	self.can_fetch_by_pk = false
+	self.unique_key_params = nil
 	local next_row = self.next
 	local by_group = self.can_next_group
 	local ncols = #cols
@@ -2390,6 +2431,7 @@ the caller can read every field without copying it through get().
 ]]
 function Scan:aggregate(agg, cols, hash)
 	self.can_fetch_by_pk = false
+	self.unique_key_params = nil
 	local scan = self
 
 	local function col_reader(c, comparison)
@@ -2563,6 +2605,7 @@ selected or aggregated field.
 ]]
 function Scan:distinct(cols, hash)
 	self.can_fetch_by_pk = false
+	self.unique_key_params = nil
 	if not hash then
 		return self:group_by(cols)
 	end
@@ -2631,6 +2674,8 @@ function Scan:for_update()
 	local scan = self
 	assert(scan.get, 'for_update: select()/aggregate() required first')
 	if scan.materialized then return scan end
+	scan.can_fetch_by_pk = false
+	scan.unique_key_params = nil
 	local next_row, get, close = scan.next, scan.get, scan.close
 	local set_row = serve_row(scan)
 	local rows, row, row_i, found
@@ -2807,7 +2852,7 @@ end
 --made the scan's current row and read in output-column order, or nil when it
 --is missing or outside the scan for the args of the last reset(). returns
 --nothing when the scan can't load rows by pk.
-local function make_load_row_raw(scan, key_names)
+local function make_load_row_raw(scan, key_names, unfiltered)
 	if not scan.can_fetch_by_pk or not scan.out_cols then
 		return
 	end
@@ -2820,7 +2865,7 @@ local function make_load_row_raw(scan, key_names)
 	for _, name in ipairs(key_names) do
 		local spec = assertf(out_specs[name],
 			'make_load_row_raw: pk col not in output: %s', name)
-		if spec.table ~= tbl or not schema.fields[spec.col].key_index
+		if spec.member ~= scan.pk_member or not schema.fields[spec.col].key_index
 			or key_cols[spec.col]
 		then
 			return
@@ -2835,7 +2880,10 @@ local function make_load_row_raw(scan, key_names)
 		local exists, value, value_size = db:find_raw(tbl, raw_pk, raw_pk_size)
 		if not exists then return end
 		scan.set_row(raw_pk, raw_pk_size, value, value_size)
-		if not scan.is_row_in_scan() then return end
+		if not scan.is_row_in_scan(unfiltered) then
+			if unfiltered then return nil, 'no_match' end
+			return
+		end
 		local row = {} -- {val1, ...}, output-column order
 		for output_i, get in ipairs(getters) do
 			local v = get()
@@ -2850,6 +2898,13 @@ function Scan:make_load_changed_rows(pk)
 	if not load_row_raw then return end
 	local db = self.db
 	local tbl = self.base_table
+	local self_join = false
+	for member, scan in pairs(self.member_scans) do
+		if member ~= self.pk_member and scan.base_table == tbl then
+			self_join = true
+			break
+		end
+	end
 	local schema = db:table_schema(tbl)
 	local key_rec = MDBX_val() -- {data, size}, encoded source PK
 	local pk_getters = {} -- {key_i -> get()}, result-PK order
@@ -2863,7 +2918,11 @@ function Scan:make_load_changed_rows(pk)
 		local seen_keys = {} -- {raw_pk -> true}
 		self.reset(param_vals)
 		for table_name, raw_pk in changes do
-			if table_name == tbl and not seen_keys[raw_pk] then
+			--one inner change can affect many outer rows.
+			if self_join or table_name ~= tbl then
+				return false
+			end
+			if not seen_keys[raw_pk] then
 				seen_keys[raw_pk] = true
 				--a row outside the scan for these args is sent as removed,
 				--like a deleted row.
@@ -2886,15 +2945,16 @@ function Scan:make_load_changed_rows(pk)
 end
 
 --load_row(args, pk_val1, ...) -> row | nil: see make_load_row_raw(); the pk
---vals are in the base table's pk order.
-function Scan:make_load_row(key_names)
-	local load_row_raw = make_load_row_raw(self, key_names)
+--vals are in the base table's pk order. unfiltered skips outer and result
+--filters but keeps joins, returning nil, 'no_match' for a missing inner row.
+function Scan:make_load_row(key_names, unfiltered)
+	local load_row_raw = make_load_row_raw(self, key_names, unfiltered)
 	if not load_row_raw then return end
 	local db = self.db
 	local schema = db:table_schema(self.base_table)
 	local pk_buf = u8a(MDBX_MAX_KEY_SIZE) -- the encoded pk
 	return function(args, ...)
-		self.reset(args)
+		self.reset(args, unfiltered)
 		local pk_size = mdbx_encode_key(db, schema, 'get', nil, false,
 			pk_buf, MDBX_MAX_KEY_SIZE, schema.key_cols, nil, ...)
 		return load_row_raw(pk_buf, pk_size)

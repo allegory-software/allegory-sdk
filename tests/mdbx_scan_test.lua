@@ -1518,6 +1518,90 @@ function test.join_to_unique_index()
 	end)
 end
 
+function test.join_fetch_by_pk()
+	with_db('join_fetch_by_pk', function(db)
+		build_join_spec_fixture(db)
+		db:begin'r'
+		local s = db:scan('sessions/user_id', 'user_id = :user', 's')
+		local u = db:scan('users', {{'id', '=', {scan = s, col = 'user_id'}}})
+		u:filter('id', function(r) return r.id == 2 end)
+		local scan = s:left_join(u)
+			:left_join'users@boss.id = users.manager_id'
+			:join'sessions@copy.token = s.token'
+			:select's.id sid, users.id uid, boss.id boss, copy.id cid, copy.user_id user'
+			:null_value(null)
+		local load = assert(scan:make_load_row{'sid'})
+		assert(not scan:make_load_row{'cid'})
+		local function check(user, id)
+			local args = {user = user}
+			local rows = scan:rows_array('[]', args)
+			local row = load(args, id)
+			for _, r in ipairs(rows) do
+				if r[1] == id then
+					for i = 1, #scan.out_cols do assert(row[i] == r[i]) end
+					return
+				end
+			end
+			assert(not row)
+		end
+		check(2, 13)
+		check(1, 11)
+		check(1, 13)
+		check(2, 99)
+		assert(load({user = 2}, 13)[3] == 1)
+		assert(load({user = 1}, 12)[3] == null)
+		db:commit()
+		db:begin'r'
+		assert(load({user = 2}, 13)[5] == 2)
+		db:commit()
+	end)
+end
+
+function test.join_fetch_composite_pk()
+	with_db('join_fetch_composite_pk', function(db)
+		add_scan_data(db)
+		db:begin'w'
+		db:add_index('scan_rows', {'score', 'tenant_id', is_unique = true})
+		db:insert('scan_rows', '{}',
+			{tenant_id = 1, id = 4, status = 'ready', active = false})
+		db:commit()
+		db:begin'r'
+		local a = db:scan('scan_rows/status', 'status = :status', 'a')
+			:filter('id', function(r) return r.id ~= 3 end)
+		local id = a:col_decoder('a', 'id')
+		local function accept() return id() ~= 1 end
+		local scan = a:join('scan_rows@b.tenant_id,id = a.tenant_id,id', accept)
+			:filter('b.score', function(r) return r.score ~= nil end)
+			:select'a.tenant_id tenant, a.id id, b.id other, b.score score'
+		local load = assert(scan:make_load_row{'tenant', 'id'})
+		assert(not scan:make_load_row{'tenant', 'other'})
+		local args = {status = 'ready'}
+		local rows = scan:rows_array('[]', args)
+		assert(#rows == 1)
+		for id = 1, 4 do
+			local row = load(args, 1, id)
+			if id == rows[1][2] then
+				for i = 1, #scan.out_cols do assert(row[i] == rows[1][i]) end
+			else
+				assert(not row)
+			end
+		end
+		assert(not load({status = 'done'}, 2, 2))
+		local function by_score(path)
+			return db:scan('scan_rows', '', 'a')
+				:join(db:scan('scan_rows/score,tenant_id', path, 'b'))
+				:select'a.tenant_id tenant, a.id id, b.id other'
+				:make_load_row{'tenant', 'id'}
+		end
+		assert(not by_score('score = :score'))
+		assert(not by_score('score is :score, tenant_id = :tenant'))
+		local by_key = assert(by_score('score = :score, tenant_id = :tenant'))
+		assert(not by_key({tenant = 1, score = null}, 1, 1))
+		assert(by_key({tenant = 1, score = 10}, 1, 1)[3] == 2)
+		db:commit()
+	end)
+end
+
 --an added member is joinable from in turn, so hops chain.
 function test.join_chained()
 	with_db('join_chained', function(db)

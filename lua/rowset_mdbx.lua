@@ -22,7 +22,7 @@ SCAN ROWSET OPTIONS
 	is_lookup bool             optional; omit FK lookup attributes
 	on_rows_changed            optional; see LOADING CHANGED ROWS
 
-	plus every rowset.lua property (cols, hide_cols, ro_cols, rw_cols, etc.
+	plus every rowset.lua property: cols, hide_cols, ro_cols, rw_cols, etc.
 
 	Fields come from the scan's output cols. An output col that comes from a
 	table col gets its type, label, enum values, bounds and defaults from the
@@ -150,11 +150,14 @@ end
 --the one table whose rows match the rowset's rows one-to-one: every pk output
 --col comes from it, and together they are exactly its pk.
 local function find_write_table(db, out_specs, pk)
-	local tbl, cols = nil, {} -- cols: {col -> position in pk}
+	local tbl, member
+	local cols = {} -- {col -> position in pk}
 	for i, name in ipairs(pk) do
 		local spec = assertf(out_specs[name], 'pk col not in output: %s', name)
 		if not spec.table or (tbl and spec.table ~= tbl) then return end
+		if i > 1 and spec.member ~= member then return end
 		tbl = spec.table
+		member = spec.member
 		cols[spec.col] = i
 	end
 	local table_pk = db:table_schema(tbl).pk
@@ -165,7 +168,7 @@ local function find_write_table(db, out_specs, pk)
 	for i, col in ipairs(table_pk) do
 		assertf(cols[col] == i, 'pk cols not in the pk order of table %s', tbl)
 	end
-	return tbl
+	return tbl, member
 end
 
 --row change notifications ---------------------------------------------------
@@ -260,11 +263,11 @@ local function scan_rowset_init(rs, opt, ...)
 	local scans_by_params = {} --{'NAME1 NAME2' -> scan}; params sorted; '' for none.
 	local row_scan        --unfiltered pk lookup for saves
 	local load_scan_row   --pk lookup through the scan for no params
+	local load_joined_row --unfiltered joined row for saves
 	local is_prepared     --prepare() ran to the end
-	local write_table
+	local write_table, write_member
 	local key_names = {}  --{NAME,...} outputs holding write_table's pk
 	local key_cols  = {}  --{COL,...}  the pk cols themselves
-	local seq_name        --output holding write_table's auto-inc col
 	local is_seq_pk       --the auto-inc col is the whole pk: ids reservable
 
 	local insert_row, update_row, delete_row, load_row, load_row_by_pk --fw. decl.
@@ -295,6 +298,10 @@ local function scan_rowset_init(rs, opt, ...)
 		return scan
 	end
 
+	local function is_write_field(f)
+		return f.table == write_table and scan.out_specs[f.name].member == write_member
+	end
+
 	--building a scan resolves its table schema, which needs a transaction,
 	--so this runs on the first request rather than at load time.
 	local function prepare()
@@ -318,22 +325,22 @@ local function scan_rowset_init(rs, opt, ...)
 		end
 		rs.fields = fields
 
-		write_table = find_write_table(db, scan.out_specs, rs.pk)
+		write_table, write_member = find_write_table(db, scan.out_specs, rs.pk)
 
 		for _, f in ipairs(fields) do
-			if f.table ~= write_table then f.readonly = true end
+			if not is_write_field(f) then f.readonly = true end
 		end
 
 		if write_table then
 			local schema = db:table_schema(write_table)
 			local name_of_col = {}
 			for _, f in ipairs(fields) do
-				if f.table == write_table then
+				if is_write_field(f) then
 					name_of_col[f.col] = f.name
 				end
 			end
 			for i, col in ipairs(schema.pk) do
-				key_names[i] = name_of_col[col]
+				key_names[i] = rs.pk[i]
 				key_cols[i] = col
 			end
 			--the client binds params of a domain to the col groups of that domain:
@@ -345,9 +352,7 @@ local function scan_rowset_init(rs, opt, ...)
 				rs.domains[cat(key_names, ' ')] = write_table
 			end
 			local seq_field = schema.autoinc_field
-			seq_name = seq_field and name_of_col[seq_field.col]
-			is_seq_pk = seq_name ~= nil and #key_names == 1
-				and key_names[1] == seq_name
+			is_seq_pk = seq_field and #key_cols == 1 and key_cols[1] == seq_field.col
 			rs.insert_row = insert_row
 			rs.update_row = update_row
 			rs.delete_row = delete_row
@@ -392,9 +397,7 @@ local function scan_rowset_init(rs, opt, ...)
 			end
 		end
 
-		--reading one row unfiltered repeats the same output over a pk lookup,
-		--which is only possible with one member and every output col coming
-		--from a table col.
+		--for a single table, repeat the same output over a pk lookup.
 		local member = next(scan.member_scans)
 		local outputs = write_table and not next(scan.member_scans, member)
 			and {}
@@ -414,9 +417,21 @@ local function scan_rowset_init(rs, opt, ...)
 			row_scan = db:scan(write_table, cat(terms, ', '), member)
 				:select(outputs):null_value(null)
 			rs.load_row_by_pk = load_row_by_pk
+		elseif write_table and scan.can_fetch_by_pk and write_member == scan.pk_member then
+			local needs_args = false
+			for name, inner in pairs(scan.member_scans) do
+				if name ~= write_member and next(inner.arg_fields) then
+					needs_args = true
+					break
+				end
+			end
+			if not needs_args then
+				load_joined_row = scan:make_load_row(key_names, true)
+				rs.load_row_by_pk = load_row_by_pk
+			end
 		end
 
-		if write_table and scan.can_fetch_by_pk then
+		if write_table and scan.table and scan.can_fetch_by_pk then
 			rs.load_row = load_row
 		end
 
@@ -474,18 +489,23 @@ local function scan_rowset_init(rs, opt, ...)
 
 	--loading one row
 
-	--[[local]] function load_row(self, vals)
-		load_scan_row = load_scan_row or scan:make_load_row(key_names)
+	local function load_one_row(load, vals)
 		local pk_vals = {}
 		for i, name in ipairs(key_names) do
 			pk_vals[i] = old_or_val(vals, name)
 		end
 		--the row of a file read is loaded outside of a save's txn.
-		return rs.db():atomic('any', load_scan_row, empty,
+		return rs.db():atomic('any', load, empty,
 			unpack(pk_vals, 1, #key_names))
 	end
 
+	--[[local]] function load_row(self, vals)
+		load_scan_row = load_scan_row or scan:make_load_row(key_names)
+		return load_one_row(load_scan_row, vals)
+	end
+
 	--[[local]] function load_row_by_pk(self, vals)
+		if load_joined_row then return load_one_row(load_joined_row, vals) end
 		local args = {}
 		for _, name in ipairs(key_names) do
 			args[name] = old_or_val(vals, name)
@@ -496,7 +516,7 @@ local function scan_rowset_init(rs, opt, ...)
 	local function written_vals(vals)
 		local t = {}
 		for _, f in ipairs(rs.fields) do
-			if f.table == write_table and not f.readonly then
+			if is_write_field(f) and not f.readonly then
 				local v = vals[f.name]
 				if v ~= nil then t[f.col] = v end
 			end
@@ -538,7 +558,9 @@ local function scan_rowset_init(rs, opt, ...)
 			end
 			--row deleted by another user: write nothing; reload_row() finds
 			--it gone and answers remove.
-			if not db:exists(write_table, unpack(keys, 1, #key_names)) then
+			if not rs.readonly_col
+				and not db:exists(write_table, unpack(keys, 1, #key_names))
+			then
 				return
 			end
 			db:update(write_table, '{}', t)

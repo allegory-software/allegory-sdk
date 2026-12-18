@@ -547,6 +547,13 @@ function virtual_rowset(init, ...)
 		if not rs.update_row then rs.can_change_rows = false end
 		if not rs.delete_row then rs.can_remove_rows = false end
 
+		if rs.readonly_col and rs.can_change_rows ~= false
+			or rs.no_remove_col and rs.can_remove_rows ~= false
+		then
+			assertf(rs.load_row_by_pk or rs.load_row,
+				'rowset %s: row restrictions require load_row_by_pk() or load_row()', rs.name)
+		end
+
 		local has_server_default_pk = false
 		for _, col in ipairs(pk_names) do
 			has_server_default_pk = has_server_default_pk
@@ -746,14 +753,31 @@ function virtual_rowset(init, ...)
 		end
 	end
 
+	local function check_row_option(col, vals, message)
+		local load_row = rs.load_row_by_pk or rs.load_row
+		local ok, row = catch(row_errtypes, load_row, rs, vals)
+		if not ok then return false, db_error(row) end
+		if not row then return false, 'row not found' end
+		local field = rs.fields[col]
+		if field.compute then update_computed_fields(row) end
+		--the client tests the flag with JS truthiness on the JSON value.
+		local v = row[field.index]
+		if v == nil or v == null or v == false or v == 0 or v == '' then
+			return true
+		end
+		return false, message
+	end
+
 	local function reload_row(op, rt, row_values)
 		local load_row = rs.load_row_by_pk or rs.load_row
 		if not load_row then return end
-		local ok, row = catch(row_errtypes, load_row, rs, row_values)
+		local ok, row, reason = catch(row_errtypes, load_row, rs, row_values)
 		if ok then
 			if op == 'insert' or op == 'update' then
 				if not row then
-					if op == 'insert' then
+					if reason == 'no_match' then
+						rt.remove = true
+					elseif op == 'insert' then
 						rt.error = S('inserted_record_not_found',
 							'Inserted record could not be loaded back')
 					else
@@ -975,6 +999,10 @@ function virtual_rowset(init, ...)
 			elseif row.type == 'update' then
 				local files = take_files(row.values, pk_names)
 				local can, err, field_errors = rs:can_change_row(row.values)
+				if can ~= false and rs.readonly_col then
+					can, err = check_row_option(rs.readonly_col, row.values,
+						'row is read-only')
+				end
 				if can ~= false then
 					local old_names = load_old_file_names('update', row.values)
 					local ok, err = catch(row_errtypes, rs.update_row, self, row.values)
@@ -997,6 +1025,10 @@ function virtual_rowset(init, ...)
 				end
 			elseif row.type == 'remove' then
 				local can, err, field_errors = rs:can_remove_row(row.values)
+				if can ~= false and rs.no_remove_col then
+					can, err = check_row_option(rs.no_remove_col, row.values,
+						'row cannot be deleted')
+				end
 				if can ~= false then
 					local old_names = load_old_file_names('remove', row.values)
 					local ok, err = catch(row_errtypes, rs.delete_row, self, row.values)
