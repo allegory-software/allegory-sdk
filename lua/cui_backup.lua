@@ -163,7 +163,7 @@ local function run_rsync(args)
 end
 
 local function copy_uploads(src, dst, opt)
-	local args = {'rsync', '-ac', '--', abspath(src)..'/', abspath(dst)..'/'}
+	local args = {'rsync', '-a', '--', abspath(src)..'/', abspath(dst)..'/'}
 	if opt then insert(args, 3, opt) end
 	run_rsync(args)
 end
