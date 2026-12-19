@@ -128,7 +128,7 @@ SCHEMA SPEC (create_table, alter_table; * = shared semantics with ui*.js)
 	field: {
 		col = name,                 column name
 	LAYOUT
-		mdbx_type = type,           'u32|i32|u8|i8|u16|i16|f32|f64|utf8|binary|json|bool'
+		mdbx_type = type,         'u32|i32|u8|i8|u16|i16|f32|f64|utf8|binary|json|file|bool'
 	*	not_null = true,            reject null values
 	*	maxlen = N,                 maximum string bytes or array elements
 		nozero = true,              reject \0 bytes or zero array elements
@@ -491,6 +491,7 @@ local col_ct = {
 	utf8 = 'u8',
 	binary = 'u8',
 	json = 'u8',
+	file = 'u8',
 	bool = 'u8',
 }
 
@@ -506,6 +507,7 @@ local schema_col_types = {
 	utf8   = C.schema_col_type_u8,
 	binary = C.schema_col_type_u8,
 	json   = C.schema_col_type_u8,
+	file   = C.schema_col_type_u8,
 	bool   = C.schema_col_type_u8,
 }
 
@@ -1217,8 +1219,8 @@ local function layout_table_schema(schema)
 			'nozero needs maxlen: %s.%s', table_name, f.col)
 		assertf(not f.fixed or not f.mdbx_collation,
 			'fixed cannot have mdbx_collation: %s.%s', table_name, f.col)
-		assertf(f.mdbx_type ~= 'json' or not f.fixed,
-			'json cannot have fixed: %s.%s', table_name, f.col)
+		assertf(not f.fixed or f.mdbx_type ~= 'json' and f.mdbx_type ~= 'file',
+			'%s cannot have fixed: %s.%s', f.mdbx_type, table_name, f.col)
 		assertf(not f.gen_fn_version or f.gen_fn,
 			'gen_fn_version needs a gen_fn: %s.%s', table_name, f.col)
 		if f.mdbx_collation then
@@ -1571,7 +1573,7 @@ local function compile_table_schema(schema)
 					function f.decode(p, len)
 						return str(p, len)
 					end
-				elseif f.mdbx_type == 'json' then
+				elseif f.mdbx_type == 'json' or f.mdbx_type == 'file' then
 					--Lua values stored as JSON text
 					function f.encode(db, event, buf, val)
 						local s = json_encode(val)

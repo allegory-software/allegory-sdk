@@ -191,7 +191,7 @@ return function()
 		type = 'binary', w = 8, mdbx_type = 'binary', icon'binary',
 		maxlen = 64*1024^2,
 	}
-	types.file   = {text, type = 'file', w = 8, mdbx_type = 'json',
+	types.file   = {text, type = 'file', w = 8, mdbx_type = 'file',
 		maxlen = 64*1024, icon'file', has_file = true}
 	types.image  = {file, type = 'image', w = 2, icon'photo'}
 
