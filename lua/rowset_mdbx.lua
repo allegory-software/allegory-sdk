@@ -431,7 +431,7 @@ local function scan_rowset_init(rs, opt, ...)
 			end
 		end
 
-		if write_table and scan.table and scan.can_fetch_by_pk then
+		if load_joined_row or write_table and scan.table and scan.can_fetch_by_pk then
 			rs.load_row = load_row
 		end
 
@@ -971,7 +971,7 @@ local function members_rowset_init(rs, link_table)
 		for _, lookup in ipairs(lookups) do
 			param_vals[lookup.param] = {old_or_val(vals, lookup.key_col)}
 		end
-		return read_rows(param_vals)[1]
+		return rs.db():atomic('any', read_rows, param_vals)[1]
 	end
 
 	function rs:update_row(vals)
