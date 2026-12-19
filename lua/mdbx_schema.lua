@@ -186,6 +186,10 @@ TRIGGERS
 	  in `new_row` sets default, applied before gen_fns and row checks.
 	- key cols are read-only: the key is encoded before the before-triggers
 	  run, so assigning to one in `new_row` is ignored.
+	- in before_update and before_delete, never write the same row through
+	  the database, even indirectly. In before_update edit new_row instead.
+	  Writes to other rows are allowed. This is unchecked. Violating it can
+	  corrupt indexes.
 	- slows down inserts and deletes (one row decoding per row).
 
 CHECK CONSTRAINTS
