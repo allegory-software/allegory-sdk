@@ -192,7 +192,7 @@ return function()
 		maxlen = 64*1024^2,
 	}
 	types.file   = {text, type = 'file', w = 8, mdbx_type = 'file',
-		maxlen = 64*1024, icon'file', has_file = true}
+		maxlen = 64*1024, icon'file', is_file = true}
 	types.image  = {file, type = 'image', w = 2, icon'photo'}
 
 	--indexable varsize types (must be nozero or fixed)

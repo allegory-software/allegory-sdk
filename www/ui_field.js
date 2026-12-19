@@ -1275,7 +1275,7 @@ ui.add_validation_rule({
 // file vals are {mime, name, time}, plus file_name once saved, file while
 // picked, and src_cell while pasted: see file.value_from_file(), nav.file_url().
 let file = {
-	control: 'file_input', builds_text: false, has_file: true,
+	control: 'file_input', builds_text: false, is_file: true,
 }
 field_types.file = file
 

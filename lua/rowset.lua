@@ -280,7 +280,7 @@ local function cell_file_path(rs_name, field_name, pk_vals, file_name)
 	rs:check_allow()
 	if rs.prepare then rs:prepare() end
 	local f = checkfound(rs.fields[checkarg(field_name)])
-	checkfound(f.has_file)
+	checkfound(f.is_file)
 	local pk_names = collect(words(rs.pk))
 	checkarg(istab(pk_vals) and #pk_vals == #pk_names)
 	local vals = {} -- {pk name -> val}
@@ -454,7 +454,7 @@ function virtual_rowset(init, ...)
 			rs.fields[i] = f
 			rs.fields[f.name] = f
 			f.index = i
-			if f.has_file then
+			if f.is_file then
 				rs.file_fields = rs.file_fields or {}
 				add(rs.file_fields, f)
 			end
@@ -943,7 +943,7 @@ function virtual_rowset(init, ...)
 		local names = {} --{field -> file name}
 		for fi, f in ipairs(rs.fields) do
 			local v = row[fi]
-			if f.has_file and istab(v) then
+			if f.is_file and istab(v) then
 				names[f] = v.file_name
 			end
 		end

@@ -4005,7 +4005,7 @@ ui.nav = function(id, opt) {
 				let v = e.cell_input_val(ri, field.fi)
 				if (v !== undefined) {
 					// a saved file is pasted from the cell it was copied from.
-					if (field.has_file && v?.file_name != null) {
+					if (field.is_file && v?.file_name != null) {
 						v = assign({}, v)
 						v.src_cell = file_cell(ri, field.fi, v)
 					}
@@ -4285,7 +4285,7 @@ ui.nav = function(id, opt) {
 		let vri0 = ri != null ? e.visible_i[ri] : null
 		if (vri0 == NONE)
 			return
-		let files = field.has_file && field.accepted_files(clipboard_files)
+		let files = field.is_file && field.accepted_files(clipboard_files)
 		if (!is_grid_cells && files && files.length) {
 			e.upload_files(ri, field.fi, files, true)
 			return
@@ -6534,7 +6534,7 @@ ui.nav = function(id, opt) {
 		// the nav's file fields as masters of file viewers.
 		e.file_sources = [] // [{id, label, nav, cols, is_pk}, ...]
 		for (let field of all_fields)
-			if (field.has_file)
+			if (field.is_file)
 				e.file_sources.push({
 					id: e.id+' '+field.name, label: e.label, nav: e,
 					cols: field.name, is_pk: false,

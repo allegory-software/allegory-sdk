@@ -785,7 +785,7 @@ function init(id, e) {
 				}
 				items.push(null)
 
-				if (menu_field.has_file && !e.is_picker)
+				if (menu_field.is_file && !e.is_picker)
 					items.push({id: 'upload_files',
 						label: (menu_field.type == 'image'
 							? 'Upload images to ' : 'Upload files to ')
@@ -876,7 +876,7 @@ function init(id, e) {
 					{id: 'insert_row_below', label: 'Insert row below',
 						icon: 'row-insert-bottom',
 						disabled: !(e.can_add_rows && e.rowset_can_add_rows)})
-				if (field && field.has_file)
+				if (field && field.is_file)
 					items.push({id: 'upload_files',
 						label: (field.type == 'image'
 							? 'Upload images to ' : 'Upload files to ')
@@ -1951,7 +1951,7 @@ function init(id, e) {
 			return null
 		let file_field = null
 		for (let field of e.visible_fields) {
-			if (!field.has_file)
+			if (!field.is_file)
 				continue
 			if (file_field)
 				return null
@@ -1971,7 +1971,7 @@ function init(id, e) {
 				return
 			ri = e.visible_ris[hit_vri]
 			field = e.visible_fields[hit_vfi]
-			if (!field.has_file)
+			if (!field.is_file)
 				return
 		} else if (ui.hit(id+'.cells_scrollbox')) {
 			field = single_file_field()
