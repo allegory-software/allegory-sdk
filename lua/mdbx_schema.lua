@@ -325,7 +325,7 @@ end
 
 function Db:check_col(event, tab, col, ret, ...)
 	if istab(event) then
-		return self:check_schema(event.event, event.table, col, ret, ...)
+		return self:check_schema(event.event, event.table, col, ret, '%s', ...)
 	end
 	if ret then return ret end
 	local e = error_for('field', self, event, ...)

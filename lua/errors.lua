@@ -107,7 +107,9 @@ local error_mt = {
 	--this is for Lua's uncaught handler that expects tostring(e) -> s.
 	__tostring = function(e)
 		return catany(' ', e.target and logarg(e.target)..':',
-			e.event and e.event..':', e.traceback or e.message or e.type)
+			e.event and e.event..':',
+			e.table and e.table..(e.col and '.'..e.col or '')..':',
+			e.traceback or e.message or e.type)
 	end,
 }
 function newerror(e, ...)
