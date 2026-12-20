@@ -86,6 +86,17 @@ ENCODING / DECODING
 	cur:decode_kv  (k,k_sz, v,v_sz, [val_cols]) -> keysvals...
 	db:col_decoder (schema, col, ix_key, pk, get_base_val) -> get()
 	db:key_encoder (schema, cols, key_schema, ix_key, pk, get_base_val) -> enc()
+FILES
+	db:save_file  (s | read, [ext]) -> pf     save a file before a write txn
+	db:copy_file  (file_name, [dst_db]) -> pf copy a stored file in a read txn
+	db:file_path  (file_name) -> path         path of a stored file
+	db:lock_files () -> dir_file              pause file removal for a backup
+	db:collect_freed_files()                  collect freed files; call outside a txn
+	mdbx_files_dir(db_file) -> dir            dir of the stored files
+	mdbx_copy_files(src_db_file, dst_db_file, [link_db_file]) -> dir
+	- when link_db_file is given, hard-link unchanged files from its files dir.
+	- write {file = pf, ...} into a file col; it is stored with `file_name`.
+	- a stored value can only be written back into its own cell.
 ROW CHANGE NOTIFICATIONS
 	db:open_changes_file (size)                open shared row changes file
 	db:track_row_changes (false|true)          disable/enable recording
@@ -173,7 +184,6 @@ PAPER-SCHEMA HELPERS (schema_mdbx.lua)
 	virtual                                        leading table marker
 	members                                        leading table marker: link
 	                                               table rowset is members_rowset
-
 TRIGGERS
 
 	table_schema.triggers = {
@@ -231,6 +241,15 @@ ON-UPDATE COLUMNS
 	  trigger can override the value; inserts use the default instead.
 	- must not touch the db: it runs while the write holds shared buffers.
 	- not for pk columns.
+
+FILES
+
+	Large immutable files can be stored in the filesystem outside the db using
+	file fields and the files API. This has many advantages:
+	- db stays small, so db incremental backup which sweeps the db stays fast.
+	- files can be viewed and processed with external tools directly.
+	- files get efficient remote incremental backups via rsync --dest-dir.
+	- files are saved outside txn which keeps write txns short.
 
 STATE
 
@@ -293,30 +312,6 @@ local MS = {} --schema class for mdbx_schema()
 local COLS = {} --unique key for keeping concat cols
 
 MDBX_MAX_KEY_SIZE = mdbx_max_key_size()
-
---little optimization to avoid allocating a pointer on each cur:closed() check.
-cdef'int mdbx_cursor_has_txn(const MDBX_cursor *cursor)'
-function Cur:closed()
-	return not (self.c and C.mdbx_cursor_has_txn(self.c) == 1)
-end
-
---return doubles instead of boxed u64s.
-cdef'double mdbx_txn_id_double(const MDBX_txn *txn)'
-function Db:txn_id()
-	assert(self.txn, 'not in transaction')
-	return C.mdbx_txn_id_double(self.txn)
-end
-
---return doubles instead of boxed u64s.
-cdef[[
-int mdbx_dbi_sequence_double(MDBX_txn *txn, MDBX_dbi dbi, double *result,
-	uint64_t increment);
-]]
-local seqbuf = f64a(1) -- {seq value before the increment}
-function mdbx_dbi_seq(txn, dbi, increment) -- -> rc, seq
-	local rc = C.mdbx_dbi_sequence_double(txn, dbi, seqbuf, increment)
-	return rc, seqbuf[0]
-end
 
 --ERROR HANDLING -------------------------------------------------------------
 
@@ -1008,6 +1003,194 @@ function Db:key_encoder(
 	end
 end
 
+--FILES ----------------------------------------------------------------------
+
+function mdbx_files_dir(db_file)
+	return db_file..'.files'
+end
+
+function mdbx_copy_files(src_db_file, dst_db_file, link_db_file)
+	require'proc'
+	local src = abspath(mdbx_files_dir(src_db_file))
+	local dst = mkdir(mdbx_files_dir(dst_db_file))
+	local args = {'rsync', '-a', '--', src..'/', abspath(dst)..'/'}
+	if link_db_file then
+		insert(args, 3, '--link-dest='..abspath(mdbx_files_dir(link_db_file)))
+	end
+	wait_exec(args)
+	return dst
+end
+
+function Db:file_path(file_name)
+	return indir(mdbx_files_dir(self.file), file_name)
+end
+
+--closing a pending file deletes it unless the outer transaction committed it.
+local function pending_file_try_close(pf)
+	if not pf.committed then
+		rmfile(pf.db:file_path(pf.file_name), false)
+	end
+	_disown(pf)
+	return true
+end
+
+local function pending_file(db, ext)
+	return _own(_check_owner(), {
+		db = db,
+		try_close = pending_file_try_close,
+		file_name = tohex(secure_random_string(16))..(ext and '.'..ext or ''),
+	})
+end
+
+--save the contents before the write txn. s is a string or read() -> buf, len.
+function Db:save_file(s, ext)
+	local pf = pending_file(self, ext)
+	save(self:file_path(pf.file_name), s)
+	return pf
+end
+
+--the read txn keeps the source file available until the copy finishes.
+function Db:copy_file(file_name, dst_db)
+	dst_db = dst_db or self
+	local pf = pending_file(dst_db, file_name:match'%.(%w+)$')
+	local src = self:file_path(file_name)
+	local dst = dst_db:file_path(pf.file_name)
+	if dst_db == self then
+		hardlink(dst, src)
+	else
+		with_owner(function()
+			local f = must_open(src)
+			local buf = u8a(64 * 1024)
+			save(dst, function()
+				return buf, f:read(buf, sizeof(buf))
+			end)
+		end)
+	end
+	return pf
+end
+
+local freed_key = u8a(MDBX_MAX_KEY_SIZE) --txn_id (u64 BE) .. file_name
+
+local function freed_key_txn_id(k)
+	return num(bswap(cast(u64p, k)[0]))
+end
+
+--record when a file stopped being referenced so older readers can finish.
+local function queue_file_removal(db, file_name)
+	if not db:table_exists'$freed_files' then
+		db:create_table_raw'$freed_files'
+	end
+	cast(u64p, freed_key)[0] = bswap(cast(u64, db:txn_id()))
+	copy(freed_key + 8, file_name, #file_name)
+	assert(db:try_put_raw('$freed_files', freed_key, 8 + #file_name, '', 0))
+end
+
+local pout0 = new'const u8*[1]'
+
+--queue files removed from the old record. v is nil when the row is deleted.
+local function update_files(db, schema, v, v_sz, v0, v0_sz)
+	for _, f in ipairs(schema.file_fields) do
+		local vi = f.val_index - 1
+		local len0 = C.schema_get_val(schema._st, vi, v0, v0_sz, pout0)
+		local len = v and C.schema_get_val(schema._st, vi, v, v_sz, pout) or -1
+		if len0 ~= -1 and not (len == len0 and memcmp(pout[0], pout0[0], len) == 0) then
+			local file_name = f.decode(pout0[0], len0).file_name
+			if len == -1 or f.decode(pout[0], len).file_name ~= file_name then
+				queue_file_removal(db, file_name)
+			end
+		end
+	end
+end
+
+local function max_collectible_txn_id(db, txn_id)
+	--writers can commit newer changes after this read snapshot was taken.
+	return min(db:oldest_reader_txn_id(), txn_id)
+end
+
+local function collectible_files(self)
+	if not self:table_exists'$freed_files' or self:table_entries'$freed_files' == 0 then
+		return
+	end
+	local dir_file = must_open{path = mdbx_files_dir(self.file),
+		flags = 'rdonly directory', quiet = true}
+	if not dir_file:lock('w', true) then return end
+
+	local cur = self:cursor_raw'$freed_files'
+	local ok, k, k_sz = cur:first_raw()
+	assert(ok)
+	local txn_id = self:txn_id()
+	local max_txn_id = max_collectible_txn_id(self, txn_id)
+	if freed_key_txn_id(k) > max_txn_id then
+		--slots of dead processes count as readers until they are cleared.
+		self:reader_check()
+		max_txn_id = max_collectible_txn_id(self, txn_id)
+		if freed_key_txn_id(k) > max_txn_id then return end
+	end
+	local file_names = {} --files safe to delete while holding the directory lock
+	repeat
+		add(file_names, str(cast('const char*', k) + 8, k_sz - 8))
+		ok, k, k_sz = cur:next_raw()
+	until not ok or freed_key_txn_id(k) > max_txn_id
+	return file_names, max_txn_id, dir_file
+end
+
+local function collect_freed_files(self)
+	local file_names, max_txn_id, dir_file = self:atomic('r', collectible_files, self)
+	if not file_names then return end
+
+	--make the reference changes durable before removing the files.
+	self:sync()
+	for _, file_name in ipairs(file_names) do
+		rmfile(indir(dir_file.path, file_name), false)
+	end
+	dir_file:sync()
+
+	self:atomic('w', function()
+		local cur = self:cursor_raw'$freed_files'
+		local ok, k = cur:first_raw()
+		while ok and freed_key_txn_id(k) <= max_txn_id do
+			assert(cur:try_del_raw())
+			ok, k = cur:first_raw()
+		end
+	end)
+end
+
+function Db:collect_freed_files()
+	assert(not self.txn, 'in transaction')
+	assert(not self.readonly, 'read-only database')
+	with_owner(collect_freed_files, self)
+end
+
+after(Db, '_wtxn_begin', function(self)
+	add(self._txn_files_marks, #self._txn_files)
+end)
+
+after(Db, '_wtxn_end', function(self, committed, parent)
+	local mark = pop(self._txn_files_marks)
+	local pfs = self._txn_files
+	if not committed then --leave the rolled-back files with their original owners.
+		for i = #pfs, mark + 1, -1 do
+			pfs[i] = nil
+		end
+	elseif not parent then --the db owns the written files now.
+		for i = #pfs, 1, -1 do
+			pfs[i].committed = true
+			pfs[i]:try_close()
+			pfs[i] = nil
+		end
+	end
+end)
+
+--keep the directory open until the database and its files have been copied.
+function Db:lock_files()
+	local dir = mkdir(mdbx_files_dir(self.file), true)
+	local dir_file = must_open{path = dir, flags = 'rdonly directory'}
+	--file removal never yields while holding this lock. another process may
+	--still be removing files when the lock is requested.
+	dir_file:lock'w'
+	return dir_file
+end
+
 --COLLATIONS -----------------------------------------------------------------
 
 --fold a utf8 string to its ai_ci collation key: canonical-decompose +
@@ -1419,6 +1602,8 @@ local function layout_table_schema(schema)
 
 end
 
+local file_val_buf = string_buffer() --scratch buffer for encoding and decoding file vals
+
 local function compile_table_schema(schema)
 
 	assert(schema.layouted)
@@ -1577,7 +1762,26 @@ local function compile_table_schema(schema)
 					function f.decode(p, len)
 						return str(p, len)
 					end
-				elseif f.mdbx_type == 'json' or f.mdbx_type == 'file' then
+				elseif f.mdbx_type == 'file' then
+					--file values {file_name=, ...}, see FILES.
+					function f.encode(db, event, buf, val)
+						local pf = val.file
+						if pf then --store a copy with the pending file's name.
+							add(db._txn_files, pf)
+							val = update({}, val)
+							val.file, val.file_name = nil, pf.file_name
+						end
+						local p, len = file_val_buf:reset():encode(val):ref()
+						if len > maxlen then
+							db:check_col(event, schema.name, f.col, false, 'too_long')
+						end
+						copy(buf, p, len)
+						return len
+					end
+					function f.decode(p, len)
+						return file_val_buf:set(p, len):decode()
+					end
+				elseif f.mdbx_type == 'json' then
 					--Lua values stored as JSON text
 					function f.encode(db, event, buf, val)
 						local s = json_encode(val)
@@ -1649,12 +1853,18 @@ local function compile_table_schema(schema)
 	end --for fields in key_fields, val_fields
 
 	local has_gen_fn, has_on_update_fns = false, false
+	local file_fields
 	for _, f in ipairs(val_fields) do
 		if f.gen_fn then has_gen_fn = true end
 		if f.on_update_fn then has_on_update_fns = true end
+		if f.mdbx_type == 'file' then
+			file_fields = file_fields or {}
+			add(file_fields, f)
+		end
 	end
 	schema.has_gen_fn = has_gen_fn or nil
 	schema.has_on_update_fns = has_on_update_fns or nil
+	schema.file_fields = file_fields --{field1, ...} or nil
 
 	if schema.is_index then
 		compile_index_schema(schema)
@@ -2244,13 +2454,24 @@ local function apply_rescale(cols, row)
 	end
 end
 
---decode a stored row under old_schema, rescale the cols whose scale changed,
---apply new_schema's gen_fns and run its row check.
+--rebuild a row for the new schema. clear values in cols that change to or from
+--file, and queue files from dropped or retyped cols for removal.
 local function rebuild_row(
 	db, old_schema, new_schema, event, rescale, row, k, k_sz, v, v_sz
 )
 	decode_key(old_schema, k, k_sz, row, '{}')
 	decode_val_with_null(old_schema, v, v_sz, row)
+	for _, f in ipairs(old_schema.file_fields or empty) do
+		local new_f = new_schema.fields[f.col]
+		if not (new_f and new_f.mdbx_type == 'file') and row[f.col] ~= null then
+			queue_file_removal(db, row[f.col].file_name)
+			row[f.col] = null
+		end
+	end
+	for _, f in ipairs(new_schema.file_fields or empty) do
+		local old_f = old_schema.fields[f.col]
+		if old_f and old_f.mdbx_type ~= 'file' then row[f.col] = null end
+	end
 	if rescale then
 		apply_rescale(rescale, row)
 	end
@@ -2433,6 +2654,13 @@ function Db:drop_table(tab)
 	end
 	for _,ix_schema in ipairs(schema.indexes or empty) do
 		self:drop_table(ix_schema.name)
+	end
+	if schema.file_fields then
+		for _, _, _, v, v_sz in self:each_raw(dbi) do
+			--queue writes can invalidate the record pointer.
+			local v_copy = u8a(v_sz); copy(v_copy, v, v_sz)
+			update_files(self, schema, nil, 0, v_copy, v_sz)
+		end
 	end
 	assert(self:drop_table_raw(dbi))
 	self:drop_table_schema(name)
@@ -3774,7 +4002,7 @@ local function cur_update(self, ix_cur, val_cols, ...)
 	local kk = u8a(k_sz); copy(kk, k, k_sz)
 	--copy v0 first: mdbx invalidates get-pointers on the next write.
 	local v0c
-	if schema.indexes then
+	if schema.indexes or schema.file_fields then
 		v0c = u8a(v0_sz); copy(v0c, v0, v0_sz)
 	end
 	local db = self.db
@@ -3786,6 +4014,9 @@ local function cur_update(self, ix_cur, val_cols, ...)
 	db:_row_changed(schema, kk, k_sz)
 	if schema.indexes then
 		update_indexes(db, 'c_update', schema, kk, k_sz, v, v_sz, v0c, v0_sz, ix_cur)
+	end
+	if schema.file_fields then
+		update_files(db, schema, v, v_sz, v0c, v0_sz)
 	end
 	add(free_val_rec_buffers, val_buf)
 	if schema.triggers then
@@ -3831,8 +4062,8 @@ local function put(self, op, tab, cols, ...)
 		local old_t, new_t --for triggers
 		if found then
 			--next mdbx put command will invalidate v0 so we need to save it.
-			--update_indexes is the only read after the put.
-			if schema.indexes then
+			--update_indexes and update_files are the only reads after the put.
+			if schema.indexes or schema.file_fields then
 				local v0_unstable = v0
 				v0 = u8a(v0_sz)
 				copy(v0, v0_unstable, v0_sz)
@@ -3856,6 +4087,9 @@ local function put(self, op, tab, cols, ...)
 		self:_row_changed(schema, k, k_sz)
 		if schema.indexes then
 			update_indexes(self, op, schema, k, k_sz, v, v_sz, v0, v0_sz)
+		end
+		if schema.file_fields and v0 then
+			update_files(self, schema, v, v_sz, v0, v0_sz)
 		end
 		if schema.triggers and new_t then
 			if old_t then
@@ -3918,7 +4152,7 @@ function Cur:del()
 		ok, v, v_sz = cur:move_raw_v(C.MDBX_SET_KEY, kk, k_sz)
 		db:check_row('del', schema.name, ok, v)
 	end
-	if schema.indexes or schema.triggers then
+	if schema.indexes or schema.triggers or schema.file_fields then
 		local v0u = v; v = u8a(v_sz); copy(v, v0u, v_sz)
 	end
 	local old_t
@@ -3930,6 +4164,9 @@ function Cur:del()
 	db:_row_changed(schema, kk, k_sz)
 	for _,ix_schema in ipairs(schema.indexes or empty) do
 		ix_schema:del(db, kk, k_sz, v, v_sz)
+	end
+	if schema.file_fields then
+		update_files(db, schema, nil, 0, v, v_sz)
 	end
 	if schema.ref_fks then
 		local pk = {}
@@ -3967,8 +4204,8 @@ function Db:del(tab, ...)
 end
 
 --fast bulk put for initializing tables. the table must have no indexes, fks,
---triggers, generated cols or row check. column checks still run: they are
---part of encoding.
+--triggers, generated cols, a row check or file cols. column checks run during
+--encoding.
 function Db:put_records(tab, cols, rows)
 	if istab(cols) then
 		cols, rows = '[]', cols
@@ -3982,6 +4219,7 @@ function Db:put_records(tab, cols, rows)
 	assertf(not schema.triggers   , 'put_records: %s has triggers', name)
 	assertf(not schema.has_gen_fn , 'put_records: %s has generated cols', name)
 	assertf(not schema.row_check_fn, 'put_records: %s has a row check', name)
+	assertf(not schema.file_fields, 'put_records: %s has file cols', name)
 	local cols, as = cols_list(cols)
 	--rows are tables, so the vararg cols form selects nothing.
 	assertf(as, 'put_records: cols must be `[...]` or `{...}`')

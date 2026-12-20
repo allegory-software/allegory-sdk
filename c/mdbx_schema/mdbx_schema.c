@@ -43,23 +43,6 @@ typedef uint64_t u64;
 typedef float    f32;
 typedef double   f64;
 
-int mdbx_cursor_has_txn(const MDBX_cursor *cursor) {
-	return mdbx_cursor_txn(cursor) != 0;
-}
-
-double mdbx_txn_id_double(const MDBX_txn *txn) {
-	return (double)mdbx_txn_id(txn);
-}
-
-int mdbx_dbi_sequence_double(MDBX_txn *txn, MDBX_dbi dbi, double *result,
-	u64 increment
-) {
-	u64 seq;
-	int rc = mdbx_dbi_sequence(txn, dbi, &seq, increment);
-	*result = (double)seq;
-	return rc;
-}
-
 // API -----------------------------------------------------------------------
 
 typedef enum schema_col_type {

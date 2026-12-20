@@ -29,6 +29,7 @@ DATABASES
 	- opt.flags                                see MDBX_env_flags
 	db:[try_]close()                           close db (idempotent)
 	db:closed() -> t|f                         check if db is closed
+	db:sync()                                  flush committed changes to disk
 	db:check() -> true,0 | false,n             check database integrity
 	mdbx_max_key_size([table_flags]) -> n      get max key size in bytes
 	mdbx_delete(file_path, [flags])            delete a database
@@ -39,6 +40,9 @@ TRANSACTIONS
 	db.txn                                     current txn (nil if none)
 	db:atomic('r'|'w'|'any', fn, ...) -> ...   run fn in transaction
 	db:on_txn_end(fn)                          register transaction-end cleanup
+	db:txn_info(scan_readers) -> info          scan readers to get txn_reader_lag
+	db:oldest_reader_txn_id() -> id            oldest reader's snapshot or latest commit
+	db:reader_check()                          clear stale reader slots
 TABLES
 	db:[try_]dbi_raw(name|dbi) -> dbi          open existing table (once)
 	db:create_table_raw(name, [flags]) -> dbi  create table
@@ -197,12 +201,10 @@ function mdbx_open(file, opt)
 	local rc = C.mdbx_env_open(env, file, flags, perms)
 	local event = create and 'db_create' or 'db_open'
 	if rc ~= 0 then
+		C.mdbx_env_close_ex(env, 1)
 		local err = mdbx_open_error[rc]
-		if err then
-			C.mdbx_env_close_ex(env, 1)
-			local ok = err == 'not_found' and not create
-			return check_for('db', file, event, ok or nil, err)
-		end
+		local ok = err == 'not_found' and not create
+		return check_for('db', file, event, ok or nil, err or str(C.mdbx_strerror(rc)))
 	end
 	local self = _own(owner, object(Db, {
 		file = file,
@@ -216,11 +218,16 @@ function mdbx_open(file, opt)
 		_cursors = {},
 		type = 'DB',
 		live_schema = {}, --{table_name->table_schema}
+		_txn_files = {}, --pending files written by the current write txn and its children
+		_txn_files_marks = {}, --length of _txn_files at the start of each open write txn
 	}))
 	self.env_dbis[MAIN_DBI] = '<main>'
 	self.dbis = self.env_dbis
 	live(self, file)
 	log(create and not self.quiet and 'note' or '', 'db', event, '%s', file)
+	if not self.readonly and self.collect_freed_files then
+		self:collect_freed_files()
+	end
 	return self, nil, create
 end
 
@@ -254,6 +261,11 @@ function Db:try_close()
 	if not self.env then return true end
 	self:close()
 	return true
+end
+
+function Db:sync()
+	local rc = C.mdbx_env_sync_ex(self.env, true, false)
+	if rc ~= C.MDBX_RESULT_TRUE then self:checkz('db_sync', rc) end
 end
 
 local mdbx_chk_callbacks = new'MDBX_chk_callbacks_t'
@@ -457,7 +469,28 @@ end
 
 function Db:txn_id()
 	check_txn(self)
-	return tonumber(C.mdbx_txn_id(self.txn))
+	return C.mdbx_txn_id_double(self.txn)
+end
+
+local txn_info = new'MDBX_txn_info' --reused for each txn_info() call
+function Db:txn_info(scan_readers)
+	check_txn(self)
+	self:checkz('txn_info', C.mdbx_txn_info(self.txn, txn_info, scan_readers))
+	return txn_info
+end
+
+local env_info --reused for the oldest reader check
+function Db:oldest_reader_txn_id()
+	check_txn(self)
+	env_info = env_info or new'MDBX_envinfo' --allocate on the first reader check
+	self:checkz('env_info',
+		C.mdbx_env_info_ex(self.env, self.txn, env_info, sizeof(env_info)))
+	return num(env_info.latter_reader_txnid)
+end
+
+function Db:reader_check()
+	local rc = C.mdbx_reader_check(self.env, nil)
+	if rc ~= C.MDBX_RESULT_TRUE then self:checkz('reader_check', rc) end
 end
 
 function Db:commit()
@@ -692,17 +725,17 @@ function Db:try_del_raw(tab, k, k_sz, v, v_sz)
 	return self:tryz('del', C.mdbx_del(self.txn, dbi, key, vp))
 end
 
-local seqbuf = u64a(1) -- seq value before the increment
+local seq_buf = f64a(1) --sequence value before the increment
 function mdbx_dbi_seq(txn, dbi, increment)
-	local rc = C.mdbx_dbi_sequence(txn, dbi, seqbuf, increment)
-	return rc, num(seqbuf[0])
+	local rc = C.mdbx_dbi_sequence_double(txn, dbi, seq_buf, increment)
+	return rc, seq_buf[0]
 end
 function Db:seq(tab, increment)
 	assert(increment, 'seq: increment required')
 	check_wtxn(self)
 	local dbi = isnum(tab) and tab or self:dbi_raw(tab)
 	local rc, seq = mdbx_dbi_seq(self.txn, dbi, increment)
-	if rc < 0 then
+	if rc ~= 0 then
 		self:check_schema('seq', self:table_name(tab), nil, rc ~= -1, 'overflow')
 		self:checkz('seq', rc)
 	end
@@ -746,7 +779,7 @@ function Cur:close()
 end
 
 function Cur:closed()
-	return not self.c or C.mdbx_cursor_txn(self.c) == nil
+	return not (self.c and C.mdbx_cursor_has_txn(self.c) == 1)
 end
 
 local function check_cursor(self)

@@ -675,6 +675,72 @@ function test.table_flags_internal_info()
 	end, schema)
 end
 
+function test.file_fields_upload_and_paste()
+	local schema = mdbx_schema()
+	schema:import(function()
+		import'schema_mdbx'
+		tables.doc = {id, idpk, f, file}
+	end)
+	local files_dir
+	with_db('file_fields_upload_and_paste', function(tdb, file)
+		files_dir = mdbx_files_dir(file)
+		rowset.docs = scan_rowset{
+			db = function() return tdb end,
+			pk = 'id',
+			scan = function(db)
+				return db:scan('doc', '', 'd'):select'd.id, d.f'
+			end,
+		}
+		local rs = rowset.docs
+		rs:prepare()
+		local function save_row(op, vals)
+			local res = rs:exec_save({}, {changes = {rows = {{type = op, values = vals}}}})
+			assert(not res.rows[1].error, res.rows[1].error)
+			return tdb:atomic('r', tdb.find, tdb, 'doc', 'f', vals.id or vals['id:old'])
+		end
+		local v1 = save_row('new', {id = 1, f = {name = 'a.txt', mime = 'text/plain',
+			file = 'data:text/plain;base64,'..base64_encode'hello'}})
+		assert(v1.name == 'a.txt' and not v1.file)
+		assert(load(tdb:file_path(v1.file_name)) == 'hello')
+		assert(v1.file_name:find'%.txt$')
+		local v2 = save_row('new', {id = 2, f = {name = 'a.txt', mime = 'text/plain',
+			file_name = v1.file_name, src_cell = {rowset = 'docs', field = 'f', pk = {1}}}})
+		assert(v2.file_name ~= v1.file_name and not v2.src_cell)
+		assert(load(tdb:file_path(v2.file_name)) == 'hello')
+		--reject a paste when the source cell holds a different file.
+		assert(not pcall(save_row, 'new', {id = 3, f = {name = 'a.txt',
+			mime = 'text/plain', file_name = v2.file_name,
+			src_cell = {rowset = 'docs', field = 'f', pk = {1}}}}))
+		assert(not tdb:atomic('r', tdb.exists, tdb, 'doc', 3))
+		--ignore a bare file name from the client.
+		local v3 = save_row('update', {['id:old'] = 2, f = {name = 'b.txt',
+			mime = 'text/plain', file_name = v1.file_name}})
+		assert(v3.file_name == v2.file_name and v3.name == 'a.txt')
+
+		local dst_dir
+		with_db('file_fields_paste_destination', function(dst_db, dst_file)
+			dst_dir = mdbx_files_dir(dst_file)
+			rowset.pasted_docs = scan_rowset{pk = 'id', scan = rs.scan}
+			local dst_rs = rowset.pasted_docs
+			dst_rs:prepare()
+			local vals = {id = 1, f = {
+				name = 'a.txt', mime = 'text/plain', file_name = v1.file_name,
+				src_cell = {rowset = 'docs', field = 'f', pk = {1}},
+			}}
+			local changes = {rows = {{type = 'new', values = vals}}}
+			local res = dst_rs:exec_save({}, {changes = changes})
+			assert(not res.rows[1].error, res.rows[1].error)
+			local v = dst_db:atomic('r', dst_db.find, dst_db, 'doc', 'f', 1)
+			assert(load(dst_db:file_path(v.file_name)) == 'hello')
+			assert(not exists(tdb:file_path(v.file_name)))
+			rowset.pasted_docs = nil
+		end, schema)
+		rm_rf(dst_dir)
+		rowset.docs = nil
+	end, schema)
+	rm_rf(files_dir)
+end
+
 local name = ...
 if name == 'rowset_mdbx_test' then name = nil end
 local tests = name and {name} or test

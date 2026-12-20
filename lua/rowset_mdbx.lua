@@ -582,10 +582,6 @@ local function scan_rowset_init(rs, opt, ...)
 		return rs.db():atomic('w', apply_changes, self, ...)
 	end
 
-	function rs:save_txn_id()
-		return rs.db():txn_id()
-	end
-
 end
 
 function scan_rowset(...)
@@ -1002,10 +998,6 @@ local function members_rowset_init(rs, link_table)
 	local apply_changes = rs.apply_changes
 	function rs:apply_changes(...)
 		return rs.db():atomic('w', apply_changes, self, ...)
-	end
-
-	function rs:save_txn_id()
-		return rs.db():txn_id()
 	end
 
 	function rs:on_rows_changed(changes, param_vals)

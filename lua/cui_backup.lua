@@ -2,6 +2,8 @@
 --cui_backup: MDBX and upload backups for cui_app.
 --Written by Cosmin Apreutesei. Public Domain.
 
+require'mdbx_schema' --mdbx_files_dir(), mdbx_copy_files(), db:lock_files()
+
 local backup_timestamp = '^%d%d%d%d%-%d%d%-%d%d%-%d%d%-%d%d%-%d%d$'
 local backup_timestamp_format = '!%Y-%m-%d-%H-%M-%S'
 local uploaded_to_file = 'uploaded_to'
@@ -85,7 +87,7 @@ rowset.backups = virtual_rowset(function(rs)
 			name = 'db_delta_compressed_size', label = 'DB delta compressed upload size',
 			type = 'filesize',
 		},
-		{name = 'uploads_size', label = 'Uploads size', type = 'filesize'},
+		{name = 'uploads_size', label = 'DB files size', type = 'filesize'},
 		{name = 'uploaded_to', label = 'Uploaded to'},
 		{name = 'parent', label = 'Base backup'},
 		{name = 'app_commit', label = 'App commit', readonly = true},
@@ -103,10 +105,10 @@ rowset.backups = virtual_rowset(function(rs)
 			local encrypted = indir(path, encrypted_dir, 'files')
 			local compressed_size = file_attr(indir(encrypted, 'db.mdbx.zst'), 'size')
 			local delta_compressed_size = file_attr(indir(encrypted, 'db.delta.zst'), 'size')
-			local uploads_size = 0
-			for sc in scandir(indir(files, 'uploads')) do
+			local db_files_size = 0
+			for sc in scandir(mdbx_files_dir(indir(files, 'db.mdbx'))) do
 				if sc:is('file', false) then
-					uploads_size = uploads_size + (sc:size() or 0)
+					db_files_size = db_files_size + (sc:size() or 0)
 				end
 			end
 			local uploaded_to = load(indir(path, uploaded_to_file))
@@ -114,7 +116,7 @@ rowset.backups = virtual_rowset(function(rs)
 			local app_commit = load(indir(files, 'app_commit')) or null
 			local app_version = load(indir(files, 'app_version')) or null
 			add(rows, {name, backup_time(name), base_size, delta_size,
-				compressed_size or null, delta_compressed_size or null, uploads_size,
+				compressed_size or null, delta_compressed_size or null, db_files_size,
 				uploaded_to or null, parent, app_commit, app_version})
 			::continue::
 		end
@@ -157,21 +159,9 @@ local function try_backup_command(args)
 	return true
 end
 
-local function run_rsync(args)
-	local ok, err_s, code = try_backup_command(args)
-	assertf(ok, 'rsync failed (%s): %s', code, err_s)
-end
-
-local function copy_uploads(src, dst, opt)
-	local args = {'rsync', '-a', '--', abspath(src)..'/', abspath(dst)..'/'}
-	if opt then insert(args, 3, opt) end
-	run_rsync(args)
-end
-
 function lock_backups(dir)
 	local lock = must_open(dir)
-	local _, err = lock:lock('w', true)
-	assertf(not err, 'another backup or restore is running')
+	assertf(lock:lock('w', true), 'another backup or restore is running')
 	return lock
 end
 
@@ -289,8 +279,10 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 			db, err = mdbx_open(db_file(), {readonly = true})
 			assertf(db, 'cannot open database: %s', err)
 		end
+		--hold the lock until both the database and its files have been copied.
+		local dir_file = db:lock_files()
+		local stage_base = indir(files, 'db.mdbx')
 		if base then
-			local stage_base = indir(files, 'db.mdbx')
 			local delta = indir(files, 'db.delta')
 			hardlink(stage_base, base)
 			db:backup(delta, stage_base)
@@ -303,14 +295,10 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 				save(indir(files, 'base'), base_timestamp)
 			end
 		end
-		if not base then db:backup(indir(files, 'db.mdbx')) end
+		if not base then db:backup(stage_base) end
 
-		local uploads = varpath'uploads'
-		local stage_uploads = indir(files, 'uploads')
-		local link_dest = last
-			and '--link-dest='..abspath(indir(dir, last, 'files', 'uploads'))
-		mkdir(stage_uploads)
-		if exists(uploads) then copy_uploads(uploads, stage_uploads, link_dest) end
+		mdbx_copy_files(db.file, stage_base, last and indir(dir, last, 'files', 'db.mdbx'))
+		dir_file:close()
 		local app_commit = git_commit(scriptdir())
 		local app_version = config'version'
 		if app_commit then save(indir(files, 'app_commit'), app_commit) end
@@ -334,15 +322,15 @@ local function restore(db_file, app_db, timestamp)
 			timestamp = assertf(latest_backup(dir), 'no backups found')
 		end
 		local src = indir(dir, timestamp, 'files')
-		local src_uploads = indir(src, 'uploads')
-		check_exists(src_uploads, 'dir', false)
+		local full = indir(src, 'db.mdbx')
+		check_exists(mdbx_files_dir(full), 'dir', false)
 
 		local file = db_file()
-		local stage = file..'~restore-'..getpid()
+		local stage_suffix = '~restore-'..getpid()
+		local stage = file..stage_suffix
 		mkdirs(file)
 		make_stage(lock, stage, 'restore')
 		local stage_db = indir(stage, 'db.mdbx')
-		local full = indir(src, 'db.mdbx')
 		local delta = indir(src, 'db.delta')
 		if exists(delta, 'file', false) then
 			mdbx_restore(delta, stage_db, full)
@@ -351,15 +339,14 @@ local function restore(db_file, app_db, timestamp)
 		end
 		chmod(stage_db, file_attr(file, 'perms') or '0660')
 
-		local uploads = varpath'uploads'
-		local stage_uploads = make_stage(lock, uploads..'~restore-'..getpid(), 'restore')
-		copy_uploads(src_uploads, stage_uploads)
-		local old_uploads = stage_uploads..'~old'
-		if exists(uploads, nil, false) then rename(uploads, old_uploads, false) end
-		rename(stage_uploads, uploads, false)
+		local files_dir = mdbx_files_dir(file)
+		local stage_dir = mdbx_copy_files(full, stage_db)
+		local old_dir = files_dir..stage_suffix..'~old'
+		if exists(files_dir, nil, false) then rename(files_dir, old_dir, false) end
+		rename(stage_dir, files_dir, false)
 		rmfile(file..'.changes')
 		rename(stage_db, file, false)
-		rm_rf(old_uploads)
+		rm_rf(old_dir)
 	end)
 end
 

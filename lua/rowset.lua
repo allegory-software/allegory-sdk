@@ -136,10 +136,12 @@ Methods to implement:
 		update_row(vals)
 		delete_row(vals)
 		load_row(vals)                   the row by pk without request params
-		load_row_by_pk(vals)             unfiltered for saves; required for file fields
+		load_row_by_pk(vals)             unfiltered for saves
 		load_changed_rows(result, param_vals, since_txn_id)   optional
 		reserve_ids(n) -> {id1,...}    required for a single auto_increment pk
-		save_txn_id() -> id            required for file fields
+		db() -> db                     the MDBX db
+
+	File fields require load_row() and db().
 
 	param_vals is {name -> val}: the request's values for rs.params. The row
 	methods read them from self.param_vals. load_opt is {recursive = true |
@@ -272,15 +274,17 @@ action['rowset.xlsx'] = function(name)
 	return checkfound(rowset[checkarg(name)])('xlsx')
 end
 
---path of the uploaded file of a cell, sent by the client as the rowset, field
---and pk {val1, ...} of the cell, and the file_name of its file value. the row
---is loaded through the rowset, so only rows of the rowset are read.
-local function cell_file_path(rs_name, field_name, pk_vals, file_name)
+local function check_file_field(rs_name, field_name)
 	local rs = checkfound(rowset[checkarg(rs_name)])
 	rs:check_allow()
 	if rs.prepare then rs:prepare() end
 	local f = checkfound(rs.fields[checkarg(field_name)])
 	checkfound(f.is_file)
+	return rs, f
+end
+
+--check that the rowset exposes the cell and that the cell holds this file.
+local function check_cell_file(rs, f, pk_vals, file_name)
 	local pk_names = collect(words(rs.pk))
 	checkarg(istab(pk_vals) and #pk_vals == #pk_names)
 	local vals = {} -- {pk name -> val}
@@ -290,7 +294,6 @@ local function cell_file_path(rs_name, field_name, pk_vals, file_name)
 	local row = checkfound(rs:load_row(vals))
 	local v = row[f.index]
 	checkfound(istab(v) and v.file_name == file_name)
-	return varpath('uploads', file_name)
 end
 
 --extensions of the uploaded files that are served inline, by MIME type.
@@ -303,7 +306,9 @@ local inline_exts = {
 action['rowset.file'] = function(rs_name, field_name)
 	local file_name = checkarg(args'file')
 	local pk_vals = json_decode(checkarg(args'pk'))
-	local path = cell_file_path(rs_name, field_name, pk_vals, file_name)
+	local rs, f = check_file_field(rs_name, field_name)
+	check_cell_file(rs, f, pk_vals, file_name)
+	local path = rs.db():file_path(file_name)
 	local ext = path_ext(file_name)
 	if ext and inline_exts[mime_types[ext]] == ext then
 		setmime(ext)
@@ -447,7 +452,7 @@ function virtual_rowset(init, ...)
 			end
 		end
 
-		rs.file_fields = nil --{field1, ...} | nil: fields with uploaded files
+		rs.file_fields = nil --{field1, ...} | nil: fields with stored files
 		for i,f in ipairs(rs.fields) do
 			assertf(isstr(f.name), 'field name not a string: %s: %s', rs.name, type(f.name))
 			assertf(not rs.fields[f.name], 'duplicate field name: %s.%s', rs.name, f.name)
@@ -459,10 +464,8 @@ function virtual_rowset(init, ...)
 				add(rs.file_fields, f)
 			end
 		end
-		assertf(not rs.file_fields
-			or rs.load_row and rs.load_row_by_pk and rs.save_txn_id,
-			'rowset %s: file fields require load_row(), load_row_by_pk() '
-			..'and save_txn_id()', rs.name)
+		assertf(not rs.file_fields or rs.load_row and rs.db,
+			'rowset %s: file fields require load_row() and db()', rs.name)
 
 		local hide_cols = index(collect(words(rs.hide_cols) or empty))
 		local ro_cols = index(collect(words(rs.ro_cols) or empty))
@@ -854,140 +857,62 @@ function virtual_rowset(init, ...)
 		end
 	end
 
-	--name of a row's uploaded file, 'ROWSET/NAME', with NAME made from the row's
-	--pk and the id of the save's write txn, and the extension of the value's
-	--MIME type if the file is served inline, or else of the value's name.
-	--txn ids are never reused, so no name is written by two saves.
-	local function upload_file_name(f, vals, pk_names, v)
-		local pks = {}
-		for i, name in ipairs(pk_names) do
-			local pk = vals[name..':old']
-			if pk == nil then pk = vals[name] end
-			--'-' separates the pk parts.
-			pks[i] = path_escape(tostring(pk), '-')
-		end
-		local ext = inline_exts[v.mime]
-		if not ext then
-			ext = path_ext(v.name)
-			ext = ext and ext:lower():match'^%w+$'
-		end
-		return rs.name..'/'..f.name..'-'..cat(pks, '-')..'-'..rs:save_txn_id()
-			..(ext and '.'..ext or '')
-	end
-
-	--replace the file of each file value with the file's contents, before the
-	--write txn: no file I/O is done while the db is locked. an uploaded file is
-	--decoded from its data URL. a pasted file value has no file but the
-	--file_name of the file it was copied from and the cell it was copied from,
-	--src_cell = {rowset=, field=, pk=}, and its file is loaded from there,
-	--before any file of this save is written.
-	local function set_file_contents(changes)
+	--save uploads and copy pasted files before the write txn.
+	--a paste must name a file held by the source cell.
+	local function prepare_file_values(changes)
 		for _, row in ipairs(changes.rows) do
+			local vals = row.type ~= 'remove' and row.values or empty
 			for _, f in ipairs(rs.file_fields) do
-				local v = row.values[f.name]
-				if istab(v) and v.file then
-					local encoded_file = isstr(v.file)
-						and v.file:match'^data:[^,]*;base64,(.*)$'
-					v.file = checkarg(encoded_file and base64_decode(encoded_file),
-						'invalid file: %s', f.name)
-				elseif istab(v) and v.file_name then
+				local v = vals[f.name]
+				checkarg(v == nil or v == null
+					or istab(v) and isstr(v.name) and isstr(v.mime)
+						and (f.type ~= 'image' or isstr(v.thumb) and inline_exts[v.mime]),
+					'invalid file value: %s', f.name)
+				if istab(v) then
 					local src_cell = v.src_cell
-					checkarg(istab(src_cell), 'invalid file: %s', f.name)
-					local src_path = cell_file_path(src_cell.rowset, src_cell.field,
-						src_cell.pk, v.file_name)
-					v.file = checkarg(load(src_path),
-						'file not found: %s', v.file_name)
+					local file_name = v.file_name
 					v.src_cell = nil
-				end
-			end
-		end
-	end
-
-	--take the files out of a row's file values and name them.
-	local function take_files(vals, pk_names)
-		if not rs.file_fields then return end
-		local files --{field -> file contents}
-		for _, f in ipairs(rs.file_fields) do
-			local v = vals[f.name]
-			checkarg(v == nil or v == null
-				or istab(v) and isstr(v.name) and isstr(v.mime)
-					and (f.type ~= 'image' or isstr(v.thumb) and inline_exts[v.mime]),
-				'invalid file value: %s', f.name)
-			if istab(v) then
-				local file = v.file
-				v.file = nil
-				--file_name is set only here: the server deletes files by it.
-				if file then
-					v.file_name = upload_file_name(f, vals, pk_names, v)
-					files = files or {}
-					files[f] = file
-				else
 					v.file_name = nil
+					if v.file then
+						local encoded_file = isstr(v.file)
+							and v.file:match'^data:[^,]*;base64,(.*)$'
+						local data = checkarg(encoded_file and base64_decode(encoded_file),
+							'invalid file: %s', f.name)
+						local ext = inline_exts[v.mime]
+						if not ext then
+							ext = path_ext(v.name)
+							ext = ext and ext:lower():match'^%w+$'
+						end
+						v.file = rs.db():save_file(data, ext)
+					elseif istab(src_cell) then
+						local src_rs, src_f = check_file_field(src_cell.rowset, src_cell.field)
+						local src_db = src_rs.db()
+						v.file = src_db:atomic('r', function()
+							check_cell_file(src_rs, src_f, src_cell.pk, file_name)
+							return src_db:copy_file(file_name, rs.db())
+						end)
+					else
+						vals[f.name] = nil
+					end
 				end
 			end
 		end
-		return files
 	end
 
-	--the file names of a row before it is updated or removed, read when
-	--its files may have to be removed: the client can't be trusted with them.
-	local function load_old_file_names(op, vals)
-		if not rs.file_fields then return end
-		local is_changed = op == 'remove'
-		for _, f in ipairs(rs.file_fields) do
-			if vals[f.name] ~= nil then is_changed = true end
-		end
-		if not is_changed then return end
-		local row = rs:load_row_by_pk(vals)
-		if not row then return end
-		local names = {} --{field -> file name}
-		for fi, f in ipairs(rs.fields) do
-			local v = row[fi]
-			if f.is_file and istab(v) then
-				names[f] = v.file_name
-			end
-		end
-		return names
-	end
-
-	--add the files to write and to remove for a saved or removed row.
-	local function add_file_ops(file_ops, op, vals, files, old_names)
-		if not rs.file_fields then return end
-		for _, f in ipairs(rs.file_fields) do
-			local v = vals[f.name]
-			local old_name = old_names and old_names[f]
-			local file_name = files and files[f] and v.file_name
-			if old_name and (op == 'remove' or v ~= nil) and old_name ~= file_name then
-				add(file_ops, {path = varpath('uploads', old_name)})
-			end
-			if file_name then
-				add(file_ops, {
-					path = varpath('uploads', file_name),
-					data = files[f],
-				})
-			end
-		end
-	end
-
-	--file_ops is filled with {path=, data=} for the files to write and
-	--{path=} for the ones to remove after the changes are saved.
-	function rs:apply_changes(changes, param_vals, file_ops)
+	function rs:apply_changes(changes, param_vals)
 
 		update_client_fields()
 		local res = {rows = {}, fields = rs.client_fields}
 		local self = object(rs)
 		self.param_vals = param_vals -- {name -> val}
-		local pk_names = rs.file_fields and collect(words(rs.pk))
 
 		for _,row in ipairs(changes.rows) do
 			local rt = {type = row.type}
 			if row.type == 'new' then
-				local files = take_files(row.values, pk_names)
 				local can, err, field_errors = rs:can_add_row(row.values)
 				if can ~= false then
 					local ok, err = catch(row_errtypes, rs.insert_row, self, row.values)
 					if ok then
-						add_file_ops(file_ops, 'new', row.values, files)
 						reload_row('insert', rt, row.values)
 					else
 						set_write_error(rt, err)
@@ -997,17 +922,14 @@ function virtual_rowset(init, ...)
 					rt.field_errors = field_errors
 				end
 			elseif row.type == 'update' then
-				local files = take_files(row.values, pk_names)
 				local can, err, field_errors = rs:can_change_row(row.values)
 				if can ~= false and rs.readonly_col then
 					can, err = check_row_option(rs.readonly_col, row.values,
 						'row is read-only')
 				end
 				if can ~= false then
-					local old_names = load_old_file_names('update', row.values)
 					local ok, err = catch(row_errtypes, rs.update_row, self, row.values)
 					if ok then
-						add_file_ops(file_ops, 'update', row.values, files, old_names)
 						--copy :foo:old to :foo so we can select the row back.
 						for k,v in pairs(row.values) do
 							local k1 = k:match'^(.-):old$'
@@ -1030,10 +952,8 @@ function virtual_rowset(init, ...)
 						'row cannot be deleted')
 				end
 				if can ~= false then
-					local old_names = load_old_file_names('remove', row.values)
 					local ok, err = catch(row_errtypes, rs.delete_row, self, row.values)
 					if ok then
-						add_file_ops(file_ops, 'remove', row.values, nil, old_names)
 						reload_row('delete', rt, row.values)
 					else
 						rt.error = db_error(err)
@@ -1154,18 +1074,8 @@ function virtual_rowset(init, ...)
 	end
 
 	function rs:exec_save(params, post)
-		local file_ops = {} --see apply_changes()
-		if rs.file_fields then set_file_contents(post.changes) end
-		local res = rs:apply_changes(post.changes, params, file_ops)
-		--the changes are committed, so the files can be written.
-		for _, op in ipairs(file_ops) do
-			if op.data then
-				save(op.path, op.data)
-			else
-				rmfile(op.path)
-			end
-		end
-		return res
+		if rs.file_fields then prepare_file_values(post.changes) end
+		return rs:apply_changes(post.changes, params)
 	end
 
 	--the client asks for ids before its first save of new rows, so that a

@@ -18,7 +18,7 @@ C="
 
 BIN=../../../bin/${DEBUG:+debug/}
 SO=${BIN}libmdbx.so
-gcc -shared -o $SO mdbx.c \
+gcc -shared -o $SO mdbx.c ../mdbx_sdk.c -I. \
 	${DEBUG:+-g -O0} \
 	${DEBUG:+-DMDBX_DEBUG=2} \
 	-DLIBMDBX_EXPORTS=1 \

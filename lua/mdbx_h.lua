@@ -23,7 +23,7 @@ struct MDBX_val {
 
 typedef int mdbx_filehandle_t;
 typedef pid_t mdbx_pid_t;
-typedef pthread_t mdbx_tid_t;
+typedef real_pthread_t mdbx_tid_t;
 typedef mode_t mdbx_mode_t;
 struct MDBX_version_info {
 	uint16_t major;
@@ -101,11 +101,8 @@ typedef void MDBX_debug_func(MDBX_log_level_t loglevel, const char *function, in
 int mdbx_setup_debug(MDBX_log_level_t log_level, MDBX_debug_flags_t debug_flags, MDBX_debug_func *logger);
 typedef void MDBX_debug_func_nofmt(MDBX_log_level_t loglevel, const char *function, int line, const char *msg, unsigned length);
 int mdbx_setup_debug_nofmt(MDBX_log_level_t log_level, MDBX_debug_flags_t debug_flags, MDBX_debug_func_nofmt *logger, char *logger_buffer, size_t logger_buffer_size);
-typedef void MDBX_assert_func(const MDBX_env *env, const char *msg, const char *function, unsigned line);
-int mdbx_env_set_assert(MDBX_env *env, MDBX_assert_func *func);
 const char *mdbx_dump_val(const MDBX_val *key, char *const buf, const size_t bufsize);
-void mdbx_panic(const char *fmt, ...);
-void mdbx_assert_fail(const MDBX_env *env, const char *msg, const char *func, unsigned line);
+void mdbx_assert_fail(const char *msg, const char *func, unsigned line);
 
 typedef enum MDBX_env_flags {
 	MDBX_ENV_DEFAULTS = 0,
@@ -258,17 +255,18 @@ typedef enum MDBX_error {
 	MDBX_THREAD_MISMATCH = -30416,
 	MDBX_TXN_OVERLAPPING = -30415,
 	MDBX_BACKLOG_DEPLETED = -30414,
-	MDBX_DUPLICATED_CLK = -30413,
+	MDBX_DUPLICATED_LCK = -30413,
 	MDBX_DANGLING_DBI = -30412,
 	MDBX_OUSTED = -30411,
 	MDBX_MVCC_RETARDED = -30410,
-	MDBX_LAST_ADDED_ERRCODE = MDBX_MVCC_RETARDED,
+	MDBX_LAGGARD_READER = -30409,
+	MDBX_LAST_ADDED_ERRCODE = MDBX_LAGGARD_READER,
 	MDBX_ENODATA = 61,
 	MDBX_EINVAL = 22,
 	MDBX_EACCESS = 13,
 	MDBX_ENOMEM = 12,
 	MDBX_EROFS = 30,
-	MDBX_ENOSYS = 38,
+	MDBX_ENOSYS = 95,
 	MDBX_EIO = 5,
 	MDBX_EPERM = 1,
 	MDBX_EINTR = 4,
@@ -349,6 +347,8 @@ typedef struct MDBX_envinfo {
 		uint64_t grow;
 	} mi_geo;
 	uint64_t mapsize;
+	uint64_t dxb_fsize;
+	uint64_t dxb_fallocated;
 	uint64_t last_pgno;
 	uint64_t recent_txnid;
 	uint64_t latter_reader_txnid;
@@ -359,6 +359,8 @@ typedef struct MDBX_envinfo {
 	uint32_t numreaders;
 	uint32_t dxb_pagesize;
 	uint32_t sys_pagesize;
+	uint32_t sys_upcblk;
+	uint32_t sys_ioblk;
 	struct {
 		struct {
 			uint64_t x, y;
@@ -448,11 +450,13 @@ typedef struct MDBX_txn_info {
 	uint64_t txn_space_retired;
 	uint64_t txn_space_leftover;
 	uint64_t txn_space_dirty;
+	uint64_t txn_pget; // page gets in this txn when page-get statistics are enabled
 } MDBX_txn_info;
 int mdbx_txn_info(const MDBX_txn *txn, MDBX_txn_info *info, _Bool scan_rlt);
 MDBX_env *mdbx_txn_env(const MDBX_txn *txn);
 MDBX_txn_flags_t mdbx_txn_flags(const MDBX_txn *txn);
 uint64_t mdbx_txn_id(const MDBX_txn *txn);
+double mdbx_txn_id_double(const MDBX_txn *txn);
 
 typedef struct MDBX_commit_latency {
 	uint32_t preparation;
@@ -486,6 +490,8 @@ typedef struct MDBX_commit_latency {
 			uint64_t volume;
 			uint32_t calls;
 		} pnl_merge_work, pnl_merge_self;
+		uint32_t max_reader_lag;
+		uint32_t max_retained_pages;
 	} gc_prof;
 } MDBX_commit_latency;
 
@@ -545,6 +551,7 @@ int mdbx_cursor_close2(MDBX_cursor *cursor);
 int mdbx_txn_release_all_cursors_ex(const MDBX_txn *txn, _Bool unbind, size_t *count);
 int mdbx_cursor_renew(MDBX_txn *txn, MDBX_cursor *cursor);
 MDBX_txn *mdbx_cursor_txn(const MDBX_cursor *cursor);
+int mdbx_cursor_has_txn(const MDBX_cursor *cursor);
 MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *cursor);
 int mdbx_cursor_copy(const MDBX_cursor *src, MDBX_cursor *dest);
 int mdbx_cursor_compare(const MDBX_cursor *left, const MDBX_cursor *right, _Bool ignore_multival);
@@ -577,6 +584,8 @@ int mdbx_estimate_range(const MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *begin
 int mdbx_is_dirty(const MDBX_txn *txn, const void *ptr);
 
 int mdbx_dbi_sequence(MDBX_txn *txn, MDBX_dbi dbi, uint64_t *result, uint64_t increment);
+int mdbx_dbi_sequence_double(MDBX_txn *txn, MDBX_dbi dbi, double *result,
+	uint64_t increment);
 
 int mdbx_cmp(const MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *a, const MDBX_val *b);
 MDBX_cmp_func *mdbx_get_keycmp(MDBX_db_flags_t flags);

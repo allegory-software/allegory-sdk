@@ -46,7 +46,7 @@ OPEN FILE ATTRIBUTES
 	f:size() -> n                                 get file size
 	f:set_inheritable(true|false)                 change O_CLOEXEC flag
 FILE LOCKING
-	f:lock(['r'|'w'], [nonblock])
+	f:lock(['r'|'w'], [nonblock]) -> acquired   false if nonblocking and busy
 	f:unlock([nonblock])
 MEMORY MAPPING
 	[must_]mmap(opt | path,[access]) -> mmap      mmap file or anonymous memory
@@ -1805,14 +1805,13 @@ local LOCK_UN = 8 --unlock
 
 local lock_ops = {r = LOCK_SH, w = LOCK_EX, un = LOCK_UN}
 
---NOTE: returns true, 'again' if nonblock is passed but lock not acquired.
 function file.lock(f, op, nonblock)
 	f:check_closed()
 	local flags = assertf(lock_ops[op or 'w'], 'invalid lock op: %s', op)
 	if nonblock then flags = bor(flags, LOCK_NB) end
 	local ok, err = try_errno(C.flock(f.fd, flags) == 0)
 	if ok then return true end
-	if err == 'again' then return true, 'again' end
+	if err == 'again' then return false end
 	return f:check_io('lock', false, err)
 end
 function file.unlock(f, nonblock)

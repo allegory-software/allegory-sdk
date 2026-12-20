@@ -8507,6 +8507,201 @@ function test.put_records_callbacks_read_and_write_db()
 	end)
 end
 
+-- files ----------------------------------------------------------------------
+
+local file_table = {name = 't', fields = {
+	{col = 'id', mdbx_type = 'u32', not_null = true},
+	{col = 'f' , mdbx_type = 'file', maxlen = 1024},
+	{col = 'g' , mdbx_type = 'file', maxlen = 1024},
+	{col = 'v' , mdbx_type = 'u32'},
+}, pk = {'id'}}
+
+local function with_files_db(name, f)
+	local files_dir
+	with_db(name, function(db, file)
+		files_dir = mdbx_files_dir(file)
+		db:atomic('w', db.create_table, db, 't', file_table)
+		f(db, file)
+	end)
+	rm_rf(files_dir)
+end
+
+function test.files_write_free_and_collect()
+	with_files_db('files_write_free_and_collect', function(db)
+		local pf1 = db:save_file('one', 'txt')
+		local path1 = db:file_path(pf1.file_name)
+		assert(load(path1) == 'one')
+		db:atomic('w', db.insert, db, 't', '{}',
+			{id = 1, f = {file = pf1, name = 'a.txt'}})
+		assert(pf1.committed and not pf1.owner)
+		local v = db:atomic('r', db.find, db, 't', 'f', 1)
+		assert(v.file_name == pf1.file_name and v.name == 'a.txt' and not v.file)
+
+		--keep the file when another col or the file metadata changes.
+		db:atomic('w', db.update, db, 't', '{}', {id = 1, v = 5})
+		db:atomic('w', db.update, db, 't', '{}',
+			{id = 1, f = update({}, v, {name = 'b.txt'})})
+		db:collect_freed_files()
+		assert(exists(path1))
+		assert(db:atomic('r', db.find, db, 't', 'f', 1).name == 'b.txt')
+
+		--ordinary commits leave the old file for explicit collection.
+		local pf2 = db:save_file('two', 'txt')
+		db:atomic('w', db.update, db, 't', '{}', {id = 1, f = {file = pf2}})
+		db:atomic('w', db.update, db, 't', '{}', {id = 1, v = 6})
+		assert(exists(path1))
+		db:collect_freed_files()
+		assert(not exists(path1))
+		assert(db:atomic('r', db.table_entries, db, '$freed_files') == 0)
+
+		local path2 = db:file_path(pf2.file_name)
+		local pf2b = db:save_file('two-b')
+		db:atomic('w', function()
+			local cur = db:cursor't'
+			assert(cur:try_find(nil, 1))
+			cur:update('{}', {f = {file = pf2b}})
+		end)
+		db:collect_freed_files()
+		assert(not exists(path2))
+
+		local path2b = db:file_path(pf2b.file_name)
+		db:atomic('w', db.del, db, 't', 1)
+		db:collect_freed_files()
+		assert(not exists(path2b))
+
+		local pf3 = db:save_file('three')
+		db:atomic('w', db.insert, db, 't', '{}', {id = 2, f = {file = pf3}})
+		local pf4 = db:atomic('r', function()
+			return db:copy_file(db:find('t', 'f', 2).file_name)
+		end)
+		db:atomic('w', db.insert, db, 't', '{}', {id = 3, f = {file = pf4}})
+		assert(load(db:file_path(pf4.file_name)) == 'three')
+	end)
+end
+
+function test.files_rollback()
+	with_files_db('files_rollback', function(db)
+		local pf, path, path2
+		with_owner(function()
+			pf = db:save_file('data', 'bin')
+			path = db:file_path(pf.file_name)
+			--reuse the pending file after aborting the nested transaction.
+			db:atomic('w', function()
+				assert(not pcall(db.atomic, db, 'w', function()
+					db:insert('t', '{}', {id = 1, f = {file = pf}})
+					error'rollback'
+				end))
+				db:insert('t', '{}', {id = 2, f = {file = pf}})
+			end)
+			assert(pf.committed)
+			--the owner removes the pending file after the outer transaction aborts.
+			local pf2 = db:save_file('data2')
+			assert(not pcall(db.atomic, db, 'w', function()
+				db:insert('t', '{}', {id = 3, f = {file = pf2}})
+				error'rollback'
+			end))
+			assert(not pf2.committed)
+			path2 = db:file_path(pf2.file_name)
+			assert(exists(path2))
+		end)
+		assert(exists(path) and not exists(path2))
+		assert(not db:atomic('r', db.exists, db, 't', 1))
+	end)
+end
+
+function test.files_schema_changes()
+	with_files_db('files_schema_changes', function(db)
+		local pf1, pf2 = db:save_file'1', db:save_file'2'
+		local path1 = db:file_path(pf1.file_name)
+		local path2 = db:file_path(pf2.file_name)
+		db:atomic('w', db.insert, db, 't', '{}',
+			{id = 1, f = {file = pf1}, g = {file = pf2}})
+		--drop f and change g to JSON. Both files should be removed.
+		db:atomic('w', db.alter_table, db, 't', {name = 't', fields = {
+			{col = 'id', mdbx_type = 'u32', not_null = true},
+			{col = 'g' , mdbx_type = 'json', maxlen = 1024},
+		}, pk = {'id'}})
+		assert(db:atomic('r', db.is_null, db, 't', 'g', 1))
+		db:collect_freed_files()
+		assert(not exists(path1) and not exists(path2))
+		db:atomic('w', db.update, db, 't', '{}', {id = 1, g = {x = 1}})
+		db:atomic('w', db.alter_table, db, 't', file_table)
+		assert(db:atomic('r', db.is_null, db, 't', 'g', 1))
+		db:atomic('w', db.alter_table, db, 't', file_table)
+		local pf3 = db:save_file'3'
+		local path3 = db:file_path(pf3.file_name)
+		db:atomic('w', db.update, db, 't', '{}', {id = 1, f = {file = pf3}})
+		db:atomic('w', db.drop_table, db, 't')
+		db:atomic('w', db.create_table, db, 't', file_table)
+		db:collect_freed_files()
+		assert(not exists(path3))
+	end)
+end
+
+function test.files_old_reader_and_backup_lock()
+	with_files_db('files_old_reader_and_backup_lock', function(db, file)
+		require'proc'
+		local pf = db:save_file'x'
+		local path = db:file_path(pf.file_name)
+		db:atomic('w', db.insert, db, 't', '{}', {id = 1, f = {file = pf}})
+		--another process frees the file and commits while this process reads
+		--an older snapshot.
+		local code = [[
+require'mdbx_schema'
+local db = mdbx_open(arg[1])
+db:atomic('w', db.update, db, 't', '{}', {id = 1, f = null})
+db:collect_freed_files()
+db:close()
+]]
+		local function run_other()
+			local exit_code
+			run(function()
+				local process = exec{cmd = {exefile(), '-joff', '-lscite',
+					'-e', code, '/dev/null', file}}
+				exit_code = process:wait(10)
+				process:forget()
+			end)
+			assert(exit_code == 0)
+		end
+		db:begin'r'
+		run_other()
+		assert(db:find('t', 'f', 1).file_name == pf.file_name)
+		assert(load(path) == 'x')
+		db:commit()
+		--collection returns while the backup lock is held.
+		local dir_file = db:lock_files()
+		db:collect_freed_files()
+		assert(exists(path))
+		dir_file:close()
+		db:collect_freed_files()
+		assert(not exists(path))
+		assert(db:atomic('r', db.table_entries, db, '$freed_files') == 0)
+	end)
+end
+
+function test.files_collect_at_open()
+	with_files_db('files_collect_at_open', function(db, file)
+		local pf1, pf2 = db:save_file'1', db:save_file'2'
+		local path1, path2 = db:file_path(pf1.file_name), db:file_path(pf2.file_name)
+		db:atomic('w', db.insert, db, 't', '{}',
+			{id = 1, f = {file = pf1}, g = {file = pf2}})
+		db:atomic('w', db.del, db, 't', 1)
+		db:close()
+
+		--an interrupted collection may leave a row for a file already removed.
+		rmfile(path1)
+		local ro_db = assert(mdbx_open(file, {readonly = true}))
+		assert(ro_db:atomic('r', ro_db.table_entries, ro_db, '$freed_files') == 2)
+		assert(exists(path2))
+		ro_db:close()
+
+		local reopened = assert(mdbx_open(file))
+		assert(not exists(path1) and not exists(path2))
+		assert(reopened:atomic('r', reopened.table_entries, reopened, '$freed_files') == 0)
+		reopened:close()
+	end)
+end
+
 local name = ...
 if name == 'mdbx_schema_test' then name = nil end
 local tests = name and {name} or test
