@@ -3909,7 +3909,7 @@ ui.nav = function(id, opt) {
 				let field = e.visible_fields[vfi]
 				if (!is_rect_field(field))
 					continue
-				let v = e.cell_input_val(src_ri, field.fi)
+				let v = e.copy_cell_val(src_ri, field.fi)
 				e.set_cell_val(ri, field.fi, v, ev)
 			}
 		}
@@ -4002,13 +4002,8 @@ ui.nav = function(id, opt) {
 					continue
 				vri0 ??= vri
 				vfi0 = min(vfi0, i)
-				let v = e.cell_input_val(ri, field.fi)
+				let v = e.copy_cell_val(ri, field.fi)
 				if (v !== undefined) {
-					// a saved file is pasted from the cell it was copied from.
-					if (field.is_file && v?.file_name != null) {
-						v = assign({}, v)
-						v.src_cell = file_cell(ri, field.fi, v)
-					}
 					cells ??= obj()
 					selected_cols[i] = field
 					cells[field.name] = v
@@ -4669,7 +4664,7 @@ ui.nav = function(id, opt) {
 		let vals = []
 		for (let fi = 0; fi < e.all_fields.length; fi++)
 			if (!e.all_fields[fi].readonly)
-				vals[fi] = e.cell_input_val(ri, fi)
+				vals[fi] = e.copy_cell_val(ri, fi)
 		for (let pk_field of e.pk_fields)
 			vals[pk_field.fi] = undefined
 		return vals
@@ -5677,6 +5672,17 @@ ui.nav = function(id, opt) {
 		}
 	}
 
+	// -> the value of cell (ri, fi) to write into another cell: a saved file
+	// is pasted from the cell it was copied from.
+	e.copy_cell_val = function(ri, fi) {
+		let v = e.cell_input_val(ri, fi)
+		if (e.all_fields[fi].is_file && v?.file_name != null) {
+			v = assign({}, v)
+			v.src_cell = file_cell(ri, fi, v)
+		}
+		return v
+	}
+
 	// -> the URL of the file of cell (ri, fi): the file itself while picked,
 	// else the saved file.
 	e.file_url = function(ri, fi) {
@@ -5690,24 +5696,19 @@ ui.nav = function(id, opt) {
 			+ '&file=' + encodeURIComponent(v.file_name))
 	}
 
-	// -> Promise(data URL): the file of cell (ri, fi). A saved file is loaded
+	// -> Promise(Blob): the file of cell (ri, fi). A saved file is loaded
 	// from the server and not kept in the value: a file in a value is uploaded
 	// when the row is saved.
 	// This request is not the live request: it changes no rows.
 	e.load_file = function(ri, fi) {
 		let v = e.cell_input_val(ri, fi)
 		if (v.file)
-			return Promise.resolve(v.file)
+			return fetch(v.file).then(res => res.blob())
 		return new Promise(function(resolve, reject) {
 			ajax({
 				url: e.file_url(ri, fi),
 				response_type: 'blob',
-				success: function(blob) {
-					let reader = new FileReader()
-					reader.onload = () => resolve(reader.result)
-					reader.onerror = () => reject(reader.error)
-					reader.readAsDataURL(blob)
-				},
+				success: resolve,
 				fail: reject,
 			})
 		})

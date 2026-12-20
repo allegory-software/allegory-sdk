@@ -281,17 +281,17 @@ local function check_file_field(rs_name, field_name)
 	return rs, f
 end
 
---check that the rowset exposes the cell and that the cell holds this file.
-local function check_cell_file(rs, f, pk_vals, file_name)
+--true if the rowset exposes the cell and the cell holds this file.
+local function cell_has_file(rs, f, pk_vals, file_name)
 	local pk_names = collect(words(rs.pk))
 	checkarg(istab(pk_vals) and #pk_vals == #pk_names)
 	local vals = {} -- {pk name -> val}
 	for i, name in ipairs(pk_names) do
 		vals[name] = pk_vals[i]
 	end
-	local row = checkfound(rs:load_row(vals))
-	local v = row[f.index]
-	checkfound(istab(v) and v.file_name == file_name)
+	local row = rs:load_row(vals)
+	local v = row and row[f.index]
+	return istab(v) and v.file_name == file_name
 end
 
 --extensions of the uploaded files that are served inline, by MIME type.
@@ -305,7 +305,7 @@ action['rowset.file'] = function(rs_name, field_name)
 	local file_name = checkarg(args'file')
 	local pk_vals = json_decode(checkarg(args'pk'))
 	local rs, f = check_file_field(rs_name, field_name)
-	check_cell_file(rs, f, pk_vals, file_name)
+	checkfound(cell_has_file(rs, f, pk_vals, file_name))
 	local path = rs.db():file_path(file_name)
 	local ext = path_ext(file_name)
 	if ext and inline_exts[mime_types[ext]] == ext then
@@ -857,7 +857,9 @@ function virtual_rowset(name, init, ...)
 
 	--save uploads and copy pasted files before the write txn.
 	--a paste must name a file held by the source cell.
+	--returns the field errors of rows with a stale paste.
 	local function prepare_file_values(changes)
+		local file_errors = {} --{row -> {field_name -> message}}
 		for _, row in ipairs(changes.rows) do
 			local vals = row.type ~= 'remove' and row.values or empty
 			for _, f in ipairs(rs.file_fields) do
@@ -886,18 +888,25 @@ function virtual_rowset(name, init, ...)
 						local src_rs, src_f = check_file_field(src_cell.rowset, src_cell.field)
 						local src_db = src_rs.db()
 						v.file = src_db:atomic('r', function()
-							check_cell_file(src_rs, src_f, src_cell.pk, file_name)
-							return src_db:copy_file(file_name, rs.db())
+							if cell_has_file(src_rs, src_f, src_cell.pk, file_name) then
+								return src_db:copy_file(file_name, rs.db())
+							end
 						end)
+						--the source cell no longer holds the copied file.
+						if not v.file then
+							attr(file_errors, row)[f.name] =
+								'file changed at its source; paste it again'
+						end
 					else
 						vals[f.name] = nil
 					end
 				end
 			end
 		end
+		return file_errors
 	end
 
-	function rs:apply_changes(changes, param_vals)
+	function rs:apply_changes(changes, param_vals, file_errors)
 
 		update_client_fields()
 		local res = {rows = {}, fields = rs.client_fields}
@@ -906,7 +915,11 @@ function virtual_rowset(name, init, ...)
 
 		for _,row in ipairs(changes.rows) do
 			local rt = {type = row.type}
-			if row.type == 'new' then
+			local file_field_errors = file_errors and file_errors[row]
+			if file_field_errors then
+				rt.error = true
+				rt.field_errors = file_field_errors
+			elseif row.type == 'new' then
 				local can, err, field_errors = rs:can_add_row(row.values)
 				if can ~= false then
 					local ok, err = catch(row_errtypes, rs.insert_row, self, row.values)
@@ -1072,8 +1085,10 @@ function virtual_rowset(name, init, ...)
 	end
 
 	function rs:exec_save(params, post)
-		if rs.file_fields then prepare_file_values(post.changes) end
-		return rs:apply_changes(post.changes, params)
+		local file_errors = rs.file_fields and prepare_file_values(post.changes)
+		local res = rs:apply_changes(post.changes, params, file_errors)
+		if rs.file_fields then rs.db():collect_freed_files() end
+		return res
 	end
 
 	--the client asks for ids before its first save of new rows, so that a

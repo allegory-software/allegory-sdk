@@ -11692,15 +11692,13 @@ ui.pick_files = function(accept, on_files, multiple) {
 	hidden_file_input.click()
 }
 
-// ui.copy_image (data_url_promise, text)
+// ui.copy_image (blob_promise, text)
 //
 // put an image into the clipboard as a PNG, the only image type browsers
 // accept there, with text as its text. Call it on a key press: the browser
 // allows the write only then, so a slow load is passed as a promise.
-ui.copy_image = function(data_url_promise, text) {
-	let png_promise = data_url_promise
-		.then(data_url => fetch(data_url))
-		.then(res => res.blob())
+ui.copy_image = function(blob_promise, text) {
+	let png_promise = blob_promise
 		.then(blob => createImageBitmap(blob))
 		.then(function(bmp) {
 			let canvas = document.createElement('canvas')
@@ -12783,8 +12781,7 @@ ui.file_viewer = function(id) {
 					s.text = null // its text, once loaded
 					s.lang = v.name.match(/\.([^./]+)$/)?.[1].toLowerCase() // its language
 					nav.load_file(ri, field.fi)
-						.then(data_url => fetch(data_url))
-						.then(res => res.text())
+						.then(blob => blob.text())
 						.then(function(text) {
 							let s1 = ui.state_of(id)
 							if (s1?.text_url != url)
