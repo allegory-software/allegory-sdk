@@ -6626,20 +6626,19 @@ function create_word_wrapper() {
 	let ww = {lines: lines, words: words, widths: widths}
 
 	ww.set_text = function(s1) {
-		s1 = s1.trim()
 		if (s1 == s)
 			return
 		ww.clear()
 		s = s1
 	}
 
-	// skip spaces, advancing i1 to the first non-space char and i2
-	// to first space char after that, or to 1/0 if no space char was found.
+	// skip spaces, advancing i1 to the first non-space char or newline and i2
+	// to first space char or newline after that, or to 1/0 if none was found.
 	let i1
 	function skip_spaces(s) {
 		while (1) {
 			let i3 = s.indexOf(' ' , i1); if (i3 == i1) { i1++; continue; }
-			let i4 = s.indexOf('\n', i1); if (i4 == i1) { i1++; continue; }
+			let i4 = s.indexOf('\n', i1)
 			let i5 = s.indexOf('\r', i1); if (i5 == i1) { i1++; continue; }
 			let i6 = s.indexOf('\t', i1); if (i6 == i1) { i1++; continue; }
 			return min(
@@ -6660,31 +6659,53 @@ function create_word_wrapper() {
 		ww.sp_w = sp_w
 		ww.asc = m.fontBoundingBoxAscent
 		ww.dsc = m.fontBoundingBoxDescent
-		if (!s) {
-			ww.w = 0
-			ww.h = ceil(ww.asc + ww.dsc)
-			return
-		}
 		i1 = 0
 		while (i1 < 1/0) {
 			let i2 = skip_spaces(s)
+			if (i1 == s.length) // trailing spaces
+				break
+			// a newline is kept as the word '\n' of zero width, which ends its
+			// line. Newlines before the first word are dropped.
+			if (s.charCodeAt(i1) == 10) {
+				if (words.length)
+					words.push('\n')
+				i1++
+				continue
+			}
 			let word = s.substring(i1, i2)
 			words.push(word)
 			i1 = i2
 		}
+		while (words[words.length-1] == '\n') // trailing newlines
+			words.pop()
+		if (!words.length) {
+			ww.w = 0
+			ww.h = ceil(ww.asc + ww.dsc)
+			return
+		}
 		ww.min_w = 0
-		ww.line_w = (words.length - 1) * sp_w // width of the text on one line
+		ww.line_w = 0 // width of the widest paragraph on one line
+		let par_w = 0 // width of the current paragraph on one line
+		let sep_w = 0
 		for (let s of words) {
+			if (s == '\n') {
+				widths.push(0)
+				par_w = 0
+				sep_w = 0
+				continue
+			}
 			let m = measure_text(s)
 			widths.push(m.width)
 			ww.min_w = max(ww.min_w, m.width)
-			ww.line_w += m.width
+			par_w += sep_w + m.width
+			sep_w = sp_w
+			ww.line_w = max(ww.line_w, par_w)
 		}
 	}
 
 	let last_ct_w, last_line_gap
 	ww.wrap = function(ct_w, gap) {
-		if (!s)
+		if (!words.length)
 			return
 		if (ct_w == last_ct_w && gap == last_line_gap)
 			return
@@ -6697,7 +6718,11 @@ function create_word_wrapper() {
 		let sep_w = 0
 		for (let i = 0, n = widths.length; i <= n; i++) {
 			let w = i < n ? widths[i] : 0
-			if (i == n || (i > line_i && ceil(line_w + sep_w + w) > ct_w)) {
+			let is_nl = i < n && words[i] == '\n'
+			let after_nl = i > line_i && words[i-1] == '\n'
+			if (i == n || after_nl
+				|| (i > line_i && !is_nl && ceil(line_w + sep_w + w) > ct_w)
+			) {
 				line_w = ceil(line_w)
 				max_line_w = max(max_line_w, line_w)
 				lines.push(line_i)
@@ -6706,6 +6731,8 @@ function create_word_wrapper() {
 				sep_w = 0
 				line_i = i
 			}
+			if (is_nl) // no width and no space before it
+				continue
 			line_w += sep_w + w
 			sep_w = sp_w
 		}

@@ -2994,7 +2994,7 @@ function model3_editor(e) {
 			fields: [
 				{name: 'pos', type: 'number', hidden: true},
 				{name: 'visible', type: 'bool', icon: 'eye',
-					client_default: true},
+					client_default: 'true'},
 				{name: 'name', not_null: true, client_default: gen_layer_name},
 				{name: 'is_default', type: 'bool', internal: true},
 			],

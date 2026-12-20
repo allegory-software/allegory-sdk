@@ -81,7 +81,7 @@ Field attributes to set:
 		internal         : t             cannot be made visible
 		hidden           : t             not visible by default
 	EDITING
-		client_default   : val           value that new rows start with
+		client_default   : JS expression value that new rows start with
 		has_server_default: t            the server fills this in for new rows
 		auto_increment   : t             id reserved before save
 		readonly         : f             cannot be changed

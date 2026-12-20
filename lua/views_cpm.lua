@@ -71,7 +71,7 @@ db_schema:import(function()
 		'category', name, aka'phase',
 		unit      , unit, fk,
 		unit_cost , money,
-		currency  , currency, fk, client_default'RON', server_default"'RON'",
+		currency  , currency, fk, client_default"'RON'", server_default"'RON'",
 		project   , id, fk, --custom item per project
 		note      , note,
 	}
@@ -108,7 +108,7 @@ Example: cannot finish electrical inspection until wiring is finished.
 			SF = [[
 Very rare. Example: shift handoffs.
 ]],
-		}), not_null, client_default'FS', icon'category',
+		}), not_null, client_default"'FS'", icon'category',
 		delay        , duration,
 		note         , note,
 		pk(item, needs_item),
@@ -172,7 +172,7 @@ Very rare. Example: shift handoffs.
 		item      , id, not_null, fk,
 		qty       , qty, not_null,
 		unit_cost , money, --actual price paid
-		currency  , currency, fk, client_default'RON', server_default"'RON'",
+		currency  , currency, fk, client_default"'RON'", server_default"'RON'",
 		date      , date,
 		supplier  , id, fk(company),
 		note      , note,

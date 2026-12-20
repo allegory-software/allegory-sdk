@@ -611,6 +611,7 @@ function init(id, e) {
 
 	// scroll state
 	let sel_change_no = e.sel_change_no // nav's stamp at the end of update()
+	let focus_change_no = e.focus_change_no // nav's last focus change scrolled to
 	let scroll_to_vri = e.focused_vri()
 	let scroll_to_vfi = e.focused_vfi()
 
@@ -3171,10 +3172,10 @@ function init(id, e) {
 
 		/// scrolling
 
-		if (e.focus_changed) {
+		if (focus_change_no != e.focus_change_no) {
+			focus_change_no = e.focus_change_no
 			e.scroll_to_cell(e.focused_vri(), e.focused_vfi())
 			ui.rebuild('focused_cell_changed')
-			e.focus_changed = false
 		}
 		if (sel_change_no != e.sel_change_no) {
 			sel_change_no = e.sel_change_no

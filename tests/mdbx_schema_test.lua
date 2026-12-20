@@ -7233,11 +7233,11 @@ function test.expr_fn_helpers()
 			import'schema_mdbx'
 			tables.t = {
 				id , idpk,
-				d  , u32, client_default(0),
+				d  , u32, client_default'0',
 					server_default(function() return math.floor(7.9) end),
-				e  , u32, client_default(0), server_default'8',
+				e  , u32, client_default'0', server_default'8',
 				g  , u32, as'row.d + row.e',
-				client, bool, client_default(false),
+				client, bool, client_default'false',
 				n  , i32, check(function(v) return math.abs(v) < 10 end,
 					'bad n'),
 				ver, u32, on_update(function() return math.floor(42.9) end),
@@ -7248,10 +7248,10 @@ function test.expr_fn_helpers()
 			}
 		end)
 		local t = sc.tables.t
-		assert(t.fields.d.client_default == 0 and t.fields.d.default_fn)
-		assert(t.fields.e.client_default == 0 and t.fields.e.default_expr == '8')
+		assert(t.fields.d.client_default == '0' and t.fields.d.default_fn)
+		assert(t.fields.e.client_default == '0' and t.fields.e.default_expr == '8')
 		assert(t.fields.g.gen_expr == 'row.d + row.e')
-		assert(t.fields.client.client_default == false
+		assert(t.fields.client.client_default == 'false'
 			and not t.fields.client.default_expr
 			and not t.fields.client.default_fn)
 		assert(t.fields.n.check_fn and not t.fields.n.check_expr)

@@ -22,6 +22,8 @@ db_schema:import(function()
 		note        , note, {control = 'code_edit'},
 		tags        , tags,
 		reported_by , id, weak_fk(user),
+			client_default'user.id',
+			server_default(function() return user() end),
 		assigned_to , id, weak_fk(user),
 		archived    , bool0,
 		pos         , pos, not_null,

@@ -19,6 +19,7 @@ ui.rowset_attrs.table_task = {
 			ui.p(ui.sp2())
 			ui.v(1, ui.sp())
 				let title = nav.cell_input_val(ri, nav.all_fields_map.title.fi)
+				ui.bold()
 				ui.text('', title, 0, 'l', 'c')
 
 				let note = nav.cell_input_val(ri, nav.all_fields_map.note.fi)

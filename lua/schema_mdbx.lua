@@ -201,8 +201,8 @@ return function()
 	types.long_name = {text, maxlen = 1200, w = 20, ai_ci, icon'tag'}
 
 	types.bool  = {type = 'bool', w = 1, mdbx_type = 'bool'}
-	types.bool0 = {bool , not_null, client_default(false), server_default'false'}
-	types.bool1 = {bool , not_null, client_default(true), server_default'true'}
+	types.bool0 = {bool , not_null, client_default'false', server_default'false'}
+	types.bool1 = {bool , not_null, client_default'true', server_default'true'}
 
 	types.i8 = {
 		type = 'number', w = 2, align = 'right', decimals = 0,
@@ -237,7 +237,7 @@ return function()
 	types.money    = {f64, scale = 10^4, decimals = 2, min = -(10^15-1), max = 10^15-1, icon'currency-dollar'} --  99 999 999 999 . 9999
 	types.qty      = {f64, scale = 10^6, decimals = 3, min = -(10^15-1), max = 10^15-1, icon'chart-bar'      } --     999 999 999 . 999999
 	types.percent  = {f64, scale = 10^2, decimals = 2, min = -(10^ 8-1), max = 10^ 8-1, type = 'percent', w = 4, icon'percentage'} -- 999 999 . 99
-	types.count    = {u52, type = 'count', w = 4, client_default(0), server_default'0', icon'hash'}
+	types.count    = {u52, type = 'count', w = 4, client_default'0', server_default'0', icon'hash'}
 	types.filesize = {u52, type = 'filesize', w = 4, align = 'right', icon'file-delta'}
 
 	--unix timestamps. max is the last second of year 9999.

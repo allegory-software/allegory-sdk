@@ -171,7 +171,7 @@ IX & FK SPEC
 
 PAPER-SCHEMA HELPERS (schema_mdbx.lua)
 
-	client_default  (value)                        typed client-side default
+	client_default  (js_expr)                      client-side default
 	server_default  (expr|fn)                      server-side default
 	check           (expr|fn, [error_message])     column constraint
 	row_check       (expr|fn, [error_message])     table constraint
@@ -217,7 +217,8 @@ CHECK CONSTRAINTS
 
 DEFAULTS
 
-	- `client_default(value)` sets the typed client-side default.
+	- `client_default(js_expr)` sets the client-side default: a JS expression
+	  evaluated for each new row, e.g. `client_default"'RON'"`.
 	- `server_default(expr|fn)` sets the server default. expr can use `f`
 	  to get field attributes and may call `now()`; `fn(f) -> val|nil`.
 	- expr is stored in DB; fn is paper-schema only. you can't have both.

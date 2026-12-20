@@ -1031,7 +1031,7 @@ ui.nav = function(id, opt) {
 	// focus and selection
 	e.focused_ri = null // focused row, or null
 	e.focused_fi = null // focused column
-	e.focus_changed = false // edge event: set by nav, reset by grid
+	e.focus_change_no = 0 // the sel_change_no of the last focus change
 	e.sel_change_no = 0 // increments on focus, selection or server value changes
 	e.last_focused_fi = null // last focused field, kept when no field is focused
 	e.sel_mask = null // selected cells' bits
@@ -1453,9 +1453,9 @@ ui.nav = function(id, opt) {
 		e.focused_fi = fi
 		if (fi != null)
 			e.last_focused_fi = fi
-		if (has_focus_changed)
-			e.focus_changed = true
 		e.sel_change_no = ++sel_change_counter
+		if (has_focus_changed)
+			e.focus_change_no = e.sel_change_no
 		// widgets built earlier in this pass, like the grid when a chart moves
 		// the focus, see the change in the next pass.
 		ui.rebuild('nav_focus')
@@ -3343,6 +3343,19 @@ ui.nav = function(id, opt) {
 	// -> the group row with the given group_path(), or null.
 	function find_group_ri(path) {
 		return e.group_ris.find(ri => group_path(ri) == path) ?? null
+	}
+
+	// -> the top-level group row whose key in the first grouping column is
+	// key, or null.
+	e.top_group_ri = function(key) {
+		let fi = e.group_cols[0].field.fi
+		let n = e.group_ris.length
+		for (let i = 0; i < n; i++) {
+			let ri = e.group_ris[i]
+			if (e.parent_ri[ri] == NONE && col_val(ri, fi) === key)
+				return ri
+		}
+		return null
 	}
 
 	// Free all group row slots for reuse.

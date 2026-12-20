@@ -633,8 +633,10 @@ Ctrl+Z reverts the selected cells.
 
 Focus changes do not end edits. Stage 5 and the nav's own operations
 write focus and selection through set_focus(), which also reports focus
-changes by setting focus_changed. The grid clears it during build after
-queuing a scroll request for the current focus and requesting a rebuild.
+changes by raising focus_change_no. Each grid and board keeps the number
+it last handled. On a new one, the grid queues a scroll request for the
+current focus during build and requests a rebuild, and the kanban board
+scrolls the focused card into view in its update.
 
 Saving is manual: the app or the UI calls save(). The nav validates the
 row on every cell edit, so a new row shows its missing required values

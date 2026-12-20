@@ -1606,6 +1606,8 @@ ui.create_field = function(opt, nav_id = '') {
 		field.build = field.build_icons
 	if (isstr(field.text_color))
 		field.text_color = compile_row_expr(field.text_color, 'error')
+	if (isstr(field.client_default))
+		field.client_default = compile_row_expr(field.client_default)
 	let own_rules = []
 	for (let k in field) {
 		if (k.startsWith('validator_')) {

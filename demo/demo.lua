@@ -145,7 +145,7 @@ do
 			text             , str,
 			num              , f64, server_default'42',
 			test_action      , enum(test_actions), not_null,
-				client_default'normal', server_default"'normal'",
+				client_default"'normal'", server_default"'normal'",
 			test_description , text,
 		}
 		tables.grid_save.rows = grid_rows
@@ -182,7 +182,7 @@ do
 			text             , str,
 			num              , f64, server_default'42',
 			test_action      , enum(test_actions), not_null,
-				client_default'normal', server_default"'normal'",
+				client_default"'normal'", server_default"'normal'",
 			test_description , text,
 		}
 		tables.grid_typed.rows = grid_typed_rows
