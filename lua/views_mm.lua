@@ -173,9 +173,9 @@ end
 
 --a row per dir of tbl with a column per var in var_names, after an optional
 --link_col: a symlink to a dir of the table of link_rowset_name.
-local function table_rowset(tbl, name_col, label, var_names,
+local function table_rowset(name, tbl, name_col, label, var_names,
 	link_col, link_rowset_name)
-	return virtual_rowset(function(rs)
+	return virtual_rowset(name, function(rs)
 		rs.label = label
 		rs.category = 'Many Machines'
 		rs.allow = 'dev'
@@ -258,15 +258,15 @@ local function table_rowset(tbl, name_col, label, var_names,
 end
 
 --the vars that mm's `m` and `d` commands list.
-rowset.mm_machines = table_rowset('machines', 'machine', 'Machines',
+table_rowset('mm_machines', 'machines', 'machine', 'Machines',
 	{'active', 'public_ip', 'local_ip', 'local_subnet'})
-rowset.mm_deploys = table_rowset('deploys', 'deploy', 'Deploys',
+table_rowset('mm_deploys', 'deploys', 'deploy', 'Deploys',
 	{'active', 'app', 'env', 'app_version', 'domain'},
 	'machine', 'mm_machines')
 
 --dot dirs -------------------------------------------------------------------
 
-rowset.mm_vars = virtual_rowset(function(rs)
+virtual_rowset('mm_vars', function(rs)
 	rs.label = 'Vars'
 	rs.category = 'Many Machines'
 	rs.allow = 'dev'
@@ -295,7 +295,7 @@ end)
 
 --a row per var of every machine, deploy and dot dir, filtered on the client
 --by the dir of the master row.
-rowset.mm_vars_detail = virtual_rowset(function(rs)
+virtual_rowset('mm_vars_detail', function(rs)
 	rs.label = 'Vars detail'
 	rs.category = 'Many Machines'
 	rs.allow = 'dev'

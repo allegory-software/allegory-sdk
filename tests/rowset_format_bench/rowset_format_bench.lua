@@ -49,13 +49,13 @@ for _, shape in ipairs{'numeric', 'mixed'} do
 		end
 		db:commit()
 		local rowset_scan
-		local rs = scan_rowset{
-			name = name, db = db, pk = 'id',
+		local rs = scan_rowset(name, {
+			db = db, pk = 'id',
 			scan = function(db)
 				rowset_scan = db:scan('t', ''):select('id, a, b, c, d, e')
 				return rowset_scan
 			end,
-		}
+		})
 		rs:prepare()
 		if stages_only or batch_only then
 			local scan = db:atomic('r', function()
@@ -200,6 +200,7 @@ for _, shape in ipairs{'numeric', 'mixed'} do
 			gz:free()
 			add(results, {name = name, n = n, samples = samples})
 		end
+		rowset[name] = nil
 		db:close()
 		io.stderr:write(name..' complete\n')
 	end

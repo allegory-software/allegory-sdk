@@ -14,7 +14,7 @@ local function format_key_cols(cols)
 	return cat(t, ', ')
 end
 
-rowset.db_tables = virtual_rowset(function(rs)
+virtual_rowset('db_tables', function(rs)
 	rs.internal = true
 	rs.category = 'Database explorer'
 	rs.allow = 'dev'
@@ -92,7 +92,7 @@ rowset.db_tables = virtual_rowset(function(rs)
 	end
 end)
 
-rowset.db_fields = virtual_rowset(function(rs)
+virtual_rowset('db_fields', function(rs)
 	rs.internal = true
 	rs.label = 'Fields'
 	rs.category = 'Database explorer'
@@ -180,7 +180,7 @@ rowset.db_fields = virtual_rowset(function(rs)
 	end
 end)
 
-rowset.db_indexes = virtual_rowset(function(rs)
+virtual_rowset('db_indexes', function(rs)
 	rs.internal = true
 	rs.label = 'Indexes'
 	rs.category = 'Database explorer'
@@ -222,7 +222,7 @@ rowset.db_indexes = virtual_rowset(function(rs)
 	end
 end)
 
-dynamic_rowset('^db_rows_(.+)$', function(tbl)
+dynamic_rowset('^db_rows_(.+)$', function(tbl, name)
 	local schema = checkfound(db():atomic('any', function(tbl)
 		return db():table_schema(tbl)
 	end, tbl))
@@ -232,7 +232,7 @@ dynamic_rowset('^db_rows_(.+)$', function(tbl)
 		field_attrs[col] = {internal = false, hidden = false, cols = null}
 	end
 	local sel = cat(schema.cols, ', ')
-	return scan_rowset{
+	return scan_rowset(name, {
 		internal = true,
 		label = 'Rows',
 		category = 'Database explorer',
@@ -241,12 +241,12 @@ dynamic_rowset('^db_rows_(.+)$', function(tbl)
 		pk = cat(schema.pk, ' '),
 		cols = cat(schema.cols, ' '),
 		field_attrs = field_attrs,
-	}
+	})
 end)
 
 --the keys and values of a table as stored, for an index table or a table
 --without a schema. base tables with a schema are rowset.table_NAME.
-rowset.db_rows_raw = virtual_rowset(function(rs)
+virtual_rowset('db_rows_raw', function(rs)
 	rs.internal = true
 	rs.label = 'Raw rows'
 	rs.category = 'Database explorer'

@@ -4,7 +4,7 @@
 	Written by Cosmin Apreutesei. Public Domain.
 
 API
-	scan_rowset       (opt) -> rs     rowset over a table scan
+	scan_rowset       (name, opt) -> rs  rowset over a table scan
 	prepare_rowsets   ()              prepare all rowsets (validates schema)
 	watch_row_changes (db)            push changed rowsets to events clients
 	changed_rowsets_since(db, txn_id) -> {rowset_name->true}, txn_id
@@ -251,6 +251,7 @@ end
 local function scan_rowset_init(rs, opt, ...)
 
 	update(rs, opt, ...)
+	if rs.name then update(rs, rowset_attrs[rs.name]) end
 
 	rs.db = rs.db or db
 	assert(rs.scan, 'scan missing')
@@ -584,8 +585,8 @@ local function scan_rowset_init(rs, opt, ...)
 
 end
 
-function scan_rowset(...)
-	return virtual_rowset(scan_rowset_init, ...)
+function scan_rowset(name, ...)
+	return virtual_rowset(name, scan_rowset_init, ...)
 end
 
 --ROW CHANGE PUSH ------------------------------------------------------------
@@ -667,7 +668,7 @@ end
 
 --LOOKUP ROWSETS -------------------------------------------------------------
 
-dynamic_rowset('^lookup_(.+)$', function(tbl)
+dynamic_rowset('^lookup_(.+)$', function(tbl, name)
 	local schema = checkfound(db():atomic('any', function(tbl)
 		return db():table_schema(tbl)
 	end, tbl))
@@ -694,7 +695,7 @@ dynamic_rowset('^lookup_(.+)$', function(tbl)
 		end
 	end
 	local sel = cat(cols, ', ')
-	return scan_rowset{
+	return scan_rowset(name, {
 		is_lookup = true,
 		allow = schema.allow,
 		scan = function(db) return db:scan(tbl, ''):select(sel) end,
@@ -704,7 +705,7 @@ dynamic_rowset('^lookup_(.+)$', function(tbl)
 		can_add_rows = false,
 		can_change_rows = false,
 		can_remove_rows = false,
-	}
+	})
 end)
 
 --TABLE ROWSETS --------------------------------------------------------------
@@ -716,21 +717,21 @@ local function table_label(tbl, schema)
 		or tbl:gsub('^%w', string.upper):gsub('_(%w)', upper_word)
 end
 
-dynamic_rowset('^table_(.+)$', function(tbl)
+dynamic_rowset('^table_(.+)$', function(tbl, name)
 	local schema = checkfound(db():atomic('any', function(tbl)
 		return db():table_schema(tbl)
 	end, tbl))
 	checkfound(not schema.is_index)
 	if schema.members then
 		assertf(is_link_table(schema), 'members: `%s` is not a link table', tbl)
-		local rs = members_rowset(tbl)
-		rs.label = table_label(tbl, schema)
-		rs.info = schema.info
-		rs.category = schema.category
-		rs.icon = schema.icon
-		rs.internal = schema.internal
-		rs.allow = schema.allow
-		return rs
+		return members_rowset(name, tbl, {
+			label = table_label(tbl, schema),
+			info = schema.info,
+			category = schema.category,
+			icon = schema.icon,
+			internal = schema.internal,
+			allow = schema.allow,
+		})
 	end
 	local params = {}
 	local pk_cols = index(schema.pk)
@@ -767,7 +768,7 @@ dynamic_rowset('^table_(.+)$', function(tbl)
 
 	local sel = cat(schema.cols, ', ')
 	local name_col = schema.name_col or schema.fields.name and 'name'
-	return scan_rowset{
+	return scan_rowset(name, {
 		label = table_label(tbl, schema),
 		info = schema.info,
 		category = schema.category,
@@ -786,16 +787,18 @@ dynamic_rowset('^table_(.+)$', function(tbl)
 		params = params,
 		parent_col = schema.parent_col,
 		tree_col = schema.parent_col and name_col,
-	}
+	})
 end)
 
 --MEMBERS ROWSETS ------------------------------------------------------------
 
-local function members_rowset_init(rs, link_table)
+local function members_rowset_init(rs, link_table, ...)
 
-	rs.db = db
-	rs.manual_init_fields = true
 	rs.allow_unfiltered = false
+	update(rs, ...)
+	if rs.name then update(rs, rowset_attrs[rs.name]) end
+	rs.db = rs.db or db
+	rs.manual_init_fields = true
 
 	local is_prepared
 	local lookups    -- {{key_col=, table=, col=, param=},...} in pk order
@@ -1047,6 +1050,6 @@ local function members_rowset_init(rs, link_table)
 
 end
 
-function members_rowset(...)
-	return virtual_rowset(members_rowset_init, ...)
+function members_rowset(name, ...)
+	return virtual_rowset(name, members_rowset_init, ...)
 end

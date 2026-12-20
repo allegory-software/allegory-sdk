@@ -118,8 +118,7 @@ function runtime_db()
 	return app_runtime_db
 end
 
-rowset.log = scan_rowset{
-	name = 'log',
+scan_rowset('log', {
 	db = runtime_db,
 	allow = 'dev',
 	scan = function(db)
@@ -127,7 +126,7 @@ rowset.log = scan_rowset{
 			:select('id, time, env, severity, module, event, thread, message')
 	end,
 	pk = 'id',
-}
+})
 
 function table_action(tbl_name, def)
 	db_schema:add_action(tbl_name, def)

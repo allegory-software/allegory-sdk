@@ -55,7 +55,7 @@ local load_s_ids = memoize(function()
 
 end)
 
-rowset.S = virtual_rowset(function(self, ...)
+virtual_rowset('S', function(self, ...)
 
 	self.allow = 'admin'
 

@@ -126,10 +126,15 @@ function test.prepare_table_rowsets()
 	with_db('prepare_table_rowsets', function(tdb)
 		assert(rawget(rowset, 'table_t') == nil)
 		assert(rawget(rowset, 'table_child') == nil)
+		rowset_attrs.table_t = {can_change_rows = false}
+		rowset_attrs.lookup_t = {allow = 'admin', pk = 'id'}
 		prepare_table_rowsets()
+		rowset_attrs.table_t = nil
+		rowset_attrs.lookup_t = nil
 		local rs = assert(rawget(rowset, 'table_t'))
 		local child_rs = assert(rawget(rowset, 'table_child'))
 		assert(rs.name == 'table_t' and rs.fields.secret.internal)
+		assert(rs.can_change_rows == false)
 		assert(child_rs.name == 'table_child' and child_rs.fields.t_id)
 		assert(child_rs.fields.t_id.lookup_rowset_name == 'lookup_t')
 		local child_params = child_rs:load{}.params
@@ -156,6 +161,7 @@ function test.prepare_table_rowsets()
 		assert(parent_ids['table_t/table_terminal'] == 'table_t')
 		local lookup = assert(rawget(rowset, 'lookup_t'))
 		assert(lookup.internal)
+		assert(lookup.allow == 'admin' and lookup.pk[1] == 'id')
 		assert(lookup:can_add_row{} == false)
 		assert(lookup:can_change_row{} == false)
 		assert(lookup:can_remove_row{} == false)
@@ -201,7 +207,7 @@ function test.scan_param_settings()
 			tdb:insert('detail', '{}', {id = 1, unit = 1})
 			tdb:insert('detail', '{}', {id = 2, unit = 2})
 		end)
-		rowset.unit_details = scan_rowset{
+		scan_rowset('unit_details', {
 			pk = 'id',
 			params = {
 				unit = {
@@ -217,7 +223,7 @@ function test.scan_param_settings()
 				return db:scan('detail/unit', 'unit = :unit')
 					:select('id, unit')
 			end,
-		}
+		})
 		local rs = rowset.unit_details
 		rs:prepare()
 		local res = rs:load({unit = 1}, {rows = true})
@@ -256,13 +262,13 @@ function test.changed_rows_with_params()
 			tdb:insert('child', '{}', {id = 1, t_id = 1, name = 'a'})
 			tdb:insert('child', '{}', {id = 2, t_id = 2, name = 'b'})
 		end)
-		rowset.children = scan_rowset{
+		scan_rowset('children', {
 			scan = function(db)
 				return db:scan('child/t_id', 't_id = :t_id')
 					:select('id, t_id, name')
 			end,
 			pk = 'id',
-		}
+		})
 		local rs = rowset.children
 		rs:prepare()
 		local params = {t_id = 1}
@@ -337,24 +343,24 @@ function test.join_changed_rows()
 			tdb:insert('team', '{}', {id = 1, name = 'red'})
 			tdb:insert('player', '{}', {id = 2, team_id = 1, name = 'a'})
 		end)
-		rowset.players = scan_rowset{
+		scan_rowset('players', {
 			pk = 'player_id',
 			scan = function(db)
 				return db:scan('player/team_id', 'team_id = :team')
 					:join'team.id = player.team_id'
 					:select'player.id player_id, player.name, team.name team_name'
 			end,
-		}
-		rowset.pairs = scan_rowset{
+		})
+		scan_rowset('pairs', {
 			pk = 'id',
 			scan = function(db)
 				return db:scan('player', '', 'a'):join'player@b.id = a.id'
 					:select'a.id, b.name'
 			end,
-		}
+		})
 		--the child scan reads the outer table, so a player change can affect
 		--other players' rows.
-		rowset.staffed = scan_rowset{
+		scan_rowset('staffed', {
 			pk = 'player_id',
 			scan = function(db)
 				local p = db:scan('player', '', 'p')
@@ -362,7 +368,7 @@ function test.join_changed_rows()
 					:where_has'player@x.team_id = team.id'
 				return p:join(t):select'p.id player_id, team.name team_name'
 			end,
-		}
+		})
 		local rs = rowset.players
 		rs:prepare()
 		rowset.pairs:prepare()
@@ -402,7 +408,7 @@ function test.join_save()
 			tdb:insert('person', '{}', {id = 2, name = 'b'})
 			tdb:insert('person', '{}', {id = 3, name = 'c', boss_id = 1})
 		end)
-		rowset.people = scan_rowset{
+		scan_rowset('people', {
 			pk = 'person_id',
 			scan = function(db)
 				local p = db:scan('person', 'id = :id', 'p')
@@ -413,7 +419,7 @@ function test.join_save()
 					:filter('b.name', function(r) return r.name ~= 'b' end)
 					:select'p.id person_id, p.name, p.boss_id, b.id manager, b.name boss, p.id copy_id'
 			end,
-		}
+		})
 		local rs = rowset.people
 		rs:prepare()
 		assert(rs.fields.boss.readonly and rs.fields.manager.readonly)
@@ -458,7 +464,7 @@ function test.join_row_options()
 			tdb:insert('line', '{}', {id = 2, invoice_id = 2, name = 'b'})
 			tdb:insert('line', '{}', {id = 3, invoice_id = 9, name = 'c'})
 		end)
-		rowset.lines = scan_rowset{
+		scan_rowset('lines', {
 			pk = 'id',
 			readonly_col = 'locked',
 			no_remove_col = 'closed',
@@ -474,7 +480,7 @@ function test.join_row_options()
 				return db:scan('line', '', 'l'):join'invoice@i.id = l.invoice_id'
 					:select'l.id, l.invoice_id, l.name, i.closed, i.closed locked'
 			end,
-		}
+		})
 		local rs = rowset.lines
 		rs:prepare()
 		local rows = rs:load({}, {rows = true}).rows
@@ -521,20 +527,20 @@ function test.filtered_rowset_rows_by_pk()
 			tdb:insert('doc', '{}', {id = 3, owner = 1, name = 'c'})
 		end)
 		local function is_owned(row) return row.owner == 1 end
-		rowset.docs = scan_rowset{
+		scan_rowset('docs', {
 			scan = function(db)
 				return db:scan('doc', ''):filter('owner', is_owned)
 					:select('id, owner, name')
 			end,
 			pk = 'id',
-		}
-		rowset.doc = scan_rowset{
+		})
+		scan_rowset('doc', {
 			scan = function(db)
 				return db:scan('doc', 'id = :id'):filter('owner', is_owned)
 					:select('id, owner, name')
 			end,
 			pk = 'id',
-		}
+		})
 		local rs = rowset.docs
 		rs:prepare()
 		assert(rs:load_row{['id:old'] = 1}[3] == 'a')
@@ -651,7 +657,9 @@ function test.table_flags_internal_info()
 		}
 	end)
 	with_db('table_flags_internal_info', function(tdb)
+		rowset_attrs.table_grp_person = {allow_unfiltered = true}
 		prepare_table_rowsets()
+		rowset_attrs.table_grp_person = nil
 		local rs = rowset.table_grp
 		assert(rs.internal and rs.info == 'Groups text')
 		assert(rs.fields.secret.internal and not rs.fields.grp.internal)
@@ -660,6 +668,7 @@ function test.table_flags_internal_info()
 		assert(rowset.table_grp_person.internal)
 		assert(rowset.table_grp_person.label == 'Grp Person')
 		assert(rowset.table_grp_person.icon == 'users')
+		assert(rowset.table_grp_person.allow_unfiltered == true)
 		local listed = {} -- {rowset_name -> label}
 		for _, row in ipairs(rowset.rowsets:load{}.rows) do
 			listed[row[1]] = row[2]
@@ -684,13 +693,13 @@ function test.file_fields_upload_and_paste()
 	local files_dir
 	with_db('file_fields_upload_and_paste', function(tdb, file)
 		files_dir = mdbx_files_dir(file)
-		rowset.docs = scan_rowset{
+		scan_rowset('docs', {
 			db = function() return tdb end,
 			pk = 'id',
 			scan = function(db)
 				return db:scan('doc', '', 'd'):select'd.id, d.f'
 			end,
-		}
+		})
 		local rs = rowset.docs
 		rs:prepare()
 		local function save_row(op, vals)
@@ -720,7 +729,7 @@ function test.file_fields_upload_and_paste()
 		local dst_dir
 		with_db('file_fields_paste_destination', function(dst_db, dst_file)
 			dst_dir = mdbx_files_dir(dst_file)
-			rowset.pasted_docs = scan_rowset{pk = 'id', scan = rs.scan}
+			scan_rowset('pasted_docs', {pk = 'id', scan = rs.scan})
 			local dst_rs = rowset.pasted_docs
 			dst_rs:prepare()
 			local vals = {id = 1, f = {

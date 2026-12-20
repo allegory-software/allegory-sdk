@@ -188,7 +188,7 @@ local function can_see_document(row)
 	return row.public or row.user == user()
 end
 
-local function document_rowset(opt)
+local function document_rowset(name, opt)
 	local tbl = opt.table
 	local schema = assert(db_schema.tables[tbl])
 	local detail = opt.detail == true
@@ -197,7 +197,7 @@ local function document_rowset(opt)
 	if detail then cols = cols..', data' end
 	local pk_filter = tbl..' = :'..tbl
 	local old_pk = tbl..':old'
-	return scan_rowset{
+	return scan_rowset(name, {
 		label = opt.label,
 		category = schema.category,
 		icon = schema.icon,
@@ -234,11 +234,11 @@ local function document_rowset(opt)
 			local errors = self:validate_fields(vals, true)
 			if errors then return false, nil, errors end
 		end,
-	}
+	})
 end
 
 local plan_cols = 'plan, lot, user, name, public, locked, mtime'
-rowset.plans = document_rowset{
+document_rowset('plans', {
 	table = 'plan',
 	label = 'Plans',
 	row_label = 'Plan',
@@ -250,31 +250,31 @@ rowset.plans = document_rowset{
 			domain = 'lot', client_filter = true,
 		},
 	},
-}
-rowset.plan_data = document_rowset{
+})
+document_rowset('plan_data', {
 	detail = true,
 	table = 'plan',
 	label = 'Plan',
 	row_label = 'Plan',
 	list_rowset = 'plans',
 	cols = plan_cols,
-}
+})
 
 local model_cols = 'model, user, name, public, locked, mtime'
-rowset.models = document_rowset{
+document_rowset('models', {
 	table = 'model',
 	label = '3D Models',
 	row_label = 'Model',
 	cols = model_cols,
-}
-rowset.model_data = document_rowset{
+})
+document_rowset('model_data', {
 	detail = true,
 	table = 'model',
 	label = 'Model',
 	row_label = 'Model',
 	list_rowset = 'models',
 	cols = model_cols,
-}
+})
 
 --items tree -----------------------------------------------------------------
 
@@ -287,7 +287,7 @@ end
 
 --items unfolded along item_part, one row per path from a root item: a part
 --used by many items appears under each of them.
-rowset.item_tree = virtual_rowset(function(rs)
+virtual_rowset('item_tree', function(rs)
 	rs.label = 'Items Tree'
 	rs.category = 'Project Management'
 	rs.icon = 'list-tree'

@@ -66,7 +66,7 @@ local function delete_backup_timestamp(timestamp)
 	end)
 end
 
-rowset.backups = virtual_rowset(function(rs)
+virtual_rowset('backups', function(rs)
 	rs.label = 'Backups'
 	rs.allow = 'dev'
 	rs.pk = 'backup_name'

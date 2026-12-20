@@ -4921,14 +4921,12 @@ ui.nav = function(id, opt) {
 			e.sorted_ris = e.base_ris
 	}
 
-	// Refuse moves while sorted. While grouped, require a group of the last
-	// level as the parent, and refuse a change of group that changes a ranged
-	// key because no value can be written for it. Otherwise, to change
+	// While grouped, require a group of the last level as the parent and
+	// refuse a change of group that changes a ranged key because no value
+	// can be written for it. Otherwise, to change
 	// parents, require a tree nav and refuse a new row as parent because it
 	// has no id yet. Refuse a parent among the moved rows or their descendants.
 	function is_move_valid(ris, parent_ri) {
-		if (e.order_by)
-			return false
 		if (e.is_grouped) {
 			let last_level = e.group_cols.at(-1).group_level
 			if (parent_ri == NONE || !(e.row_flags[parent_ri] & ROW_GROUP)
@@ -4969,6 +4967,20 @@ ui.nav = function(id, opt) {
 		return true
 	}
 
+	e.row_move_disabled_reason = function(is_input = true) {
+		if (e.order_by)
+			return S('row_move_sorted', 'Remove the grid sort before moving rows.')
+		if (is_input) {
+			if (!(e.can_move_rows && e.rowset_can_move_rows))
+				return S('row_move_disabled', 'Moving rows is disabled.')
+			if (e.is_filtered)
+				return S('row_move_filtered', 'Clear the grid filters before moving rows.')
+			if (e.can_be_tree && !e.is_tree)
+				return S('row_move_flat_tree', 'Switch to tree view before moving rows.')
+		}
+		return null
+	}
+
 	// Allow the user to move sibling rows with their descendants only while
 	// unsorted and unfiltered. Require tree view for a tree nav. Require
 	// pos_col to reorder siblings. To change groups, require writable grouping
@@ -4977,9 +4989,7 @@ ui.nav = function(id, opt) {
 	// that is new, marked for deletion, or among the moved rows and their
 	// descendants.
 	e.can_actually_move_rows = function(ris, parent_ri) {
-		if (!(e.can_move_rows && e.rowset_can_move_rows))
-			return false
-		if (e.is_filtered || e.can_be_tree && !e.is_tree)
+		if (e.row_move_disabled_reason() != null)
 			return false
 
 		// the rows must be siblings.
@@ -5014,12 +5024,11 @@ ui.nav = function(id, opt) {
 
 	// Move ris before at_ri under parent_ri, or under no parent for NONE. With
 	// at_ri null, append after the parent's children. Assign pos values
-	// between the new neighbors. Return false if is_move_valid() refuses the
-	// move, or with ev.input if can_actually_move_rows() refuses it.
+	// between the new neighbors. Return false if the move is refused.
 	e.move_rows = function(ris, at_ri, parent_ri, ev) {
 		let can_move = ev?.input
 			? e.can_actually_move_rows(ris, parent_ri)
-			: is_move_valid(ris, parent_ri)
+			: e.row_move_disabled_reason(false) == null && is_move_valid(ris, parent_ri)
 		if (!can_move)
 			return false
 		e.exit_edit()

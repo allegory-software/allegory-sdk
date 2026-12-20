@@ -4,7 +4,7 @@ require'ipv6'
 
 --process tree ---------------------------------------------------------------
 
-rowset.os_processes = virtual_rowset(function(rs)
+virtual_rowset('os_processes', function(rs)
 	rs.internal = true
 	rs.label = 'Processes'
 	rs.category = 'OS explorer'
@@ -132,7 +132,7 @@ local function add_child_rows(rows, child_rows, dir, recursive)
 	end
 end
 
-rowset.os_files = virtual_rowset(function(rs)
+virtual_rowset('os_files', function(rs)
 	rs.internal = true
 	rs.label = 'Files'
 	rs.category = 'OS explorer'
@@ -211,7 +211,7 @@ local function file_contents_row(path)
 	return {path, contents ~= '' and contents or null}
 end
 
-rowset.os_file = virtual_rowset(function(rs)
+virtual_rowset('os_file', function(rs)
 	rs.internal = true
 	rs.label = 'File'
 	rs.category = 'OS explorer'
@@ -267,7 +267,7 @@ end
 
 local protocols = {'tcp', 'tcp6', 'udp', 'udp6'} -- /proc/net file names
 
-rowset.os_ports = virtual_rowset(function(rs)
+virtual_rowset('os_ports', function(rs)
 	rs.internal = true
 	rs.label = 'Ports'
 	rs.category = 'OS explorer'

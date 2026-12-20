@@ -263,9 +263,20 @@ ui.kanban = function(id, nav, col_w, lists_nav) {
 	let col_w_px = ui.em(col_w ?? 20)
 	let sp2 = ui.sp2()
 
-	// drop the dragged card into the target found on the previous frame.
 	let drag_key = ui.capture_match(id+'.cards.')
-	let cs = drag_key != null ? ui.drag(id+'.cards.'+drag_key) : null
+	let drag_id = drag_key != null ? id+'.cards.'+drag_key : null
+	let was_moved = ui.captured(drag_id)?.moved
+	let cs = drag_id != null ? ui.drag(drag_id) : null
+	if (cs?.moved && !was_moved) {
+		let reason = nav.row_move_disabled_reason()
+		if (reason != null) {
+			ui.toast(reason)
+			cs.cancel = true
+			cs = null
+		}
+	}
+
+	// drop the dragged card into the target found on the previous frame.
 	if (cs?.drop) {
 		if (cs.moved && cs.group_ri != null)
 			nav.move_rows([cs.ri], cs.at_ri, cs.group_ri, {input: true})

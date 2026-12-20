@@ -238,8 +238,7 @@ do
 		action['call_demo.json'] = function()
 			return demo_call
 		end
-		rowset.grid_save = scan_rowset{
-			name = 'grid_save',
+		scan_rowset('grid_save', {
 			category = 'Demo',
 			scan = function(db)
 				return db:scan('grid_save', '')
@@ -256,13 +255,12 @@ do
 				test_action = {w = 18},
 				test_description = {w = 45},
 			},
-		}
+		})
 		local rs = rowset.grid_save
 		add_test_actions(rs, 'grid_save', 'id', 6)
 
 		--a detail of grid_save that the server filters by parent_id.
-		rowset.grid_save_children = scan_rowset{
-			name = 'grid_save_children',
+		scan_rowset('grid_save_children', {
 			category = 'Demo',
 			scan = function(db)
 				return db:scan('grid_save/parent_id', 'parent_id = :parent_id')
@@ -270,10 +268,9 @@ do
 			end,
 			pk = 'id',
 			cols = 'id text num',
-		}
+		})
 
-		rowset.grid_typed = scan_rowset{
-			name = 'grid_typed',
+		scan_rowset('grid_typed', {
 			category = 'Demo',
 			scan = function(db)
 				return db:scan('grid_typed', '')
@@ -286,7 +283,7 @@ do
 				test_action = {w = 18},
 				test_description = {w = 45},
 			},
-		}
+		})
 		rs = rowset.grid_typed
 		add_test_actions(rs, 'grid_typed', 'code', 'A3')
 	end)

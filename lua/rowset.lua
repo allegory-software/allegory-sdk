@@ -164,7 +164,9 @@ API
 
 	push_rowset_changed_events({rowset_name->true}, txn_id)
 	decode_params({name->def}) -> {name->val}   the request's params
-	dynamic_rowset(match_name, create_rowset)
+	virtual_rowset(name, init, ...)           registers a rowset when named
+	dynamic_rowset(match_name, create_rowset)  calls create_rowset(match, rs_name)
+	rowset_attrs[rs_name] = attrs             overrides for named MDBX rowsets
 
 ACTIONS
 
@@ -234,11 +236,8 @@ local function register_rowset_text(rs)
 end
 
 local rowset_mt = {}
-function rowset_mt:__newindex(name, rs)
-	if istab(rs) then rs.name = name end
-	rawset(self, name, rs)
-end
 rowset = setmetatable({}, rowset_mt)
+rowset_attrs = {}
 
 function register_rowset_texts()
 	for _, rs in pairs(rowset) do
@@ -259,9 +258,8 @@ function dynamic_rowset(match_name, create_rowset)
 		local rs = inherited(self, rs_name)
 		if rs == nil then
 			local name = match_name(rs_name)
-			if name then rs = create_rowset(name) end
+			if name then return create_rowset(name, rs_name) end
 		end
-		self[rs_name] = rs
 		return rs
 	end)
 end
@@ -428,9 +426,9 @@ local function is_allowed(rule, rs)
 	return true
 end
 
-function virtual_rowset(init, ...)
+function virtual_rowset(name, init, ...)
 
-	local rs = {}
+	local rs = {name = name}
 	setmetatable(rs, rs)
 
 	local update_computed_fields
@@ -1105,11 +1103,13 @@ function virtual_rowset(init, ...)
 	end
 
 	init(rs, ...)
+	assertf(rs.name == name, 'rowset name must be declared in the constructor')
 	if not rs.manual_init_fields then
 		rs:init_fields()
 	end
 
 	rs.__call = rs.respond
+	if name then rowset[name] = rs end
 
 	return rs
 end
@@ -1141,7 +1141,7 @@ local function list_rowsets()
 end
 
 --used to populate the rowsets menu.
-rowset.rowsets = virtual_rowset(function(rs) --rowset reflection
+virtual_rowset('rowsets', function(rs) --rowset reflection
 	rs.fields = {
 		{name = 'name'},
 		{name = 'label'},
@@ -1158,7 +1158,7 @@ rowset.rowsets = virtual_rowset(function(rs) --rowset reflection
 end)
 
 --not functional: used for inspection only.
-rowset.rowsets_tree = virtual_rowset(function(rs)
+virtual_rowset('rowsets_tree', function(rs)
 	rs.fields = {
 		{name = 'id', readonly = true},
 		{name = 'parent_id'},

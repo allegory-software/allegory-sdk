@@ -51,7 +51,7 @@ end
 local function tracking_rowset(tbl)
 	local schema = db_schema.tables[tbl]
 	local fk_name = db_schema:format_fk_name(tbl, {'user'})
-	local rs = scan_rowset{
+	local rs = scan_rowset(tbl, {
 		label = schema.label,
 		category = schema.category,
 		icon = schema.icon,
@@ -64,7 +64,7 @@ local function tracking_rowset(tbl)
 			return db:scan(ix.name, {{'user', '=', {get = user}}})
 				:select(cat(schema.cols, ', '))
 		end,
-	}
+	})
 	local function can_write_row(vals)
 		local owner = db():find(tbl, 'user', vals[tbl..':old'])
 		if owner ~= user() then return false, 'row not found' end
@@ -79,8 +79,7 @@ local function tracking_rowset(tbl)
 	function rs:can_remove_row(vals)
 		return can_write_row(vals)
 	end
-	return rs
 end
 
-rowset.workout_log = tracking_rowset'workout_log'
-rowset.workout_day = tracking_rowset'workout_day'
+tracking_rowset'workout_log'
+tracking_rowset'workout_day'
