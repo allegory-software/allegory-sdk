@@ -24,8 +24,11 @@ API
 	query('TABLE [ALIAS]'|rel, [alias]) -> rel   db():from()
 	table_action(tbl_name, def)            add a table action to db_schema
 	rowset_action(rowset_name, def)        add an action to a rowset
-	app:backup([mode[, base_timestamp]]) -> backup_dir
-	                                     mode: 'full' | 'incremental'
+	app:backup([mode[, base_timestamp[, if_changed]]]) -> backup_dir
+	                                     mode: 'full' | 'incremental' | 'auto'
+	                                     if_changed: return the backup that the db was
+	                                     last backed up to or restored from if the db
+	                                     and the app commit are unchanged since
 	app:restore(timestamp|'latest')       restore both with the app stopped
 
 ACTIONS
@@ -390,8 +393,8 @@ local function cui_app(...)
 		app_runtime_db:close()
 		app_runtime_db = nil
 	end
-	function app:backup(mode, base_timestamp)
-		return (cui_backup.backup(db_file, app_db, mode, base_timestamp))
+	function app:backup(mode, base_timestamp, if_changed)
+		return (cui_backup.backup(db_file, app_db, mode, base_timestamp, nil, if_changed))
 	end
 	function app:restore(timestamp)
 		cui_backup.restore(db_file, app_db, timestamp)

@@ -239,9 +239,13 @@ local function git_commit(dir)
 	if code == 0 then return trim(s) end
 end
 
-local function backup(db_file, app_db, mode, base_timestamp, inc_count)
-	assertf(not mode or mode == 'full' or mode == 'incremental',
-		'expected full or incremental backup mode')
+local function read_txn_id(db) --txn id of the last committed write, as text
+	return fmt('%d', db:atomic('any', db.txn_id, db))
+end
+
+local function backup(db_file, app_db, mode, base_timestamp, inc_count, if_changed)
+	assertf(not mode or mode == 'auto' or mode == 'full' or mode == 'incremental',
+		'expected auto, full or incremental backup mode')
 	if base_timestamp then
 		assertf(mode == 'incremental', 'only incremental backups take a base')
 		assertf(base_timestamp:match(backup_timestamp),
@@ -279,6 +283,24 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 			db, err = mdbx_open(db_file(), {readonly = true})
 			assertf(db, 'cannot open database: %s', err)
 		end
+
+		--the txn id is read before the copy: a write during the copy can only make
+		--it older than the copied data.
+		local txn_id = read_txn_id(db)
+		local app_commit = git_commit(scriptdir())
+		local db_backup_file = db_file()..'.backup' --"TIMESTAMP TXN_ID" the db equals
+		local s = if_changed and load(db_backup_file)
+		if s then
+			local timestamp, timestamp_txn_id = s:match'^(%S+) (%d+)$'
+			local path = indir(dir, timestamp)
+			if timestamp_txn_id == txn_id
+				and exists(path, 'dir', false)
+				and load(indir(path, 'files', 'app_commit')) == app_commit
+			then
+				return path, nil, true
+			end
+		end
+
 		--hold the lock until both the database and its files have been copied.
 		local dir_file = db:lock_files()
 		local stage_base = indir(files, 'db.mdbx')
@@ -299,12 +321,12 @@ local function backup(db_file, app_db, mode, base_timestamp, inc_count)
 
 		mdbx_copy_files(db.file, stage_base, last and indir(dir, last, 'files', 'db.mdbx'))
 		dir_file:close()
-		local app_commit = git_commit(scriptdir())
 		local app_version = config'version'
 		if app_commit then save(indir(files, 'app_commit'), app_commit) end
 		if app_version then save(indir(files, 'app_version'), app_version) end
 		rename(stage, dest, false)
 		wait_exec{'sync', '-f', '--', dest}
+		save(db_backup_file, fmt('%s %s', basename(dest), txn_id))
 		return dest, not base
 	end)
 end
@@ -345,8 +367,14 @@ local function restore(db_file, app_db, timestamp)
 		if exists(files_dir, nil, false) then rename(files_dir, old_dir, false) end
 		rename(stage_dir, files_dir, false)
 		rmfile(file..'.changes')
+		rmfile(file..'.backup')
 		rename(stage_db, file, false)
 		rm_rf(old_dir)
+
+		--the restored db starts a new history: record that it equals this backup.
+		local db = assert(mdbx_open(file, {readonly = true}))
+		save(file..'.backup', fmt('%s %s', timestamp, read_txn_id(db)))
+		db:close()
 	end)
 end
 
@@ -555,16 +583,18 @@ local function start_timer(db_file, app_db)
 			local full_at = last_full_time and last_full_time + full_s
 			local full = not ih or not full_at or full_at < now
 			local n = fh and not full and max(1, ceil((full_at - now) / inc_s)) or nil
-			local ok, path, is_full = pcall(backup, db_file, app_db,
-				full and 'full' or nil, nil, n)
+			local ok, path, is_full, is_reused = pcall(backup, db_file, app_db,
+				full and 'full' or nil, nil, n, true)
 			next_backup_due = ceil(time() + inc_s)
 			if ok then
-				local uploaded, ret = pcall(upload_created_backup, path)
-				if not uploaded and ret == CANCEL then return end
-				if not uploaded then
-					log('ERROR', 'backup', 'upload', '%s', ret)
-				elseif ret then
-					log('ERROR', 'backup', 'upload', 'backup upload failed: %s', path)
+				if not is_reused then
+					local uploaded, ret = pcall(upload_created_backup, path)
+					if not uploaded and ret == CANCEL then return end
+					if not uploaded then
+						log('ERROR', 'backup', 'upload', '%s', ret)
+					elseif ret then
+						log('ERROR', 'backup', 'upload', 'backup upload failed: %s', path)
+					end
 				end
 				if is_full then last_full_time = time() end
 			else
@@ -590,12 +620,13 @@ end
 
 cmd('backup-ls', 'List backups and upload destinations', list_backups)
 
-local backup_usage = 'backup full|incremental [BASE_TIMESTAMP]'
+local backup_usage =
+	'backup full|incremental|auto [BASE_TIMESTAMP] [--no-upload] [--if-changed]'
 cmd(backup_usage, 'Back up the database and uploads and send the backup',
-	function(_, mode, base_timestamp)
+	function(opt, mode, base_timestamp)
 		if not mode then return say('Usage: %s', backup_usage) end
-		local path = app:backup(mode, base_timestamp)
-		upload_created_backup(path)
+		local path = app:backup(mode, base_timestamp, opt['if-changed'])
+		if opt.upload ~= false then upload_created_backup(path) end
 		say('%s', path)
 	end)
 
