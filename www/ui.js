@@ -7482,6 +7482,8 @@ draw[CMD_TEXT] = function(a, i) {
 			for (let i = i1; i < i2; i++) {
 				let s1 = ww.words [i]
 				let w1 = ww.widths[i]
+				if (s1 == '\n') // ends the line, nothing to draw
+					continue
 				cx.fillText(s1, x, y + asc)
 				x += w1 + ww.sp_w
 			}

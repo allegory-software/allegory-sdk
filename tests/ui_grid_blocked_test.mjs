@@ -117,12 +117,12 @@ try {
 		ui.animate()
 	}))
 	await key('F2', 'Shift')
-	await page.waitForFunction(() => !!ui.state_of('grid.row_form'))
+	await page.waitForFunction(() => !!ui.state_of('model.row_form'))
 	await step(() => page.evaluate(() => {
 		nav.load_error = 'fetch failed'
 		ui.animate()
 	}))
-	await page.waitForFunction(() => !ui.state_of('grid.row_form'))
+	await page.waitForFunction(() => !ui.state_of('model.row_form'))
 	console.log('ok a load error closes the row form')
 
 	await page.locator('canvas').focus()
