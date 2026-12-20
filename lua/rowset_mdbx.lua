@@ -980,9 +980,15 @@ local function members_rowset_init(rs, link_table, ...)
 			for i, lookup in ipairs(lookups) do
 				keys[i] = old_or_val(vals, lookup.key_col)
 			end
+			local member_readonly = rs.fields['$member'].readonly
 			if vals['$member'] == false then
+				allow(not member_readonly)
 				db:del(link_table, unpack(keys, 1, #lookups))
 			else
+				if member_readonly then
+					local exists = db:exists(link_table, unpack(keys, 1, #lookups))
+					allow(exists)
+				end
 				local t = {}
 				for i, lookup in ipairs(lookups) do
 					t[lookup.key_col] = keys[i]

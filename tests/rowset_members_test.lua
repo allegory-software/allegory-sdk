@@ -188,6 +188,28 @@ function test.edit_value_col()
 	end)
 end
 
+local function save_denied(rs, vals)
+	local env = currentthread():ownenv()
+	local req0 = env.http_request
+	env.http_request = {response_headers = {}}
+	local changes = {rows = {{type = 'update', values = vals}}}
+	local ok, err = pcall(rs.apply_changes, rs, changes, {})
+	env.http_request = req0
+	assert(not ok and err.type == 'http_response' and err.status == 403, err)
+end
+
+function test.readonly_member()
+	with_db('readonly_member', function(tdb, rs)
+		rs.fields['$member'].readonly = true
+		save_denied(rs, {['grp:old'] = 1, ['person:old'] = 2, ['$member'] = true})
+		save_denied(rs, {['grp:old'] = 1, ['person:old'] = 2, role = 'guest'})
+		save_denied(rs, {['grp:old'] = 1, ['person:old'] = 1, ['$member'] = false})
+		local vals = {['grp:old'] = 1, ['person:old'] = 1, role = 'owner'}
+		assert(col(rs, save(rs, vals).values, 'role') == 'owner')
+		assert(not tdb:atomic('r', tdb.exists, tdb, 'grp_person', 1, 2))
+	end)
+end
+
 function test.changed_rows()
 	with_db('changed_rows', function(tdb, rs)
 		local params = {grp = {1}}
