@@ -1436,6 +1436,12 @@ ui.capture_keyup = function(key, target) {
 	captured_keyups[key] = target ?? true
 }
 
+// the browser has one undo history for the page: with the canvas focused, undo
+// would revert the text of an unfocused input.
+ui.capture_keydown('ctrl z'      , 'canvas')
+ui.capture_keydown('ctrl y'      , 'canvas')
+ui.capture_keydown('ctrl shift z', 'canvas')
+
 // the modifiers come from the keys that p's user is holding, so the event must
 // be made on the machine where the key is typed. a forwarded event carries its
 // modifiers with it and is replayed with apply_key_event().
