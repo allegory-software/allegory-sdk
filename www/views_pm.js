@@ -3,7 +3,7 @@
 
 const ui = window.ui
 
-let tags_opt = {fg: 'faint', align: 'l', fr: 1}
+let tags_opt = {fg: 'link', align: 'l', fr: 1}
 let user_opt = {fg: 'text' , align: 'r', full_width: true}
 
 ui.rowset_attrs.table_task = {
