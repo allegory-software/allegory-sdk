@@ -42,7 +42,6 @@ Rowset attributes to set (* = server-only):
 		can_add_rows     : false         allow adding new rows
 		can_remove_rows  : false         allow removing rows
 		can_change_rows  : false         allow editing existing rows
-		can_move_rows    : false         allos changing rows' position in the rowset
 		no_focus_col     : 'col'         column representing per-row no-focus flag
 		readonly_col     : 'col'         column representing per-row readonly flag
 		no_remove_col    : 'col'         column representing per-row no-remove flag
@@ -502,7 +501,6 @@ function virtual_rowset(name, init, ...)
 			if not pos_field.w then
 				pos_field.w = 3
 			end
-			rs.can_move_rows = true
 		end
 
 		rs.client_fields = {}
@@ -696,7 +694,6 @@ function virtual_rowset(name, init, ...)
 			can_add_rows = rs.can_add_rows,
 			can_remove_rows = rs.can_remove_rows,
 			can_change_rows = rs.can_change_rows,
-			can_move_rows = rs.can_move_rows,
 			can_load_changed_rows = rs.load_changed_rows ~= nil,
 			actions = client_actions,
 			label = S_rowset_text(rs, 'label'),

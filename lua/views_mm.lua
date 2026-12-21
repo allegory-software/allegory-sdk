@@ -183,7 +183,6 @@ local function table_rowset(name, tbl, name_col, label, var_names,
 		rs.pk = 'dir'
 		rs.name_col = name_col
 		rs.domains = {dir = 'mm_var_dir'}
-		rs.can_move_rows = false
 		rs.fields = {
 			{name = 'dir', hidden = true, readonly = true, not_null = true},
 			{name = name_col, readonly = true},
@@ -279,7 +278,6 @@ virtual_rowset('mm_vars', function(rs)
 	rs.pk = 'dir'
 	rs.name_col = 'name'
 	rs.domains = {dir = 'mm_var_dir'}
-	rs.can_move_rows = false
 	function rs:load_rows(res)
 		local var_dir = mm_var_dir()
 		res.rows = {} -- {row_i -> {dir, name, info}}
@@ -316,7 +314,6 @@ virtual_rowset('mm_vars_detail', function(rs)
 		dir = {for_cols = 'dir', client_filter = true, domain = 'mm_var_dir'},
 	}
 	rs.domains = {path = 'local_path'}
-	rs.can_move_rows = false
 
 	--path is the target of a symlinked var file: os_file skips symlinks.
 	local function var_row(dir, var, file)

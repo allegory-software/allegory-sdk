@@ -16,7 +16,6 @@ GLITCHES:
 - BUG: drag right on grid picker (it won't work but max_w will be recorded),
 then drag right from last column to resize it -- it will stop on that
 invisible max_w from the first drag.
-- ctrl+arrows opens dropdowns which stops navigation (it shouldn't).
 
 BEHAVIOR:
 - ui.date_input: enter to close while focused on input cancels instead of pick.
@@ -97,20 +96,11 @@ NAV INPUTS
 
 GRID
 ------------------------------------------------------------------------------
-- filter bar
-- move rows: flat/tree/group
-- move rows outside grid
-	- to other grid
-- copy-to-clipboard (csv)
-- paste csv (+assistant)
-- context menu
-- params parser
-	- combined server-side + client-side filtering
+- move rows between grids
 
 
 GRID EDITING
 ------------------------------------------------------------------------------
-- icon cells
 - tags cells
 - place cells
 - url cells
@@ -123,20 +113,10 @@ GRID EDITING
 - decide: empty editor on a type with from_input() -> null or ''
 
 
-GRAPHS
-------------------------------------------------------------------------------
-- ??
-
-
 MENU
 ------------------------------------------------------------------------------
 - decompose to allow custom content for item
 - h() with key binding icon or text
-
-
-DOCK
-------------------------------------------------------------------------------
-- auto_focus: focus the first focusable inside the tab when switching tabs.
 
 
 UI API
@@ -150,32 +130,6 @@ UI API
 	- hsplit, vsplit, hvsplit: return undefined for an absent size.
 	- focused, focusing, focus_inside, begin_section: always return booleans.
 	- update the API return documentation to match.
-- text selection: drag-select with mouse
-- drag & drop between windows
-- negative margins?
-- clipping vs overflow: a stack's children overlap each other and stay
-	clipped by the scrollboxes around the stack. A box that must draw over
-	boxes outside its own stack needs a popup, and nothing clips a popup,
-	not even one targeted at a box inside a scrollbox.
-- make ui embeddable:
-	- screen, canvas, cx, screen_w, screen_h, dpr, ui.font_size_normal
-- go back to one rebuild per frame (ui.js redraw_all). The second rebuild
-	exists for one case: a new dock tab's content is first built in the
-	rebuild that set_dock_tab() asks for, and the nav or master binding that
-	it creates asks for another, so that the tab strip and the detail navs
-	built earlier in the pass see it.
-
-
-SCREEN SHARING
-------------------------------------------------------------------------------
-- img etag/hash check
-- drag&drop protocol in and out of shared_screen
-- test/review remote input events routing (selection & cursor)
-	- send mouse cursor to remote view (or hide cursor and show it remotely?)
-- no color lookup before drawing
-- screen sharing UI
-	- share screen with -- list active users
-	- screen share window -- move/resize/dock
 
 
 LAYOUTING
@@ -187,11 +141,6 @@ LAYOUTING
 - grid min-w/h grow
 - grid align
 - grid gap
-
-
-ANIMATIONS
-------------------------------------------------------------------------------
-- transition animations
 
 
 IDE vs CODE

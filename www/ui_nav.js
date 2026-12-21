@@ -34,7 +34,7 @@ Master binding:
 
 Access options:
 	per-nav and/or per-rowset:
-		can_{add|remove|change|move}_rows, can_change_parent
+		can_{add|remove|change}_rows
 	per-row:
 		readonly, no_remove
 
@@ -445,7 +445,7 @@ const ui = window.ui
 const {
 	assert, warn, warn_if, warn_once,
 	isfunc, isstr, isarray, isobj,
-	words, obj, map, assign, assign_opt, empty, empty_obj, empty_array, keys,
+	words, obj, map, assign, assign_opt, empty, empty_obj, empty_array, keys, attr,
 	insert, remove_value,
 	dyn_u32arr,
 	num, floor, round, abs, min, max, clamp, strict_sign,
@@ -711,7 +711,6 @@ function lookup_nav(rowset_name) {
 		can_add_rows    : false,
 		can_remove_rows : false,
 		can_change_rows : false,
-		can_move_rows   : false,
 	})
 }
 
@@ -910,13 +909,11 @@ ui.nav = function(id, opt) {
 	e.can_add_rows    ??= true
 	e.can_remove_rows ??= true
 	e.can_change_rows ??= true
-	e.can_move_rows   ??= true
 	e.can_sort_rows   ??= true
 
 	e.rowset_can_add_rows    = null
 	e.rowset_can_remove_rows = null
 	e.rowset_can_change_rows = null
-	e.rowset_can_move_rows   = null
 	e.actions = null // [{name, label, reload}, ...]: the rowset's actions
 	e.build_card = null // the rowset's build_card(nav, ri, focus_state), for ui.kanban
 	e.card_h = null // the rowset's card height in em, for ui.kanban
@@ -993,6 +990,7 @@ ui.nav = function(id, opt) {
 	e.can_be_tree = null
 	e.is_tree = null
 	e.flat ??= false // flat view of a tree nav
+	e.vertical_layout = saved_opt('vertical_layout', false) // grid rows as columns
 	e.start_expanded = false // the rowset's: rows and groups start expanded
 	e.partial_load ??= false // load a tree's children on expand
 	e.group_by = null // group-by spec
@@ -1947,7 +1945,8 @@ ui.nav = function(id, opt) {
 	}
 
 	function update_is_tree() {
-		e.is_tree = e.can_be_tree && !e.flat && !e.is_grouped // tree view
+		e.is_tree = e.can_be_tree && !e.flat && !e.is_grouped
+			&& !e.vertical_layout // tree view
 		let tree_col = e.tree_col ?? rowset_tree_col
 		let tree_col_field = e.all_fields_map[tree_col]
 		// the field that shows the indent and the collapse button
@@ -2214,6 +2213,15 @@ ui.nav = function(id, opt) {
 	e.set_flat = function(flat) {
 		e.exit_edit()
 		e.flat = flat // flat view of a tree nav
+		update_is_tree()
+		update_tree_and_visible_ris()
+	}
+
+	// lay out a grid's rows as columns, which shows a tree nav's rows flat.
+	e.set_vertical_layout = function(vertical_layout) {
+		e.exit_edit()
+		e.vertical_layout = vertical_layout
+		ui.save_state(e.id, 'vertical_layout', vertical_layout)
 		update_is_tree()
 		update_tree_and_visible_ris()
 	}
@@ -4935,6 +4943,10 @@ ui.nav = function(id, opt) {
 	// parents, require a tree nav and refuse a new row as parent because it
 	// has no id yet. Refuse a parent among the moved rows or their descendants.
 	function is_move_valid(ris, parent_ri) {
+		// group rows are not records.
+		for (let ri of ris)
+			if (e.row_flags[ri] & ROW_GROUP)
+				return false
 		if (e.is_grouped) {
 			let last_level = e.group_cols.at(-1).group_level
 			if (parent_ri == NONE || !(e.row_flags[parent_ri] & ROW_GROUP)
@@ -4979,7 +4991,11 @@ ui.nav = function(id, opt) {
 		if (e.order_by)
 			return S('row_move_sorted', 'Remove the grid sort before moving rows.')
 		if (is_input) {
-			if (!(e.can_move_rows && e.rowset_can_move_rows))
+			// the pos cells of moved rows are written, and their parent or
+			// grouping cells when those change.
+			let can_change_rows = e.can_change_rows && e.rowset_can_change_rows
+			let has_place_cols = e.pos_field || e.can_be_tree || e.is_grouped
+			if (!can_change_rows || e.pos_field?.readonly || !has_place_cols)
 				return S('row_move_disabled', 'Moving rows is disabled.')
 			if (e.is_filtered)
 				return S('row_move_filtered', 'Clear the grid filters before moving rows.')
@@ -4990,10 +5006,11 @@ ui.nav = function(id, opt) {
 	}
 
 	// Allow the user to move sibling rows with their descendants only while
-	// unsorted and unfiltered. Require tree view for a tree nav. Require
+	// unsorted and unfiltered, and only rows that can be changed, with a
+	// writable pos_col. Require tree view for a tree nav. Require
 	// pos_col to reorder siblings. To change groups, require writable grouping
 	// fields, except ranged ones, which are not written. To change parents,
-	// require can_change_parent and a writable parent_id. Refuse a new parent
+	// require a parent_id writable in the moved rows. Refuse a new parent
 	// that is new, marked for deletion, or among the moved rows and their
 	// descendants.
 	e.can_actually_move_rows = function(ris, parent_ri) {
@@ -5004,6 +5021,11 @@ ui.nav = function(id, opt) {
 		let old_parent_ri = e.parent_ri[ris[0]]
 		for (let ri of ris)
 			if (e.parent_ri[ri] != old_parent_ri)
+				return false
+
+		// cells of moved rows are written.
+		for (let ri of ris)
+			if (!can_change_row(ri))
 				return false
 
 		// Require a pos column to reorder siblings. To change parents, require
@@ -5021,11 +5043,14 @@ ui.nav = function(id, opt) {
 					if (is_cell_immutable(ri, field.fi))
 						return false
 			}
-		} else if (!e.is_tree || !e.can_change_parent
-			|| e.parent_field.readonly
+		} else if (!e.is_tree || e.parent_field.readonly
 			|| parent_ri != NONE && e.row_flags[parent_ri] & ROW_REMOVED
 		) {
 			return false
+		} else {
+			for (let ri of ris)
+				if (is_cell_immutable(ri, e.parent_field.fi))
+					return false
 		}
 		return is_move_valid(ris, parent_ri)
 	}
@@ -6586,7 +6611,6 @@ ui.nav = function(id, opt) {
 		e.rowset_can_add_rows    = rs.can_add_rows    != false
 		e.rowset_can_remove_rows = rs.can_remove_rows != false
 		e.rowset_can_change_rows = rs.can_change_rows != false
-		e.rowset_can_move_rows   = rs.can_move_rows   != false
 		e.can_load_changed_rows  = rs.can_load_changed_rows ?? false
 		txn_id = rs.txn_id ?? null
 		e.actions = rs.actions ?? []
@@ -6769,7 +6793,6 @@ ui.nav = function(id, opt) {
 			can_add_rows: false,
 			can_remove_rows: false,
 			can_change_rows: false,
-			can_move_rows: false,
 		})
 		listen_rowset_events()
 		rowset_listeners[e.rowset_name] ??= new Set()

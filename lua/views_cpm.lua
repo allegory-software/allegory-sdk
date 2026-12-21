@@ -309,7 +309,6 @@ virtual_rowset('item_tree', function(rs)
 	rs.pk = 'id'
 	rs.parent_col = 'parent_id'
 	rs.tree_col = 'name'
-	rs.can_move_rows = false
 	function rs:load_rows(res)
 		local items = {} -- {item -> {name=, type=, unit=, unit_cost=, currency=}}
 		local measure_names = {} -- {measure -> name}

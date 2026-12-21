@@ -46,7 +46,6 @@ ui.db_fields = function(id) {
 	ui.set_current_tab_title('Fields')
 	ui.grid(id+'.grid', {
 		rowset_name: 'db_fields',
-		can_move_rows: false,
 	})
 }
 
@@ -54,7 +53,6 @@ ui.db_indexes = function(id) {
 	ui.set_current_tab_title('Indexes')
 	ui.grid(id+'.grid', {
 		rowset_name: 'db_indexes',
-		can_move_rows: false,
 	})
 }
 

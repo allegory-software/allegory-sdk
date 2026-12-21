@@ -252,7 +252,6 @@ virtual_rowset('db_rows_raw', function(rs)
 	rs.category = 'Database explorer'
 	rs.allow = 'dev'
 	rs.manual_init_fields = true
-	rs.can_move_rows = false
 	rs.params = {table = table_param}
 	rs.fields = {
 		{name = 'key', label = 'Key (hex)', readonly = true,

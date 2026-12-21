@@ -535,8 +535,6 @@ function init(id, e) {
 	e.cell_border_h_width = 1
 
 	e.auto_expand       ??= false  // expand cells instead of scrollboxing them
-	e.vertical_layout = ui.saved_state[id]?.vertical_layout
-		?? e.vertical_layout ?? false
 	e.header_align      ??= 'l'
 	e.group_bar_visible ??= 'auto' // auto | always | no
 	e.filter_bar_visible = ui.saved_state[id]?.filter_bar_visible
@@ -556,6 +554,7 @@ function init(id, e) {
 	let sp1
 	let sp2
 	let font_size
+	let indent_w // tree indent per depth level
 	let cells_w
 	let cells_h
 	let viewport_w
@@ -653,6 +652,135 @@ function init(id, e) {
 		let ris = []
 		e.each_selected_row(ri => ris.push(ri))
 		return ris
+	}
+
+	/// row move --------------------------------------------------------------
+
+	// -> true if ri is selected together with other rows.
+	function is_multi_row_selected(ri) {
+		if (!e.is_row_selected(ri))
+			return false
+		for (let vri = 0; vri < e.visible_n; vri++) {
+			let ri1 = e.visible_ris[vri]
+			if (ri1 != ri && e.is_row_selected(ri1))
+				return true
+		}
+		return false
+	}
+
+	// -> the state of moving the selected rows with their visible subtrees,
+	// or null if the selected rows are not consecutive siblings.
+	function start_row_move() {
+		let n = e.visible_n
+		let vri1 = 0
+		while (vri1 < n && !e.is_row_selected(e.visible_ris[vri1]))
+			vri1++
+		if (vri1 == n)
+			return null
+		let depth = e.depth[e.visible_ris[vri1]]
+		let parent_ri = e.parent_ri[e.visible_ris[vri1]]
+
+		// take the selected siblings up to the first unselected row,
+		// with their descendants.
+		let ris = []
+		let vri2 = vri1
+		while (vri2 < n) {
+			let ri = e.visible_ris[vri2]
+			if (e.depth[ri] <= depth) {
+				if (e.parent_ri[ri] != parent_ri || !e.is_row_selected(ri))
+					break
+				ris.push(ri)
+			}
+			vri2++
+		}
+
+		// no selected row may follow them.
+		for (let vri = vri2; vri < n; vri++)
+			if (e.is_row_selected(e.visible_ris[vri]))
+				return null
+
+		let cells = ui.state(id+'.cells')
+		let size = horiz ? cell_h : row_w
+		let press_pos = horiz ? ui.my0 - cells.y : ui.mx0 - cells.x
+		let indent_x = indent_offset(depth)
+		return {
+			ris: ris, // the selected rows that move
+			vri1: vri1, // first moving row
+			vri2: vri2, // the row after the last moving row
+			grab_pos: press_pos - vri1 * size, // pointer from the moving rows
+			edge: vri1 * size, // start of the moving rows along the row axis
+			drop_i: vri1, // index in the other rows before which they go
+			hit_parent_ri: parent_ri, // parent at the drop spot
+			indent_x: indent_x, // indent of the selected rows
+			hit_indent_x: indent_x, // indent at the drop spot
+		}
+	}
+
+	// Find the drop spot from the pointer: the gap between two of the other
+	// rows and, in tree view, the depth from the pointer's travel across the
+	// rows. Move the rows there on drop.
+	function update_row_move() {
+		let s = row_move_state
+		let cells = ui.state(id+'.cells')
+		let size = horiz ? cell_h : row_w
+		let pos = horiz ? ui.my - cells.y : ui.mx - cells.x // the pointer
+		let k = s.vri2 - s.vri1 // number of moving rows
+		let other_n = e.visible_n - k // number of other rows
+		s.edge = clamp(pos - s.grab_pos, 0, other_n * size)
+		let drop_i = round(s.edge / size)
+
+		// the other rows before and after the drop spot.
+		let above_vri = drop_i - 1 < s.vri1 ? drop_i - 1 : drop_i - 1 + k
+		let below_vri = drop_i < s.vri1 ? drop_i : drop_i + k
+		let above_ri = drop_i > 0 ? e.visible_ris[above_vri] : null
+		let below_ri = drop_i < other_n ? e.visible_ris[below_vri] : null
+
+		// the depth from the pointer's travel, from the depth of the row below
+		// to one level under the row above.
+		let depth0 = e.depth[s.ris[0]] // depth of the moving rows
+		let depth = e.is_tree ? depth0 + round(ps.dx / indent_w) : depth0
+		let min_depth = below_ri != null ? e.depth[below_ri] : 0
+		let max_depth = above_ri != null ? e.depth[above_ri] + 1 : 0
+		depth = clamp(depth, min_depth, max_depth)
+
+		// the parent: the row above or its ancestor at one level up.
+		let parent_ri
+		if (above_ri == null) {
+			parent_ri = below_ri != null ? e.parent_ri[below_ri] : null
+		} else if (depth > e.depth[above_ri]) {
+			parent_ri = above_ri
+		} else {
+			let ri = above_ri
+			while (e.depth[ri] > depth)
+				ri = e.parent_ri[ri]
+			parent_ri = e.parent_ri[ri]
+		}
+		let at_ri = below_ri != null && e.parent_ri[below_ri] == parent_ri
+			? below_ri : null
+
+		let old_parent_ri = e.parent_ri[s.ris[0]]
+		let is_same_spot = drop_i == s.vri1 && parent_ri == old_parent_ri
+		let can_drop = other_n > 0 && !is_same_spot
+			&& e.can_actually_move_rows(s.ris, parent_ri)
+		if (!can_drop) {
+			drop_i = s.vri1
+			depth = depth0
+			parent_ri = old_parent_ri
+		}
+		s.drop_i = drop_i
+		s.hit_parent_ri = parent_ri
+		s.hit_indent_x = indent_offset(depth)
+
+		if (ps.drop) {
+			if (can_drop)
+				e.move_rows(s.ris, at_ri, parent_ri, {input: e})
+			drag_op = null
+			row_move_state = null
+			return
+		}
+
+		e.scroll_to_cell(clamp(floor(pos / size), 0, e.visible_n - 1), null)
+		ui.set_cursor('grabbing')
 	}
 
 	function delete_rows(ris) {
@@ -858,7 +986,7 @@ function init(id, e) {
 
 			if (e.can_be_tree)
 				items.push({id: 'flat', label: 'Flat view', icon: 'list',
-					checked: !!e.flat, disabled: e.is_grouped})
+					checked: !!e.flat, disabled: e.is_grouped || e.vertical_layout})
 			if (e.can_be_tree || e.is_grouped)
 				items.push(
 					{id: 'expand_subtree', icon: 'square-plus',
@@ -1025,9 +1153,8 @@ function init(id, e) {
 				ui.save_state(id, 'stretch_cols', e.stretch_cols)
 				break
 			case 'vertical_layout':
-				e.vertical_layout = ui.state_of(menu_id, 'picked_checked')
+				e.set_vertical_layout(ui.state_of(menu_id, 'picked_checked'))
 				horiz = !e.vertical_layout
-				ui.save_state(id, 'vertical_layout', e.vertical_layout)
 				break
 			case 'filter_bar':
 				e.filter_bar_visible = ui.state_of(menu_id, 'picked_checked')
@@ -1336,7 +1463,7 @@ function init(id, e) {
 			}
 			moving_field[pos_k] = clamp(edge, pos1, pos)
 
-			e.scroll_to_cell(hit_vri ?? 0, hit_vfi)
+			e.scroll_to_cell(null, hit_vfi)
 
 			if (ps.drop) {
 				e.move_field(moving_field, fields[over_vfi], {input: e})
@@ -1913,25 +2040,26 @@ function init(id, e) {
 	}
 
 	function indent_offset(indent) {
-		return floor(font_size * 1.5 + (font_size * 1.2) * indent)
+		return floor(font_size * 1.5 + indent_w * indent)
 	}
 
 	let cell_rect
 	{
 	let r = [0, 0, 0, 0]
+	// a null vri or vfi gives no position and size along that axis.
 	cell_rect = function(vri, vfi) {
 		let field = e.visible_fields[vfi]
 		let x, y, w, h
 		if (horiz) {
-			x = field._x
-			y = vri * cell_h
-			w = field._w
+			x = field?._x
+			y = vri != null ? vri * cell_h : null
+			w = field?._w
 			h = cell_h
 		} else {
-			x = vri * row_w
-			y = field._y
+			x = vri != null ? vri * row_w : null
+			y = field?._y
 			w = row_w
-			h = field._h
+			h = field?._h
 		}
 		r[0] = x
 		r[1] = y
@@ -2235,8 +2363,9 @@ function init(id, e) {
 		ui.end_stack()
 	}
 
+	// shift: offset of the rows along the row axis, in pixels.
 	function build_cells_range(a, x0, y0, ris, vri1, vri2, vfi1, vfi2,
-		build_stage
+		build_stage, shift = 0
 	) {
 
 		let hit_cell, foc_cell, foc_vri, foc_vfi
@@ -2282,11 +2411,11 @@ function init(id, e) {
 			let rx, ry, rw, rh
 			if (horiz) {
 				rx = x0
-				ry = vri * cell_h
+				ry = vri * cell_h + shift
 				rw = cells_w
 				rh = cell_h
 			} else {
-				rx = vri * row_w
+				rx = vri * row_w + shift
 				ry = y0
 				rw = row_w
 				rh = cells_h
@@ -2380,9 +2509,9 @@ function init(id, e) {
 			if (!e.is_removed(ris[vri]))
 				continue
 			if (horiz)
-				build_row_strike_line(x0, vri * cell_h, cells_w, cell_h)
+				build_row_strike_line(x0, vri * cell_h + shift, cells_w, cell_h)
 			else
-				build_row_strike_line(vri * row_w, y0, row_w, cells_h)
+				build_row_strike_line(vri * row_w + shift, y0, row_w, cells_h)
 		}
 
 		// fill handle and the outline of the cells that the drag fills,
@@ -2433,6 +2562,19 @@ function init(id, e) {
 			}
 		}
 
+	}
+
+	// build the rows r1..r2-1 shifted by shift pixels along the row axis,
+	// only those that show in the rows in view, vri1..vri2-1.
+	function build_shifted_rows(a, x, y, r1, r2, shift,
+		vri1, vri2, vfi1, vfi2, build_stage
+	) {
+		let size = horiz ? cell_h : row_w
+		r1 = max(r1, vri1 - ceil(shift / size))
+		r2 = min(r2, vri2 - floor(shift / size))
+		if (!(r1 < r2)) return
+		build_cells_range(a, x, y, e.visible_ris,
+			r1, r2, vfi1, vfi2, build_stage, shift)
 	}
 
 	function on_cellview_frame(a, _i, x, y, w, h, vx, vy, vw, vh) {
@@ -2499,10 +2641,26 @@ function init(id, e) {
 		y = by + sy
 
 		if (drag_op == 'row_move') {
-			// build fixed rows first and moving rows above them.
+			// build fixed rows first and moving rows above them. The fixed rows
+			// after the moving rows move up into their place, and the fixed rows
+			// from the drop spot on move down to make room for them.
 			let s = row_move_state
-			build_cells_range(a, x, y, e.visible_ris, s.vri1, s.vri2, vfi1, vfi2, 'row')
-			// TODO: build_cells_range(s.rows, s.move_vri1, s.move_vri2, vfi1, vfi2, 'row_move')
+			let m1 = s.vri1
+			let m2 = s.vri2
+			let d = s.drop_i
+			let k = m2 - m1 // number of moving rows
+			let size = horiz ? cell_h : row_w
+			let n = e.visible_n
+			build_shifted_rows(a, x, y, 0, min(m1, d), 0,
+				vri1, vri2, vfi1, vfi2, 'row')
+			build_shifted_rows(a, x, y, d, m1, k * size,
+				vri1, vri2, vfi1, vfi2, 'row')
+			build_shifted_rows(a, x, y, m2, d + k, -k * size,
+				vri1, vri2, vfi1, vfi2, 'row')
+			build_shifted_rows(a, x, y, max(m2, d + k), n, 0,
+				vri1, vri2, vfi1, vfi2, 'row')
+			build_shifted_rows(a, x, y, m1, m2, s.edge - m1 * size,
+				vri1, vri2, vfi1, vfi2, 'row_move')
 		} else if (drag_op == 'col_move' || drag_op == 'col_group') {
 			// build fixed cols first and moving cols above them.
 			build_cells_range(a, x, y, e.visible_ris, vri1, vri2, vfi1, vfi2, 'col')
@@ -2632,7 +2790,7 @@ function init(id, e) {
 				let x0 = s.x
 				let y0 = s.y
 				let divider_zone = null
-				if (!horiz) {
+				if (!horiz && !is_cell_release) {
 					let header_x2 = ui.state(id+'.header').x + header_w
 					if (ui.mx <= header_x2 + 5)
 						divider_zone = 'header_divider'
@@ -2674,6 +2832,26 @@ function init(id, e) {
 				}
 			} else if (ps?.dragging && ps.zone) {
 				hit_zone = ps.zone
+			}
+
+			// cells dragged along the row axis: start moving the selected rows.
+			let is_row_axis_drag = horiz
+				? ps?.moved == 't' || ps?.moved == 'b'
+				: ps?.moved == 'l' || ps?.moved == 'r'
+			if (is_row_axis_drag && !ps.zone && !ps.op && !ps.drop && !ps.cancel) {
+				ps.op = 'row_move'
+				let reason = e.row_move_disabled_reason()
+				ps.row_move = reason == null ? start_row_move() : null
+				if (!ps.row_move) {
+					ui.toast(reason ?? S('row_move_selection',
+						'Select consecutive sibling rows to move them.'))
+					ps.cancel = true
+				}
+			}
+			if (ps?.row_move && !ps.cancel) {
+				drag_op = 'row_move'
+				row_move_state = ps.row_move
+				update_row_move()
 			}
 		}
 
@@ -2735,7 +2913,16 @@ function init(id, e) {
 			e.upload_files(ri, field.fi, files)
 		}
 
+		// a press on a row of a multi-row selection keeps the selection so that
+		// the user can drag it. The click is done on release without a drag.
 		if (hit_zone == 'cell' && ps.drag) {
+			ps.is_click_deferred = !ctrl && !shift
+				&& is_multi_row_selected(e.visible_ris[hit_vri])
+		}
+		let is_click = ps?.is_click_deferred
+			? ps.drop && !ps.moved && !ps.cancel
+			: ps?.drag
+		if (hit_zone == 'cell' && is_click) {
 
 			let ri = e.visible_ris[hit_vri]
 			let field = e.visible_fields[hit_vfi]
@@ -2775,8 +2962,6 @@ function init(id, e) {
 					s.picked = true
 				if (click)
 					e.do_cell_click(ri, field.fi, {input: e})
-				// TODO:
-				//drag_op = 'row_move'
 			}
 
 		}
@@ -3126,6 +3311,7 @@ function init(id, e) {
 		sp1 = ui.sp1()
 		sp2 = ui.sp2()
 		font_size = ui.em(1)
+		indent_w = font_size * 1.2
 		cell_h = ui.input_h()
 		row_w    = clamp_vertical_w(e.row_w    * font_size) + 2 * sp2
 		header_w = clamp_vertical_w(e.header_w * font_size) + 2 * sp2
@@ -3181,10 +3367,13 @@ function init(id, e) {
 			sel_change_no = e.sel_change_no
 			ui.rebuild('rows_changed')
 		}
-		if (scroll_to_vri != null) {
+		// a null vri or vfi keeps the scroll along that axis.
+		if (scroll_to_vri != null || scroll_to_vfi != null) {
 			let vri = scroll_to_vri
-			let vfi = scroll_to_vfi ?? 0
-			if (vri < e.visible_n && e.visible_fields[vfi]) {
+			let vfi = scroll_to_vfi
+			let has_row = vri == null || vri < e.visible_n
+			let has_field = vfi == null || e.visible_fields[vfi]
+			if (has_row && has_field) {
 				let [x, y, w, h] = cell_rect(vri, vfi)
 				ui.scroll_to_view_rect(id+'.cells_scrollbox', x, y, w, h)
 			}

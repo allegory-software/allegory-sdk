@@ -58,7 +58,6 @@ rowsets.saved_state = { // saved widget state rowset
 		{name: 'value'},
 	],
 	pk: 'id sub_id key',
-	can_move_rows: false,
 	get rows() {
 		let rows = [] // [[id, sub-id, state key, JSON value], ...]
 		for (let widget_id in saved_state) {

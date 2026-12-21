@@ -3005,7 +3005,6 @@ function model3_editor(e) {
 			can_add_rows: !e.readonly,
 			can_remove_rows: !e.readonly,
 			can_change_rows: !e.readonly,
-			can_move_rows: !e.readonly,
 			rows: layer_rows,
 			save: save_layers,
 		}
@@ -3024,7 +3023,6 @@ function model3_editor(e) {
 			can_add_rows: false,
 			can_remove_rows: false,
 			can_change_rows: !e.readonly,
-			can_move_rows: false,
 			save: save_materials,
 		}
 
@@ -3042,7 +3040,6 @@ function model3_editor(e) {
 			can_add_rows: false,
 			can_remove_rows: false,
 			can_change_rows: !e.readonly,
-			can_move_rows: false,
 			save: save_comps,
 		}
 

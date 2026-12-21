@@ -4589,8 +4589,8 @@ function scroll_offsets_to_view_rect(x, y, w, h, pw, ph, sx, sy) {
 	let max_sx = max(min_sx, -(x + w - pw))
 	let max_sy = max(min_sy, -(y + h - ph))
 	return [
-		-clamp(-sx, min_sx, max_sx),
-		-clamp(-sy, min_sy, max_sy)
+		x != null ? -clamp(-sx, min_sx, max_sx) : sx,
+		y != null ? -clamp(-sy, min_sy, max_sy) : sy
 	]
 }
 
@@ -4775,7 +4775,8 @@ const CMD_SCROLL_TO_VIEW = cmd('scroll_to_view')
 //    scrollbox that contains it, innermost first. call it right before
 //    recording the box.
 // scroll_to_view_rect(scrollbox_id, x, y, w, h) -> reveal a rect of that
-//    scrollbox's contents. the rect is in contents coords.
+//    scrollbox's contents. the rect is in contents coords. a null x or y
+//    keeps the scroll along that axis.
 // a later request replaces an earlier one, so a widget can request an inner
 // box after focusable() already requested the widget's own box.
 ui.scroll_to_view_next_box = function() {
@@ -12675,11 +12676,20 @@ ui.nav_editor = function(id, opt, def) {
 				nav.master_domains[def.key_col])
 		if (nav.load_error)
 			ui.text('', nav.load_error, 0)
-		let row_error = ri != null && nav.row_errors[ri]?.[0]?.error
-		if (row_error)
-			ui.text('', row_error, 0)
+		// the value cell's first error, else the row's.
+		let field = nav.all_fields_map[def.value_col]
+		let error = null
 		if (ri != null) {
-			let field = nav.all_fields_map[def.value_col]
+			for (let result of nav.cell_errors[field.fi]?.[ri] ?? empty_array)
+				if (result.failed) {
+					error = result.error
+					break
+				}
+			error ??= nav.row_errors[ri]?.[0]?.error
+		}
+		if (error)
+			ui.text('', error, 0)
+		if (ri != null) {
 			ui.focus_group(null, null, input_id+'.focus_group')
 				def.build(input_id, nav.cell_input_val(ri, field.fi), field,
 					!nav.can_change_val(ri, field.fi), key, nav, ri)

@@ -363,8 +363,8 @@ save array order.
 For tree drop targets, row_can_have_children() rejects rows marked for
 deletion, rows with no loaded id, and rows with can_have_children false.
 The grid chooses allowed destinations through
-state.can_drop(insert_ri, parent_row). The helper checks the drop range,
-can_change_parent, and parent eligibility when changing parent. For a
+state.can_drop(insert_ri, parent_row). The helper checks the drop range
+and parent eligibility when changing parent. For a
 same-parent move, it requires client array order or pos_col. The helper
 does not repeat drag-start permission checks. The nav assumes an allowed
 destination at completion. The helper also rejects parent changes when
@@ -494,7 +494,7 @@ option such as ev.input. insert_rows takes op: 'insert' (the default) or
 passes 'insert'. remove_rows takes op: 'delete' (the default) or 'undelete'.
 
 Policy. ev.input is not a mode: it marks a call that the user made. Policy
-options (can_add_rows, can_remove_rows, can_change_rows, can_move_rows, a
+options (can_add_rows, can_remove_rows, can_change_rows, a
 row's readonly and no_remove, and the like) stop only those calls. App code
 calls without ev.input, and policy options never stop it.
 

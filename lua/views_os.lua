@@ -24,7 +24,6 @@ virtual_rowset('os_processes', function(rs)
 	rs.id_col = 'pid'
 	rs.parent_col = 'ppid'
 	rs.tree_col = 'name'
-	rs.can_move_rows = false
 	function rs:load_rows(res)
 		res.rows = {} -- [{name, pid, ppid, state, rss, cpu_time}]
 		for name in ls'/proc' do
@@ -160,7 +159,6 @@ virtual_rowset('os_files', function(rs)
 		parent_path = {for_cols = 'parent_path'},
 	}
 	rs.tree_col = 'name'
-	rs.can_move_rows = false
 	function rs:load_rows(res, params, load_opt)
 		local folder = params.folder -- requested folder path
 		checkarg(folder ~= null, 'folder required')
@@ -280,7 +278,6 @@ virtual_rowset('os_ports', function(rs)
 			hidden = true},
 	}
 	rs.pk = 'protocol inode'
-	rs.can_move_rows = false
 	function rs:load_rows(res)
 		res.rows = {} -- [{protocol, address, port, inode}]
 		for _, protocol in ipairs(protocols) do

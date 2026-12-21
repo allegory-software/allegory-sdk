@@ -55,9 +55,9 @@ const server = http.createServer(async (req, res) => {
 				result = {fields, pk: 'path',
 					params: {path: {for_cols: 'path', accept_many: false,
 						lookup_rowset_name: 'os_files',
-						lookup_cols: 'path'}},
+						lookup_cols: 'path', domain: 'local_path'}},
 					can_add_rows: false, can_remove_rows: false,
-					can_change_rows: true, can_move_rows: false,
+					can_change_rows: true,
 					rows: contents.has(path) ? [[path, contents.get(path)]] : []}
 			}
 			res.setHeader('Content-Type', 'application/json')
@@ -152,9 +152,16 @@ try {
 				window.shown_errors.add(value)
 			return text(...args)
 		}
+		window.editor_langs = {} // {input id -> lang}
+		const code_edit = ui.code_edit
+		ui.code_edit = function(id, value, field, opt, readonly) {
+			window.editor_langs[id] = opt?.lang
+			return code_edit(id, value, field, opt, readonly)
+		}
 		ui.rowsets.os_files = {
 			fields: [{name: 'path', not_null: true, readonly: true}],
-			pk: 'path', rows: [['/first.txt'], ['/second.txt']],
+			pk: 'path', domains: {path: 'local_path'},
+			rows: [['/first.txt'], ['/second.txt']],
 			can_add_rows: false, can_remove_rows: false, can_change_rows: false,
 		}
 		window.build_file = function(tab) {
@@ -188,12 +195,13 @@ try {
 	assert(await page.evaluate(() => ui._state_map.has('file.master.path')))
 	await page.evaluate(() => ui.focus(window.file_input_id))
 	await frame()
+	// a small file's text is reported on every edit.
 	await key('x')
 	assert.equal(await page.evaluate(() =>
-		ui._state_map.get(window.file_input_id).input_value), 'hello\n')
-	assert.equal(await page.evaluate(() => window.early_value), 'hello\n')
+		ui._state_map.get(window.file_input_id).input_value), 'xhello\n')
+	assert.equal(await page.evaluate(() => window.early_value), 'xhello\n')
 	assert.equal(await page.evaluate(() =>
-		ui._state_map.get('file').nav.modified_n), 0)
+		ui._state_map.get('file').nav.modified_n), 1)
 	await key('Control+s')
 	await page.waitForFunction(() =>
 		ui._state_map.get('file')?.nav.modified_n == 0)
@@ -233,7 +241,7 @@ try {
 	await page.mouse.up()
 	await frame()
 	assert.equal(await page.evaluate(() =>
-		ui._state_map.get(window.file_input_id).input_value), 'second\n')
+		ui._state_map.get(window.file_input_id).input_value), 'third\n')
 	await page.evaluate(() =>
 		[...document.querySelectorAll('input')].find(input =>
 		input._ui_id == window.file_input_id+'.find_input').focus())
@@ -246,18 +254,18 @@ try {
 	await key('Control+a')
 	await key('Backspace')
 	assert.equal(await page.evaluate(() =>
-		ui._state_map.get(window.file_input_id).input_value), 'third\n')
+		ui._state_map.get(window.file_input_id).input_value), null)
 	await key('Control+s')
 	await page.waitForFunction(() =>
 		ui._state_map.get('file')?.nav.modified_n == 0)
 	assert.equal(contents.get(paths[1]), null)
 
 	// master selection and readonly options.
-	await click('file.master.path')
+	await click('file.master.path.0')
 	await page.waitForFunction(() => window.file_nav.focused_ri == null)
 	assert.equal(await page.evaluate(() =>
 		ui.saved_state['file.masters'].path), null)
-	await click('file.master.path')
+	await click('file.master.path.0')
 	await page.waitForFunction(() => window.file_nav.focused_ri != null)
 	const save_n = saves.length
 	await page.evaluate(() => {
@@ -358,7 +366,7 @@ try {
 		&& window.file_nav.ready && window.file_nav.focused_ri != null)
 	assert.equal(await page.evaluate(() => window.file_tab.title), paths[0])
 	assert.equal(await page.evaluate(() =>
-		ui._state_map.get('file_docked').input_opt.lang), 'txt')
+		window.editor_langs[window.file_input_id]), 'txt')
 
 	await page.evaluate(() => {
 		window.caller_value = 'abc'
