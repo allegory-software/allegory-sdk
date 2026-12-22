@@ -525,7 +525,7 @@ local function scan_rowset_init(rs, opt, ...)
 	local function written_vals(vals)
 		local t = {}
 		for _, f in ipairs(rs.fields) do
-			if is_write_field(f) and not f.readonly then
+			if is_write_field(f) then
 				local v = vals[f.name]
 				if v ~= nil then t[f.col] = v end
 			end
@@ -535,12 +535,9 @@ local function scan_rowset_init(rs, opt, ...)
 
 	--[[local]] function insert_row(self, vals)
 		local t = written_vals(vals)
-		--written_vals() leaves the pk col out when it's read-only.
-		for i, name in ipairs(key_names) do
-			local v = vals[name]
-			check_for('row', nil, 'insert', v ~= nil,
+		for _, name in ipairs(key_names) do
+			check_for('row', nil, 'insert', vals[name] ~= nil,
 				'pk required: %s', name)
-			t[key_cols[i]] = v
 		end
 		rs.db():insert(write_table, '{}', t)
 	end
@@ -1025,7 +1022,6 @@ local function members_rowset_init(rs, link_table, ...)
 		end
 		local member_readonly = rs.fields['$member'].readonly
 		if vals['$member'] == false then
-			allow(not member_readonly)
 			db:del(link_table, unpack(keys, 1, #lookups))
 		else
 			if member_readonly then
@@ -1037,7 +1033,7 @@ local function members_rowset_init(rs, link_table, ...)
 				t[lookup.key_col] = keys[i]
 			end
 			for _, f in ipairs(rs.fields) do
-				if f.table == link_table and not f.readonly then
+				if f.table == link_table then
 					local v = vals[f.name]
 					if v ~= nil then t[f.col] = v end
 				end

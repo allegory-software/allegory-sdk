@@ -460,6 +460,7 @@ function virtual_rowset(name, init, ...)
 
 	local update_computed_fields
 	local pk_names -- {col1, ...}: the pk cols, set by init_fields()
+	local pk_cols -- {col -> true}: the pk cols, set by init_fields()
 
 	rs.after = after
 	rs.before = before
@@ -488,7 +489,7 @@ function virtual_rowset(name, init, ...)
 		local ro_cols = index(collect(words(rs.ro_cols) or empty))
 		local rw_cols = rs.rw_cols and index(collect(words(rs.rw_cols)))
 		pk_names = collect(words(rs.pk))
-		local pk_cols = index(pk_names)
+		pk_cols = index(pk_names)
 
 		for col in pairs(pk_cols) do assert_field(rs, 'pk', col) end
 		for col in pairs(hide_cols) do assert_field(rs, 'hide_cols', col) end
@@ -951,6 +952,16 @@ function virtual_rowset(name, init, ...)
 		return file_errors
 	end
 
+	--removes the values of the read-only fields from the client's vals.
+	--a new row keeps its pk vals: insert_row() needs them.
+	local function drop_readonly_vals(vals, is_new)
+		for _, f in ipairs(rs.fields) do
+			if f.readonly and not (is_new and pk_cols[f.name]) then
+				vals[f.name] = nil
+			end
+		end
+	end
+
 	local function insert_row(self, pk, vals)
 		rs.insert_row(self, vals)
 		rs:save_computed_fields(pk, vals, empty)
@@ -975,6 +986,7 @@ function virtual_rowset(name, init, ...)
 				rt.error = true
 				rt.field_errors = file_field_errors
 			elseif row.type == 'new' then
+				drop_readonly_vals(row.values, true)
 				local can, err, field_errors = rs:can_add_row(row.values)
 				if can ~= false then
 					local pk = {} -- {col -> val}
@@ -993,6 +1005,7 @@ function virtual_rowset(name, init, ...)
 					rt.field_errors = field_errors
 				end
 			elseif row.type == 'update' then
+				drop_readonly_vals(row.values)
 				local can, err, field_errors = rs:can_change_row(row.pk, row.values)
 				if can ~= false and rs.readonly_col then
 					can, err = check_row_option(rs.readonly_col, row.pk,
