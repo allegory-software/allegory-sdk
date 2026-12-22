@@ -55,7 +55,7 @@ const server = http.createServer(async (req, res) => {
 			} else if (post.exec == 'save') {
 				const saved_rows = post.changes.rows.map(change => {
 					const vals = change.values
-					const id = vals['id:old'] ?? vals.id
+					const id = change.pk?.id ?? vals.id
 					const i = rows.findIndex(row => row[0] == id)
 					if (change.type == 'remove') {
 						rows.splice(i, 1)

@@ -434,23 +434,22 @@ function test.join_save()
 		local rs = rowset.people
 		rs:prepare()
 		assert(rs.fields.boss.readonly and rs.fields.manager.readonly)
-		local function save(op, vals)
+		local function save(op, pk, vals)
 			local res = apply_changes_in_txn(rs,
-				{rows = {{type = op, values = vals}}}, {})
+				{rows = {{type = op, pk = pk, values = vals}}}, {})
 			return res.rows[1]
 		end
 		--the pk is selected twice: the row is found by person_id, not copy_id.
-		local rt = save('update', {
-			['person_id:old'] = 3, name = 'd', boss_id = 2, boss = 'x', manager = 1,
-			copy_id = 2,
+		local rt = save('update', {person_id = 3}, {
+			name = 'd', boss_id = 2, boss = 'x', manager = 1, copy_id = 2,
 		})
 		assert(not rt.error and rt.values[1] == 3 and rt.values[2] == 'd')
 		assert(rt.values[4] == 2 and rt.values[5] == 'b')
-		rt = save('new', {person_id = 4, name = 'e', boss_id = 99})
+		rt = save('new', nil, {person_id = 4, name = 'e', boss_id = 99})
 		assert(rt.remove and not rt.error)
-		rt = save('update', {['person_id:old'] = 3, name = 'c', boss_id = 3})
+		rt = save('update', {person_id = 3}, {name = 'c', boss_id = 3})
 		assert(rt.remove and not rt.error)
-		rt = save('update', {['person_id:old'] = 99, name = 'gone'})
+		rt = save('update', {person_id = 99}, {name = 'gone'})
 		assert(rt.remove and rt.error)
 		tdb:atomic('r', function()
 			assert(tdb:find('person', 'name', 2) == 'b')
@@ -498,14 +497,14 @@ function test.join_row_options()
 		local rows = load_in_txn(rs, {}, {rows = true}).rows
 		assert(rows[1][5] == 1 and rows[2][5] == 0)
 		local res = apply_changes_in_txn(rs, {rows = {
-			{type = 'update', values = {
-				['id:old'] = 1, name = 'x', invoice_id = 2, locked = false, closed = false,
+			{type = 'update', pk = {id = 1}, values = {
+				name = 'x', invoice_id = 2, locked = false, closed = false,
 			}},
-			{type = 'remove', values = {['id:old'] = 1, closed = false}},
-			{type = 'remove', values = {['id:old'] = 3}},
-			{type = 'update', values = {['id:old'] = 99, name = 'x'}},
-			{type = 'update', values = {['id:old'] = 2, name = 'a', invoice_id = 1}},
-			{type = 'remove', values = {['id:old'] = 2}},
+			{type = 'remove', pk = {id = 1}, values = {closed = false}},
+			{type = 'remove', pk = {id = 3}, values = {}},
+			{type = 'update', pk = {id = 99}, values = {name = 'x'}},
+			{type = 'update', pk = {id = 2}, values = {name = 'a', invoice_id = 1}},
+			{type = 'remove', pk = {id = 2}, values = {}},
 		}}, {})
 		for i = 1, 4 do assert(res.rows[i].error and not res.rows[i].remove) end
 		assert(not res.rows[5].error and res.rows[5].values[5] == 1)
@@ -555,8 +554,8 @@ function test.filtered_rowset_rows_by_pk()
 		})
 		local rs = rowset.docs
 		rs:prepare()
-		assert(load_row_in_txn(rs, {['id:old'] = 1})[3] == 'a')
-		assert(load_row_in_txn(rs, {['id:old'] = 2}) == nil)
+		assert(load_row_in_txn(rs, {id = 1})[3] == 'a')
+		assert(load_row_in_txn(rs, {id = 2}) == nil)
 		local res = load_in_txn(rs, {})
 		assert(#res.col_vals[1] == 2 and res.can_load_changed_rows)
 		local doc_rs = rowset.doc
@@ -714,10 +713,12 @@ function test.file_fields_upload_and_paste()
 		})
 		local rs = rowset.docs
 		rs:prepare()
-		local function save_row(op, vals)
-			local res = rs:exec_save({}, {changes = {rows = {{type = op, values = vals}}}})
+		local function save_row(op, vals, pk)
+			local res = rs:exec_save({}, {changes = {rows = {
+				{type = op, pk = pk, values = vals},
+			}}})
 			assert(not res.rows[1].error, res.rows[1].error)
-			return tdb:atomic('r', tdb.find, tdb, 'doc', 'f', vals.id or vals['id:old'])
+			return tdb:atomic('r', tdb.find, tdb, 'doc', 'f', vals.id or pk.id)
 		end
 		local v1 = save_row('new', {id = 1, f = {name = 'a.txt', mime = 'text/plain',
 			file = 'data:text/plain;base64,'..base64_encode'hello'}})
@@ -734,8 +735,8 @@ function test.file_fields_upload_and_paste()
 			src_cell = {rowset = 'docs', field = 'f', pk = {1}}}}))
 		assert(not tdb:atomic('r', tdb.exists, tdb, 'doc', 3))
 		--ignore a bare file name from the client.
-		local v3 = save_row('update', {['id:old'] = 2, f = {name = 'b.txt',
-			mime = 'text/plain', file_name = v1.file_name}})
+		local v3 = save_row('update', {f = {name = 'b.txt',
+			mime = 'text/plain', file_name = v1.file_name}}, {id = 2})
 		assert(v3.file_name == v2.file_name and v3.name == 'a.txt')
 
 		local dst_dir

@@ -123,8 +123,8 @@ virtual_rowset('backups', function(rs)
 		res.rows = sort(rows, function(a, b) return a[1] > b[1] end)
 	end
 
-	function rs:delete_row(vals)
-		local timestamp = vals['backup_name:old']
+	function rs:delete_row(pk)
+		local timestamp = pk.backup_name
 		check_for('row', self, 'delete',
 			timestamp and timestamp ~= null and timestamp:match(backup_timestamp),
 			S('invalid_backup_timestamp', 'invalid backup timestamp'))

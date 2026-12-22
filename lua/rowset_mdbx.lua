@@ -108,15 +108,6 @@ local function is_link_table(schema)
 	return true
 end
 
---the client sends a row's key under 'COL:old', a changed value under 'COL'.
---a new row has no 'COL:old'. any other row is found by its 'COL:old', and a
---key value sent under 'COL' is ignored.
-local function old_or_val(vals, name)
-	local v = vals[name..':old']
-	if v == nil then v = vals[name] end
-	return v
-end
-
 --so the client shows and picks a name instead of a raw fk value.
 local function set_fk_lookup_attrs(db, f, fk)
 	local lrs_name = 'lookup_'..fk.ref_table
@@ -509,24 +500,24 @@ local function scan_rowset_init(rs, opt, ...)
 
 	--loading one row
 
-	local function load_one_row(load, vals)
+	local function load_one_row(load, pk)
 		local pk_vals = {}
 		for i, name in ipairs(key_names) do
-			pk_vals[i] = old_or_val(vals, name)
+			pk_vals[i] = pk[name]
 		end
 		return load(empty, unpack(pk_vals, 1, #key_names))
 	end
 
-	--[[local]] function load_row(self, vals)
+	--[[local]] function load_row(self, pk)
 		load_scan_row = load_scan_row or scan:make_load_row(key_names)
-		return load_one_row(load_scan_row, vals)
+		return load_one_row(load_scan_row, pk)
 	end
 
-	--[[local]] function load_row_by_pk(self, vals)
-		if load_joined_row then return load_one_row(load_joined_row, vals) end
+	--[[local]] function load_row_by_pk(self, pk)
+		if load_joined_row then return load_one_row(load_joined_row, pk) end
 		local args = {}
 		for _, name in ipairs(key_names) do
-			args[name] = old_or_val(vals, name)
+			args[name] = pk[name]
 		end
 		return row_scan:first('[]', args)
 	end
@@ -561,12 +552,12 @@ local function scan_rowset_init(rs, opt, ...)
 		return ids
 	end
 
-	--[[local]] function update_row(self, vals)
+	--[[local]] function update_row(self, pk, vals)
 		local db = rs.db()
 		local t = written_vals(vals)
 		local keys = {}
 		for i, name in ipairs(key_names) do
-			keys[i] = old_or_val(vals, name)
+			keys[i] = pk[name]
 			t[key_cols[i]] = keys[i]
 		end
 		--row deleted by another user: write nothing; reload_row() finds
@@ -579,10 +570,10 @@ local function scan_rowset_init(rs, opt, ...)
 		db:update(write_table, '{}', t)
 	end
 
-	--[[local]] function delete_row(self, vals)
+	--[[local]] function delete_row(self, pk)
 		local keys = {}
 		for i, name in ipairs(key_names) do
-			keys[i] = old_or_val(vals, name)
+			keys[i] = pk[name]
 		end
 		rs.db():del(write_table, unpack(keys, 1, #key_names))
 	end
@@ -704,8 +695,8 @@ fk: the link table's fk to the row's table. col: the link table's col with
 the linked ids. col_fk: the fk of col. is_fk_col_first: the link table's pk
 is (fk_col, col), not (col, fk_col). called in a txn.
 when a link row changes, the row that it links to is reported as changed.
-on save, the client sends the old ids under 'name:old' (none for a new row),
-and only the added and removed links are written.
+on save, the client sends the old ids in old_vals (none for a new row), and
+only the added and removed links are written.
 ]]
 local function member_ids_field(name, fk, col, col_fk, is_fk_col_first)
 	local db = db()
@@ -733,11 +724,11 @@ local function member_ids_field(name, fk, col, col_fk, is_fk_col_first)
 			local ids = ids_scan:cols_array{vals[pk_col]}[1]
 			return ids[1] ~= nil and ids or nil
 		end,
-		save = function(rs, vals)
+		save = function(rs, pk, vals, old_vals)
 			local db = rs.db()
-			local id = old_or_val(vals, pk_col)
+			local id = pk[pk_col]
 			local ids        = repl(vals[name], null) or empty
-			local old_ids    = repl(vals[name..':old'], null) or empty
+			local old_ids    = repl(old_vals[name], null) or empty
 			local id_set     = index(ids) -- {id -> i}
 			local old_id_set = index(old_ids) -- {id -> i}
 			for _, old_id in ipairs(old_ids) do
@@ -1018,19 +1009,19 @@ local function members_rowset_init(rs, link_table, ...)
 		res.txn_id = rs.db():txn_id()
 	end
 
-	function rs:load_row(vals)
+	function rs:load_row(pk)
 		local param_vals = {}
 		for _, lookup in ipairs(lookups) do
-			param_vals[lookup.param] = {old_or_val(vals, lookup.key_col)}
+			param_vals[lookup.param] = {pk[lookup.key_col]}
 		end
 		return read_rows(param_vals)[1]
 	end
 
-	function rs:update_row(vals)
+	function rs:update_row(pk, vals)
 		local db = rs.db()
 		local keys = {}
 		for i, lookup in ipairs(lookups) do
-			keys[i] = old_or_val(vals, lookup.key_col)
+			keys[i] = pk[lookup.key_col]
 		end
 		local member_readonly = rs.fields['$member'].readonly
 		if vals['$member'] == false then

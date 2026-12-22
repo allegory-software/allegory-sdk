@@ -325,7 +325,7 @@ try {
 			if (committed) {
 				const req = await next_request('save')
 				assert.equal(req.post.changes.rows[0].type, 'remove')
-				assert.equal(req.post.changes.rows[0].values['id:old'], 2)
+				assert.equal(req.post.changes.rows[0].pk.id, 2)
 				reply(req, {rows: [{remove: true}]})
 			}
 			await idle()

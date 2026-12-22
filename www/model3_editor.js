@@ -2926,7 +2926,7 @@ function model3_editor(e) {
 		for (let row of changes.rows) {
 			let vals = row.values
 			let layer = row.type != 'new'
-				? find_by_name(layers, vals['name:old']) : null
+				? find_by_name(layers, row.pk.name) : null
 			if (row.type == 'remove') {
 				remove_layer(layer)
 				results.push({remove: true})
@@ -2965,7 +2965,7 @@ function model3_editor(e) {
 		start_undo()
 		let results = []
 		for (let row of changes.rows) {
-			set_name(materials[row.values['i:old']], row.values.name)
+			set_name(materials[row.pk.i], row.values.name)
 			results.push({})
 		}
 		return {rows: results}
@@ -2975,7 +2975,7 @@ function model3_editor(e) {
 		start_undo()
 		let results = []
 		for (let row of changes.rows) {
-			set_name(comps[row.values['id:old']], row.values.name)
+			set_name(comps[row.pk.id], row.values.name)
 			results.push({})
 		}
 		return {rows: results}

@@ -31,8 +31,8 @@ local ok, err = xpcall(function()
 	assert(result.params.path.accept_many == false)
 	assert(result.fields[2].maxlen == 16 * 1024^2)
 
-	local changes = {rows = {{type = 'update', values = {
-		['path:old'] = path, contents = 'updated\n',
+	local changes = {rows = {{type = 'update', pk = {path = path}, values = {
+		contents = 'updated\n',
 	}}}}
 	local saved = rs:apply_changes(changes, {path = '/unrelated'})
 	assert(not saved.rows[1].error)
@@ -41,7 +41,7 @@ local ok, err = xpcall(function()
 	assert(file_attr(path, 'perms') == perms)
 	assert(saved.rows[1].values[2] == 'updated\n')
 
-	rs:update_row{['path:old'] = path, contents = null}
+	rs:update_row({path = path}, {contents = null})
 	assert(load(path) == '')
 	assert(rs:load{path = path}.rows[1][2] == null)
 	assert(#rs:load{path = dir}.rows == 0)
@@ -50,14 +50,14 @@ local ok, err = xpcall(function()
 	symlink(link, path)
 	assert(#rs:load{path = link}.rows == 0)
 	expect_error('not a regular file', function()
-		rs:update_row{['path:old'] = link, contents = 'no'}
+		rs:update_row({path = link}, {contents = 'no'})
 	end)
 	assert(file_attr(link, 'type', false) == 'symlink')
 
 	save(path, 'binary\0data')
 	expect_error('binary file', function() rs:load{path = path} end)
 	expect_error('binary file', function()
-		rs:update_row{['path:old'] = path, contents = '\0'}
+		rs:update_row({path = path}, {contents = '\0'})
 	end)
 	assert(load(path) == 'binary\0data')
 
@@ -66,7 +66,7 @@ local ok, err = xpcall(function()
 	save(path, large)
 	assert(#rs:load{path = path}.rows[1][2] == max_size)
 	expect_error('file exceeds 16 MiB', function()
-		rs:update_row{['path:old'] = path, contents = large..'a'}
+		rs:update_row({path = path}, {contents = large..'a'})
 	end)
 	save(path, large..'a')
 	expect_error('file exceeds 16 MiB', function()

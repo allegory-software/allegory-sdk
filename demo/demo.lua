@@ -79,7 +79,7 @@ do
 					end)
 				end
 				pr(tbl..' save', row.type,
-					row.values[key_col] or row.values[key_col..':old'], action)
+					row.values[key_col] or row.pk and row.pk[key_col], action)
 			end
 			if has_slow_save then wait(5) end
 			if has_hold_save then

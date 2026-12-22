@@ -78,9 +78,9 @@ rowsets.saved_state = { // saved widget state rowset
 	save(changes) {
 		return {rows: changes.rows.map(function(row) {
 			let values = row.values
-			let old_id = values['id:old']
-			let old_sub_id = values['sub_id:old']
-			let old_key = values['key:old']
+			let old_id = row.pk?.id
+			let old_sub_id = row.pk?.sub_id
+			let old_key = row.pk?.key
 			let old_widget_id = old_sub_id == null
 				? old_id : old_id+'.'+old_sub_id
 			if (row.type == 'remove') {

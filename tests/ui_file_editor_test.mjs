@@ -40,7 +40,7 @@ const server = http.createServer(async (req, res) => {
 					if (save_field_error)
 						return {type: 'update',
 							field_errors: {contents: save_field_error}}
-					const path = row.values['path:old']
+					const path = row.pk.path
 					contents.set(path, row.values.contents)
 					return {type: 'update', values: [path, row.values.contents]}
 				})}
@@ -206,7 +206,7 @@ try {
 	await page.waitForFunction(() =>
 		ui._state_map.get('file')?.nav.modified_n == 0)
 	assert.equal(saves.length, 1)
-	assert.equal(saves[0].changes.rows[0].values['path:old'], paths[0])
+	assert.equal(saves[0].changes.rows[0].pk.path, paths[0])
 	assert.equal(contents.get(paths[0]), 'xhello\n')
 	assert.equal(await page.evaluate(() => window.early_value), 'xhello\n')
 	await page.evaluate(() => { window.want_second = true })

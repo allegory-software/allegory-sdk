@@ -228,15 +228,15 @@ local function table_rowset(name, tbl, name_col, label, var_names,
 			end
 		end
 
-		function rs:load_row(vals)
+		function rs:load_row(pk)
 			local var_dir = mm_var_dir()
-			check_dir(var_dir, vals.dir)
-			return table_row(var_dir, vals.dir, vars_dirs_by_inode(var_dir))
+			check_dir(var_dir, pk.dir)
+			return table_row(var_dir, pk.dir, vars_dirs_by_inode(var_dir))
 		end
 
-		function rs:update_row(vals)
+		function rs:update_row(pk, vals)
 			local var_dir = mm_var_dir()
-			local dir = vals['dir:old']
+			local dir = pk.dir
 			checkarg(dir:match'^[^/]+' == tbl, 'invalid dir: %s', dir)
 			local path = check_dir(var_dir, dir)
 			local vars = dir_vars(path, vars_dirs_by_inode(var_dir))
@@ -332,11 +332,11 @@ virtual_rowset('mm_vars_detail', function(rs)
 		end
 	end
 
-	function rs:load_row(vals)
+	function rs:load_row(pk)
 		local var_dir = mm_var_dir()
-		local path = check_dir(var_dir, vals.dir)
-		local file = dir_vars(path, vars_dirs_by_inode(var_dir))[vals.var]
-		return file and var_row(vals.dir, vals.var, file)
+		local path = check_dir(var_dir, pk.dir)
+		local file = dir_vars(path, vars_dirs_by_inode(var_dir))[pk.var]
+		return file and var_row(pk.dir, pk.var, file)
 	end
 
 	function rs:insert_row(vals)
@@ -354,13 +354,13 @@ virtual_rowset('mm_vars_detail', function(rs)
 
 	--only the value can change: the client cannot mark dir, var and secret
 	--as editable on new rows only.
-	function rs:update_row(vals)
+	function rs:update_row(pk, vals)
 		checkarg(vals.dir == nil and vals.var == nil and vals.secret == nil,
 			'only the value of a saved var can change')
 		local var_dir = mm_var_dir()
-		local dir = vals['dir:old']
+		local dir = pk.dir
 		local path = check_dir(var_dir, dir)
-		local var = vals['var:old']
+		local var = pk.var
 		local file = checkfound(dir_vars(path, vars_dirs_by_inode(var_dir))[var])
 		write_value(file.path, vals.value)
 	end

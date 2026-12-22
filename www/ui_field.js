@@ -1238,7 +1238,7 @@ enm.build_icons = enum_list.build_icons = function(v, opt) {
 //// ID LIST -----------------------------------------------------------------
 
 // a list of ids from the lookup rowset, or null. to_text() is in ui_nav.js.
-// on save, the old list is sent under 'name:old' too, so that only the ids
+// on save, the old list is sent in old_values too, so that only the ids
 // that the user added and removed are written on the server.
 let id_list = {
 	is_values: true,

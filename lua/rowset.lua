@@ -133,10 +133,10 @@ Methods to implement:
 		                                 in a 'r' txn, before the fields are inited)
 		load_rows(result, param_vals, load_opt)
 		insert_row(vals)
-		update_row(vals)                 returns false if the row doesn't exist
-		delete_row(vals)
-		load_row(vals)                   the row by pk without request params
-		load_row_by_pk(vals)             unfiltered for saves
+		update_row(pk, vals, old_vals)   returns false if the row doesn't exist
+		delete_row(pk)
+		load_row(pk)                     the row by pk without request params
+		load_row_by_pk(pk)               unfiltered for saves
 		load_changed_rows(result, param_vals, since_txn_id)   optional
 		reserve_ids(n) -> {id1,...}    required for a single auto_increment pk
 		db() -> db                     the MDBX db
@@ -144,6 +144,11 @@ Methods to implement:
 		                                 a 'w' is a child txn; defaults to fn(...)
 
 	File fields require load_row() and db().
+
+	pk is {col -> val}: the row's saved pk, which the client sends for a row
+	that it updates or removes; for a new row it is the vals of the pk cols.
+	vals is {col -> val}: the values to write. old_vals is {col -> val}: the
+	previous values of the changed fields with send_old.
 
 	param_vals is {name -> val}: the request's values for rs.params. The row
 	methods read them from self.param_vals. load_opt is {recursive = true |
@@ -454,6 +459,7 @@ function virtual_rowset(name, init, ...)
 	setmetatable(rs, rs)
 
 	local update_computed_fields
+	local pk_names -- {col1, ...}: the pk cols, set by init_fields()
 
 	rs.after = after
 	rs.before = before
@@ -481,7 +487,7 @@ function virtual_rowset(name, init, ...)
 		local hide_cols = index(collect(words(rs.hide_cols) or empty))
 		local ro_cols = index(collect(words(rs.ro_cols) or empty))
 		local rw_cols = rs.rw_cols and index(collect(words(rs.rw_cols)))
-		local pk_names = collect(words(rs.pk))
+		pk_names = collect(words(rs.pk))
 		local pk_cols = index(pk_names)
 
 		for col in pairs(pk_cols) do assert_field(rs, 'pk', col) end
@@ -637,10 +643,10 @@ function virtual_rowset(name, init, ...)
 
 	--apply_changes() calls this after insert_row() and update_row(), in the
 	--row's txn, to save the computed fields that have a value in vals.
-	function rs:save_computed_fields(vals)
+	function rs:save_computed_fields(pk, vals, old_vals)
 		for _, f in ipairs(rs.fields) do
 			if f.save and vals[f.name] ~= nil then
-				f.save(rs, vals)
+				f.save(rs, pk, vals, old_vals)
 			end
 		end
 	end
@@ -793,9 +799,9 @@ function virtual_rowset(name, init, ...)
 		end
 	end
 
-	local function check_row_option(col, vals, message)
+	local function check_row_option(col, pk, message)
 		local load_row = rs.load_row_by_pk or rs.load_row
-		local ok, row = catch(row_errtypes, load_row, rs, vals)
+		local ok, row = catch(row_errtypes, load_row, rs, pk)
 		if not ok then return false, db_error(row) end
 		if not row then return false, 'row not found' end
 		local field = rs.fields[col]
@@ -808,10 +814,10 @@ function virtual_rowset(name, init, ...)
 		return false, message
 	end
 
-	local function reload_row(op, rt, row_values)
+	local function reload_row(op, rt, pk)
 		local load_row = rs.load_row_by_pk or rs.load_row
 		if not load_row then return end
-		local ok, row, reason = catch(row_errtypes, load_row, rs, row_values)
+		local ok, row, reason = catch(row_errtypes, load_row, rs, pk)
 		if ok then
 			if op == 'insert' or op == 'update' then
 				if not row then
@@ -880,7 +886,7 @@ function virtual_rowset(name, init, ...)
 		if errors then return false, nil, errors end
 	end
 
-	function rs:can_change_row(values)
+	function rs:can_change_row(pk, values)
 		if rs.can_change_rows == false then
 			return false, 'updating rows is not allowed'
 		end
@@ -888,7 +894,7 @@ function virtual_rowset(name, init, ...)
 		if errors then return false, nil, errors end
 	end
 
-	function rs:can_remove_row(values)
+	function rs:can_remove_row(pk)
 		if rs.can_remove_rows == false then
 			return false, 'removing rows is not allowed'
 		end
@@ -945,14 +951,14 @@ function virtual_rowset(name, init, ...)
 		return file_errors
 	end
 
-	local function insert_row(self, vals)
+	local function insert_row(self, pk, vals)
 		rs.insert_row(self, vals)
-		rs:save_computed_fields(vals)
+		rs:save_computed_fields(pk, vals, empty)
 	end
 
-	local function update_row(self, vals)
-		if rs.update_row(self, vals) == false then return end
-		rs:save_computed_fields(vals)
+	local function update_row(self, pk, vals, old_vals)
+		if rs.update_row(self, pk, vals, old_vals) == false then return end
+		rs:save_computed_fields(pk, vals, old_vals)
 	end
 
 	function rs:apply_changes(changes, param_vals, file_errors)
@@ -971,10 +977,14 @@ function virtual_rowset(name, init, ...)
 			elseif row.type == 'new' then
 				local can, err, field_errors = rs:can_add_row(row.values)
 				if can ~= false then
+					local pk = {} -- {col -> val}
+					for _, name in ipairs(pk_names) do
+						pk[name] = row.values[name]
+					end
 					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
-						insert_row, self, row.values)
+						insert_row, self, pk, row.values)
 					if ok then
-						reload_row('insert', rt, row.values)
+						reload_row('insert', rt, pk)
 					else
 						set_write_error(rt, err)
 					end
@@ -983,23 +993,16 @@ function virtual_rowset(name, init, ...)
 					rt.field_errors = field_errors
 				end
 			elseif row.type == 'update' then
-				local can, err, field_errors = rs:can_change_row(row.values)
+				local can, err, field_errors = rs:can_change_row(row.pk, row.values)
 				if can ~= false and rs.readonly_col then
-					can, err = check_row_option(rs.readonly_col, row.values,
+					can, err = check_row_option(rs.readonly_col, row.pk,
 						'row is read-only')
 				end
 				if can ~= false then
 					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
-						update_row, self, row.values)
+						update_row, self, row.pk, row.values, row.old_values or empty)
 					if ok then
-						--copy :foo:old to :foo so we can select the row back.
-						for k,v in pairs(row.values) do
-							local k1 = k:match'^(.-):old$'
-							if k1 and row.values[k1] == nil then
-								row.values[k1] = v
-							end
-						end
-						reload_row('update', rt, row.values)
+						reload_row('update', rt, row.pk)
 					else
 						set_write_error(rt, err)
 					end
@@ -1008,16 +1011,16 @@ function virtual_rowset(name, init, ...)
 					rt.field_errors = field_errors
 				end
 			elseif row.type == 'remove' then
-				local can, err, field_errors = rs:can_remove_row(row.values)
+				local can, err, field_errors = rs:can_remove_row(row.pk)
 				if can ~= false and rs.no_remove_col then
-					can, err = check_row_option(rs.no_remove_col, row.values,
+					can, err = check_row_option(rs.no_remove_col, row.pk,
 						'row cannot be deleted')
 				end
 				if can ~= false then
 					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
-						rs.delete_row, self, row.values)
+						rs.delete_row, self, row.pk)
 					if ok then
-						reload_row('delete', rt, row.values)
+						reload_row('delete', rt, row.pk)
 					else
 						rt.error = db_error(err)
 					end

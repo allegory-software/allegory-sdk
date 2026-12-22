@@ -375,8 +375,8 @@ SAVE
 	- scan tree_ris forward for new and edited rows, then backward for rows
 	  marked for deletion; skip group rows, no_save rows, rows awaiting a save
 	  reply and rows failing validation, except rows marked for deletion.
-	- sends new rows without unset cells, modified rows with pk:old and
-	  modified_mask cells, and removed rows with pk:old.
+	- sends new rows without unset cells, modified rows with their saved pk and
+	  modified_mask cells, and removed rows with their saved pk.
 	- parents go before children for inserts and updates; children go before
 	  parents for deletes.
 	- keeps edits for retry if the request fails.
@@ -5322,10 +5322,13 @@ ui.nav = function(id, opt) {
 		return href('/rowset.json/' + e.rowset_name)
 	}
 
-	// Copy the last saved primary key so that the server can find the row.
-	function add_old_pk(values, ri) {
+	// Return the last saved primary key of the row, {col -> val}, so that the
+	// server can find it.
+	function saved_pk(ri) {
+		let pk = {}
 		for (let field of e.pk_fields)
-			values[field.name + ':old'] = col_val(ri, field.fi)
+			pk[field.name] = col_val(ri, field.fi)
+		return pk
 	}
 
 	// Pack a modified row in rowset.lua's save format. Return null if there is
@@ -5333,10 +5336,8 @@ ui.nav = function(id, opt) {
 	function pack_row(ri) {
 		let flags = e.row_flags[ri]
 		let values = {} // {col -> val}
-		if (flags & ROW_REMOVED) {
-			add_old_pk(values, ri)
-			return {type: 'remove', values: values}
-		}
+		if (flags & ROW_REMOVED)
+			return {type: 'remove', pk: saved_pk(ri), values: values}
 		if (flags & ROW_NEW) {
 			for (let field of e.all_fields) {
 				let v = e.cell_input_val(ri, field.fi)
@@ -5350,19 +5351,22 @@ ui.nav = function(id, opt) {
 		// Send a saved row's edited cells and its last saved primary key so
 		// that the server can find it.
 		let has_vals = false
+		let old_values // {col -> val}
 		for (let field of e.all_fields)
 			if (!field.nosave && cell_bit(e.modified_mask, ri, field.fi)) {
 				values[field.name] = e.input_vals[field.fi][ri]
 				// the old value is sent too, so that the server can act on the
 				// difference rather than just writing the new value whole.
-				if (field.send_old)
-					values[field.name + ':old'] = col_val(ri, field.fi)
+				if (field.send_old) {
+					old_values ??= {}
+					old_values[field.name] = col_val(ri, field.fi)
+				}
 				has_vals = true
 			}
 		if (!has_vals)
 			return null
-		add_old_pk(values, ri)
-		return {type: 'update', values: values}
+		return {type: 'update', pk: saved_pk(ri), values: values,
+			old_values: old_values}
 	}
 
 	function add_batch_row(batch, ri) {
@@ -5414,12 +5418,8 @@ ui.nav = function(id, opt) {
 	// undefined.
 	function sent_vals(t) {
 		let vals = []
-		for (let col in t.values) {
-			// Skip the 'col:old' values used to identify the saved row.
-			let field = e.all_fields_map[col]
-			if (field)
-				vals[field.fi] = t.values[col]
-		}
+		for (let col in t.values)
+			vals[e.all_fields_map[col].fi] = t.values[col]
 		return vals
 	}
 

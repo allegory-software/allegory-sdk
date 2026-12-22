@@ -91,8 +91,9 @@ local function load_persons(rs)
 	return t
 end
 
-local function save(rs, op, values)
-	local res = apply_changes_in_txn(rs, {rows = {{type = op, values = values}}}, {})
+local function save(rs, op, pk, values, old_values)
+	local res = apply_changes_in_txn(rs,
+		{rows = {{type = op, pk = pk, values = values, old_values = old_values}}}, {})
 	local rt = res.rows[1]
 	assert(not rt.error and not rt.field_errors, rt.error)
 	return rt
@@ -118,16 +119,14 @@ end
 
 function test.save()
 	with_db('save', function(tdb, rs)
-		local rt = save(rs, 'update', {['grp:old'] = 2,
-			persons = {2, 3}, ['persons:old'] = {1, 3}})
+		local rt = save(rs, 'update', {grp = 2}, {persons = {2, 3}},
+			{persons = {1, 3}})
 		assert(ids_text(rt.values[rs.fields.persons.index]) == '2 3')
-		save(rs, 'update', {['grp:old'] = 1,
-			persons = null, ['persons:old'] = {1}})
-		save(rs, 'new', {grp = 4, name = 'g4', persons = {3, 1}})
+		save(rs, 'update', {grp = 1}, {persons = null}, {persons = {1}})
+		save(rs, 'new', nil, {grp = 4, name = 'g4', persons = {3, 1}})
 		--another user added 2 to g3 after this user loaded it without 2.
 		tdb:atomic('w', tdb.insert, tdb, 'grp_person', '{}', {grp = 3, person = 2})
-		save(rs, 'update', {['grp:old'] = 3,
-			persons = {2, 1}, ['persons:old'] = null})
+		save(rs, 'update', {grp = 3}, {persons = {2, 1}}, {persons = null})
 		local persons = load_persons(rs)
 		assert(persons[1] == null)
 		assert(ids_text(persons[3]) == '1 2')

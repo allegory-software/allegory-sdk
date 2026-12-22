@@ -65,19 +65,19 @@ local function tracking_rowset(tbl)
 				:select(cat(schema.cols, ', '))
 		end,
 	})
-	local function can_write_row(vals)
-		local owner = db():find(tbl, 'user', vals[tbl..':old'])
+	local function can_write_row(pk)
+		local owner = db():find(tbl, 'user', pk[tbl])
 		if owner ~= user() then return false, 'row not found' end
 		return true
 	end
 	local can_change_row = rs.can_change_row
-	function rs:can_change_row(vals)
-		local can, err = can_write_row(vals)
+	function rs:can_change_row(pk, vals)
+		local can, err = can_write_row(pk)
 		if not can then return can, err end
-		return can_change_row(self, vals)
+		return can_change_row(self, pk, vals)
 	end
-	function rs:can_remove_row(vals)
-		return can_write_row(vals)
+	function rs:can_remove_row(pk)
+		return can_write_row(pk)
 	end
 end
 

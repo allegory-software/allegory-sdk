@@ -196,7 +196,6 @@ local function document_rowset(name, opt)
 	local cols = opt.cols
 	if detail then cols = cols..', data' end
 	local pk_filter = tbl..' = :'..tbl
-	local old_pk = tbl..':old'
 	return scan_rowset(name, {
 		label = opt.label,
 		category = schema.category,
@@ -222,9 +221,9 @@ local function document_rowset(name, opt)
 				detail and param_names[tbl] and pk_filter or '')
 			return scan:filter('public, user', can_see_document):select(cols)
 		end,
-		can_change_row = function(self, vals)
+		can_change_row = function(self, pk, vals)
 			local public, owner, locked = db():find(tbl,
-				'public user locked', vals[old_pk])
+				'public user locked', pk[tbl])
 			if not (public or owner == user()) then
 				return false, row_label..' not found'
 			end

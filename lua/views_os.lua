@@ -233,11 +233,11 @@ virtual_rowset('os_file', function(rs)
 			if row then res.rows[1] = row end
 		end
 	end
-	function rs:load_row(values)
-		return file_contents_row(values.path)
+	function rs:load_row(pk)
+		return file_contents_row(pk.path)
 	end
-	function rs:update_row(values)
-		local path = values['path:old'] -- loaded identity, independent of params
+	function rs:update_row(pk, values)
+		local path = pk.path -- loaded identity, independent of params
 		local attrs = checkfound(file_attr(path, nil, false))
 		checkarg(attrs.type == 'file', 'not a regular file')
 		checkarg(attrs.size <= max_file_size, 'file exceeds 16 MiB')

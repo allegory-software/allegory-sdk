@@ -106,27 +106,25 @@ local ok, err = xpcall(function()
 	--table edits write at the source, into the target of a symlink.
 	local link = indir(dir, 'vars/.machine-defaults/local_subnet')
 	local saved = rowset.mm_machines:apply_changes({rows = {{type = 'update',
-		values = {['dir:old'] = 'machines/m2', local_subnet = '10.1.0.0/24',
-			active = true}}}}, {})
+		pk = {dir = 'machines/m2'},
+		values = {local_subnet = '10.1.0.0/24', active = true}}}}, {})
 	assert(not saved.rows[1].error)
 	assert(file_attr(link, 'type', false) == 'symlink')
 	assert(load(indir(dir, 'local_subnet')) == '10.1.0.0/24\n')
 	assert(load(indir(dir, 'vars/.machine-defaults/active')) == '1\n')
 	assert(saved.rows[1].values[4] == true)
 	assert(saved.rows[1].values[7] == '10.1.0.0/24')
-	rowset.mm_machines:update_row{['dir:old'] = 'machines/m1', active = false}
+	rowset.mm_machines:update_row({dir = 'machines/m1'}, {active = false})
 	assert(load(indir(dir, 'machines/m1/active')) == '0\n')
 	expect_error('add new vars in the vars detail: public_ip', function()
-		rowset.mm_machines:update_row{['dir:old'] = 'machines/m2',
-			public_ip = '1.2.3.4'}
+		rowset.mm_machines:update_row({dir = 'machines/m2'},
+			{public_ip = '1.2.3.4'})
 	end)
 	expect_error('vars cannot be cleared', function()
-		rowset.mm_machines:update_row{['dir:old'] = 'machines/m1',
-			active = null}
+		rowset.mm_machines:update_row({dir = 'machines/m1'}, {active = null})
 	end)
 	expect_error('invalid dir: deploys/d1', function()
-		rowset.mm_machines:update_row{['dir:old'] = 'deploys/d1',
-			active = true}
+		rowset.mm_machines:update_row({dir = 'deploys/d1'}, {active = true})
 	end)
 	expect_error('invalid dir: machines/..', function()
 		rowset.mm_machines:load_row{dir = 'machines/..'}
@@ -134,12 +132,10 @@ local ok, err = xpcall(function()
 
 	--detail edits and inserts.
 	local rs = rowset.mm_vars_detail
-	rs:update_row{['dir:old'] = 'machines/m1', ['var:old'] = 'services',
-		value = 'cron\nmon'}
+	rs:update_row({dir = 'machines/m1', var = 'services'}, {value = 'cron\nmon'})
 	assert(load(indir(dir, 'machines/m1/services')) == 'cron\nmon\n')
 	expect_error('only the value of a saved var can change', function()
-		rs:update_row{['dir:old'] = 'machines/m1', ['var:old'] = 'services',
-			var = 'svc'}
+		rs:update_row({dir = 'machines/m1', var = 'services'}, {var = 'svc'})
 	end)
 	local saved = rs:apply_changes({rows = {{type = 'new', values = {
 		dir = 'machines/m2', var = 'root_pass', value = 'x', secret = true,

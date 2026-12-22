@@ -95,9 +95,9 @@ local function col(rs, row, name)
 	return row[rs.fields[name].index]
 end
 
-local function save(rs, values, param_vals)
-	local res = apply_changes_in_txn(rs, {rows = {{type = 'update', values = values}}},
-		param_vals or {})
+local function save(rs, pk, values, param_vals)
+	local res = apply_changes_in_txn(rs,
+		{rows = {{type = 'update', pk = pk, values = values}}}, param_vals or {})
 	local rt = res.rows[1]
 	assert(not rt.error and not rt.field_errors, rt.error)
 	return rt
@@ -158,12 +158,10 @@ end
 
 function test.check_uncheck()
 	with_db('check_uncheck', function(tdb, rs)
-		local rt = save(rs, {['grp:old'] = 1, ['person:old'] = 2,
-			['$member'] = true}, {grp = {1}})
+		local rt = save(rs, {grp = 1, person = 2}, {['$member'] = true}, {grp = {1}})
 		assert(tdb:atomic('r', tdb.exists, tdb, 'grp_person', 1, 2))
 		assert(col(rs, rt.values, '$member') == true)
-		rt = save(rs, {['grp:old'] = 1, ['person:old'] = 1,
-			['$member'] = false}, {grp = {1}})
+		rt = save(rs, {grp = 1, person = 1}, {['$member'] = false}, {grp = {1}})
 		assert(not tdb:atomic('r', tdb.exists, tdb, 'grp_person', 1, 1))
 		assert(col(rs, rt.values, '$member') == false)
 		assert(col(rs, rt.values, 'role') == null)
@@ -173,8 +171,7 @@ end
 
 function test.check_linked_row()
 	with_db('check_linked_row', function(tdb, rs)
-		local rt = save(rs, {['grp:old'] = 1, ['person:old'] = 1,
-			['$member'] = true}, {grp = {1}})
+		local rt = save(rs, {grp = 1, person = 1}, {['$member'] = true}, {grp = {1}})
 		assert(col(rs, rt.values, '$member') == true)
 		assert(col(rs, rt.values, 'role') == 'admin')
 		assert(tdb:atomic('r', tdb.must_find, tdb, 'grp_person', 'role', 1, 1)
@@ -185,22 +182,21 @@ end
 function test.edit_value_col()
 	with_db('edit_value_col', function(tdb, rs)
 		--unchecked row: the edit inserts the link row.
-		local rt = save(rs, {['grp:old'] = 2, ['person:old'] = 2,
-			role = 'guest'})
+		local rt = save(rs, {grp = 2, person = 2}, {role = 'guest'})
 		assert(col(rs, rt.values, '$member') == true)
 		assert(col(rs, rt.values, 'role') == 'guest')
 		--checked row: the edit updates the link row.
-		rt = save(rs, {['grp:old'] = 1, ['person:old'] = 1, role = 'owner'})
+		rt = save(rs, {grp = 1, person = 1}, {role = 'owner'})
 		assert(tdb:atomic('r', tdb.must_find, tdb, 'grp_person', 'role', 1, 1)
 			== 'owner')
 	end)
 end
 
-local function save_denied(rs, vals)
+local function save_denied(rs, pk, vals)
 	local env = currentthread():ownenv()
 	local req0 = env.http_request
 	env.http_request = {response_headers = {}}
-	local changes = {rows = {{type = 'update', values = vals}}}
+	local changes = {rows = {{type = 'update', pk = pk, values = vals}}}
 	local ok, err = pcall(apply_changes_in_txn, rs, changes, {})
 	env.http_request = req0
 	assert(not ok and err.type == 'http_response' and err.status == 403, err)
@@ -209,11 +205,11 @@ end
 function test.readonly_member()
 	with_db('readonly_member', function(tdb, rs)
 		rs.fields['$member'].readonly = true
-		save_denied(rs, {['grp:old'] = 1, ['person:old'] = 2, ['$member'] = true})
-		save_denied(rs, {['grp:old'] = 1, ['person:old'] = 2, role = 'guest'})
-		save_denied(rs, {['grp:old'] = 1, ['person:old'] = 1, ['$member'] = false})
-		local vals = {['grp:old'] = 1, ['person:old'] = 1, role = 'owner'}
-		assert(col(rs, save(rs, vals).values, 'role') == 'owner')
+		save_denied(rs, {grp = 1, person = 2}, {['$member'] = true})
+		save_denied(rs, {grp = 1, person = 2}, {role = 'guest'})
+		save_denied(rs, {grp = 1, person = 1}, {['$member'] = false})
+		local rt = save(rs, {grp = 1, person = 1}, {role = 'owner'})
+		assert(col(rs, rt.values, 'role') == 'owner')
 		assert(not tdb:atomic('r', tdb.exists, tdb, 'grp_person', 1, 2))
 	end)
 end

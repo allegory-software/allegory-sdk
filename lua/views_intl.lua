@@ -92,15 +92,15 @@ virtual_rowset('S', function(self, ...)
 		end
 	end
 
-	local function update_key(vals)
-		local ext  = checkarg(json_str_arg(vals['ext:old']))
-		local id   = checkarg(json_str_arg(vals['id:old']))
+	local function update_key(pk)
+		local ext  = checkarg(json_str_arg(pk.ext))
+		local id   = checkarg(json_str_arg(pk.id))
 		local lang = lang()
 		return ext, id, lang
 	end
 
-	function self:update_row(vals)
-		local ext, id, lang = update_key(vals)
+	function self:update_row(pk, vals)
+		local ext, id, lang = update_key(pk)
 		local text = json_str_arg(vals.text)
 		S_texts_update(lang, ext, id, text)
 	end
@@ -111,8 +111,8 @@ virtual_rowset('S', function(self, ...)
 		return res
 	end
 
-	function self:load_row(vals)
-		local ext, id, lang = update_key(vals)
+	function self:load_row(pk)
+		local ext, id, lang = update_key(pk)
 		local t = S_ids[ext..':'..id]
 		if not t then return end
 		local s = S_texts(lang, ext)[id]
