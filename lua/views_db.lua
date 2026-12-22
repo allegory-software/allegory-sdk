@@ -18,29 +18,29 @@ virtual_rowset('db_tables', function(rs)
 	rs.internal = true
 	rs.category = 'Database explorer'
 	rs.allow = 'dev'
-	rs.fields = {
+	rs.fields = db_types{
 		{
 			name = 'name', label = 'Table', icon = 'database',
 			readonly = true, not_null = true,
 		},
 		{
-			name = 'row_count', label = 'Rows', icon = 'table-row',
-			type = 'number', readonly = true,
+			'u52', name = 'row_count', label = 'Rows', icon = 'table-row',
+			readonly = true,
 		},
 		{
-			name = 'column_count', label = 'Columns', icon = 'table-column',
-			type = 'number', readonly = true,
+			'u32', name = 'column_count', label = 'Columns', icon = 'table-column',
+			readonly = true,
 		},
 		{
-			name = 'raw', label = 'Raw', type = 'bool', readonly = true,
+			'bool', name = 'raw', label = 'Raw', readonly = true,
 			not_null = true, filter = {false}, icon = 'binary',
 		},
 		{
-			name = 'is_index', label = 'Index', type = 'bool',
+			'bool', name = 'is_index', label = 'Index',
 			readonly = true, hidden = true,
 		},
 		{
-			name = 'is_unique', label = 'Unique index', type = 'bool',
+			'bool', name = 'is_unique', label = 'Unique index',
 			readonly = true, hidden = true,
 		},
 		{name = 'pk', label = 'Primary key', icon = 'key', readonly = true},
@@ -61,8 +61,8 @@ virtual_rowset('db_tables', function(rs)
 			readonly = true, hidden = true,
 		},
 		{
-			name = 'dyn_offset_size', label = 'Dynamic offset size',
-			type = 'number', readonly = true, hidden = true,
+			'u32', name = 'dyn_offset_size', label = 'Dynamic offset size',
+			readonly = true, hidden = true,
 		},
 	}
 	rs.pk = 'name'
@@ -98,7 +98,7 @@ virtual_rowset('db_fields', function(rs)
 	rs.category = 'Database explorer'
 	rs.allow = 'dev'
 	rs.tabs = 'Column Storage Values Validation'
-	rs.fields = {
+	rs.fields = db_types{
 		{
 			name = 'col', label = 'Column', icon = 'table-column',
 			readonly = true, not_null = true, tab = 'Column',
@@ -108,31 +108,31 @@ virtual_rowset('db_fields', function(rs)
 			tab = 'Column',
 		},
 		{
-			name = 'key_index', label = 'Key position', type = 'number',
+			'u32', name = 'key_index', label = 'Key position',
 			readonly = true, icon = 'key', tab = 'Column',
 		},
 		{
-			name = 'not_null', label = 'Not null', type = 'bool',
+			'bool', name = 'not_null', label = 'Not null',
 			readonly = true, icon = 'asterisk', tab = 'Validation',
 		},
 		{
-			name = 'auto_increment', label = 'Auto increment', type = 'bool',
+			'bool', name = 'auto_increment', label = 'Auto increment',
 			readonly = true, icon = 'number', tab = 'Values',
 		},
 		{
-			name = 'maxlen', label = 'Max length', type = 'number',
+			'u32', name = 'maxlen', label = 'Max length',
 			readonly = true, icon = 'ruler', tab = 'Storage',
 		},
 		{
-			name = 'fixed', label = 'Fixed', type = 'bool',
+			'bool', name = 'fixed', label = 'Fixed',
 			readonly = true, hidden = true, tab = 'Storage',
 		},
 		{
-			name = 'nozero', label = 'No zero', type = 'bool',
+			'bool', name = 'nozero', label = 'No zero',
 			readonly = true, hidden = true, tab = 'Storage',
 		},
 		{
-			name = 'scale', label = 'Scale', type = 'number',
+			'u32', name = 'scale', label = 'Scale',
 			readonly = true, icon = 'decimal', tab = 'Storage',
 		},
 		{
@@ -185,18 +185,18 @@ virtual_rowset('db_indexes', function(rs)
 	rs.label = 'Indexes'
 	rs.category = 'Database explorer'
 	rs.allow = 'dev'
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'name', label = 'Index', readonly = true, not_null = true},
 		{
 			name = 'cols', label = 'Columns', icon = 'table-column',
 			readonly = true,
 		},
 		{
-			name = 'is_unique', label = 'Unique', type = 'bool',
+			'bool', name = 'is_unique', label = 'Unique',
 			readonly = true,
 		},
 		{
-			name = 'row_count', label = 'Rows', type = 'number',
+			'u52', name = 'row_count', label = 'Rows',
 			icon = 'table-row',
 			readonly = true,
 		},
@@ -251,9 +251,8 @@ virtual_rowset('db_rows_raw', function(rs)
 	rs.label = 'Raw rows'
 	rs.category = 'Database explorer'
 	rs.allow = 'dev'
-	rs.manual_init_fields = true
 	rs.params = {table = table_param}
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'key', label = 'Key (hex)', readonly = true,
 			not_null = true},
 		{name = 'value', label = 'Value (hex)', readonly = true,
@@ -273,5 +272,4 @@ virtual_rowset('db_rows_raw', function(rs)
 			end
 		end)
 	end
-	rs:init_fields(false)
 end)

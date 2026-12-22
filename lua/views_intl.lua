@@ -59,7 +59,7 @@ virtual_rowset('S', function(self, ...)
 
 	self.allow = 'admin'
 
-	self.fields = {
+	self.fields = db_types{
 		{name = 'ext'       , readonly = true , },
 		{name = 'id'        , readonly = true , },
 		{name = 'en_text'   , readonly = true , label = 'English source text'},

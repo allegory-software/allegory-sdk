@@ -71,23 +71,23 @@ virtual_rowset('backups', function(rs)
 	rs.allow = 'dev'
 	rs.pk = 'backup_name'
 	rs.parent_col = 'parent'
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'backup_name', label = 'Backup name', readonly = true},
 		{
-			name = 'backup_time', label = 'Backup time', type = 'datetime',
+			'time', name = 'backup_time', label = 'Backup time',
 			precision = 's', readonly = true,
 		},
-		{name = 'mdbx_base_size', label = 'MDBX base file size', type = 'filesize'},
-		{name = 'mdbx_delta_size', label = 'MDBX delta file size', type = 'filesize'},
+		{'filesize', name = 'mdbx_base_size', label = 'MDBX base file size'},
+		{'filesize', name = 'mdbx_delta_size', label = 'MDBX delta file size'},
 		{
-			name = 'db_compressed_size', label = 'DB compressed upload size',
-			type = 'filesize',
+			'filesize', name = 'db_compressed_size',
+			label = 'DB compressed upload size',
 		},
 		{
-			name = 'db_delta_compressed_size', label = 'DB delta compressed upload size',
-			type = 'filesize',
+			'filesize', name = 'db_delta_compressed_size',
+			label = 'DB delta compressed upload size',
 		},
-		{name = 'uploads_size', label = 'DB files size', type = 'filesize'},
+		{'filesize', name = 'uploads_size', label = 'DB files size'},
 		{name = 'uploaded_to', label = 'Uploaded to'},
 		{name = 'parent', label = 'Base backup'},
 		{name = 'app_commit', label = 'App commit', readonly = true},

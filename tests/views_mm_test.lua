@@ -1,8 +1,12 @@
+require'cui_app'
 require'views_mm'
 
 local dir = '/tmp/sdk_views_mm_'..uuid()
 currentthread():ownenv().http_request = {response_headers = {}}
 config{mm_var_dir = dir}
+for _, name in ipairs{'mm_machines', 'mm_deploys', 'mm_vars', 'mm_vars_detail'} do
+	rowset[name]:prepare()
+end
 
 local function expect_error(message, f)
 	local ok, err = catch('http_response', f)

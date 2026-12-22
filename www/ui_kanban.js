@@ -510,4 +510,44 @@ function create_kanban(id) {
 
 ui.kanban = ui.stateful_widget(create_kanban)
 
+//// COLOR TAGS --------------------------------------------------------------
+
+let lookup_vals = [] // the vals of ln.lookup() in build_color_tags()
+
+// field.build() for an id_list field: the name of each id in a box filled
+// with the color in the lookup row's col field.color_col, or with a light
+// border if the row has no color. Without opt, return the names as text.
+ui.build_color_tags = function(v, opt) {
+	if (!opt)
+		return this.to_text(v)
+	let ln = this.lookup_nav
+	let name_field = ln.ready && ui.lookup_name_field(this, ln)
+	let val_field = name_field && ui.lookup_val_field(this, ln)
+	let color_field = val_field && ln.all_fields_map[this.color_col]
+	ui.color('text', 'active')
+	ui.h(opt.fr ?? 0, ui.sp(), opt.align, 'c')
+		for (let i = 0; i < v.length; i++) {
+			let id = v[i]
+			let ln_ri = null
+			if (val_field) {
+				lookup_vals[0] = id
+				ln_ri = ln.lookup(val_field.name, lookup_vals)
+			}
+			let s = ui.lookup_row_name_text(ln, ln_ri, name_field, id)
+			let color = ln_ri != null && color_field
+				? ln.cell_input_val(ln_ri, color_field.fi) : null
+			ui.p(ui.sp(), 0)
+			ui.stack('', 0)
+				if (color != null)
+					ui.bb(':' + color, null, 1, null, null, ui.sp05())
+				else
+					ui.bb(null, null, 1, 'light', null, ui.sp05())
+				ui.repeat_color()
+				ui.text('', s, 0, opt.align, 'c')
+			ui.end_stack()
+		}
+	ui.end_h()
+	return true
+}
+
 }()) // module function

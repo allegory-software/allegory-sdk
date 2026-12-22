@@ -724,10 +724,51 @@ function lookup_val_field(field, ln) {
 	return ln.all_fields_map[col]
 }
 
+ui.lookup_name_field = lookup_name_field
+ui.lookup_val_field  = lookup_val_field
+
 function can_pick_lookup_val(field, ln) {
 	return ln.ready
 		&& lookup_val_field(field, ln)
 		&& lookup_name_field(field, ln)
+}
+
+let lookup_name_vals = [] // the vals of ln.lookup() in lookup_name_text()
+
+// -> the name in row ln_ri of lookup nav ln, or id as text if ln_ri is null
+// or has no name.
+function lookup_row_name_text(ln, ln_ri, name_field, id) {
+	let name_v = ln_ri != null ? ln.cell_input_val(ln_ri, name_field.fi) : null
+	return name_v != null ? name_field.to_text(name_v) : String(id)
+}
+ui.lookup_row_name_text = lookup_row_name_text
+
+// -> the name of id from lookup nav ln, or id as text if it's not in ln.
+// val_field and name_field are falsy when ln can't be picked from.
+function lookup_name_text(ln, val_field, name_field, id) {
+	let ln_ri = null
+	if (name_field) {
+		lookup_name_vals[0] = id
+		ln_ri = ln.lookup(val_field.name, lookup_name_vals)
+	}
+	return lookup_row_name_text(ln, ln_ri, name_field, id)
+}
+
+// -> the name of id v from the lookup nav, or the comma-separated names if v
+// is a list of ids.
+ui.field_types.id_list.to_text = function(v) {
+	let ln = this.lookup_nav
+	let name_field = can_pick_lookup_val(this, ln) && lookup_name_field(this, ln)
+	let val_field = name_field && lookup_val_field(this, ln)
+	if (!isarray(v))
+		return lookup_name_text(ln, val_field, name_field, v)
+	let s = ''
+	for (let id of v) {
+		if (s)
+			s += ', '
+		s += lookup_name_text(ln, val_field, name_field, id)
+	}
+	return s
 }
 
 //// ROWSET NOTIFICATIONS ----------------------------------------------------
@@ -5312,6 +5353,10 @@ ui.nav = function(id, opt) {
 		for (let field of e.all_fields)
 			if (!field.nosave && cell_bit(e.modified_mask, ri, field.fi)) {
 				values[field.name] = e.input_vals[field.fi][ri]
+				// the old value is sent too, so that the server can act on the
+				// difference rather than just writing the new value whole.
+				if (field.send_old)
+					values[field.name + ':old'] = col_val(ri, field.fi)
 				has_vals = true
 			}
 		if (!has_vals)
@@ -6866,6 +6911,24 @@ function free_lookup_input(s) {
 	s.lookup_nav.unref()
 }
 
+// the lookup input of an is_values field: a checklist of the ids of the
+// lookup nav's rows.
+function lookup_values_input(id, s, value, field, fr, align, valign, no_box,
+	readonly, want_open) {
+	let ln = s.lookup_nav
+	if (s.lookup_ids_change_no != ln.rows_change_no) {
+		s.lookup_ids_change_no = ln.rows_change_no // of lookup_ids
+		s.lookup_ids = [] // the ids of the visible rows of ln
+		let val_field = lookup_val_field(field, ln)
+		if (val_field)
+			for (let i = 0; i < ln.visible_n; i++)
+				s.lookup_ids.push(ln.cell_input_val(ln.visible_ris[i], val_field.fi))
+	}
+	readonly = readonly || !can_pick_lookup_val(field, ln)
+	return ui.list_dropdown(id, s.lookup_ids, value, field, fr, align, valign,
+		null, null, no_box, readonly, want_open)
+}
+
 ui.lookup_input = function(id, value, field, fr, align, valign, no_box,
 	readonly, want_open) {
 	let picker_id = id+'.picker'
@@ -6877,6 +6940,9 @@ ui.lookup_input = function(id, value, field, fr, align, valign, no_box,
 		ui.on_free(id, free_lookup_input)
 	}
 	readonly ??= field.readonly
+	if (field.is_values)
+		return lookup_values_input(id, s, value, field, fr, align, valign, no_box,
+			readonly, want_open)
 	s.readonly = readonly
 	s = ui.state(id, lookup_input_update)
 	let ln = s.lookup_nav

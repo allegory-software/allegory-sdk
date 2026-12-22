@@ -47,16 +47,13 @@ Rowset attributes to set (* = server-only):
 		no_remove_col    : 'col'         column representing per-row no-remove flag
 		no_save_col      : 'col'         column representing no-save flag
 	ACTIONS
-		actions          : [{name = 'foo', label = 'Foo', reload = false,
-		                     accept_rows = 0|1|'n',
-		                     allow = fn(rs)|'role',
-		                     fn = fn(rs, pks, params)},...]
-		                                 custom actions, in the grid's Actions menu;
-		                                 accept_rows: number of selected rows the
-		                                 action works on: none, one, or one or more
-		                                 (default 'n')
-		                                 allow: optional additional access rule for
-		                                 the menu and action execution
+		actions          : [action1,...] custom actions, in the grid's Actions menu
+		  .name          : 'foo'         action name
+		  .label         : 'Foo'         menu item label
+		  .reload        : false         reload the rowset after the action runs
+		  .accept_rows   : 'n'           selected rows it works on: 0|1|'n' (one or more)
+		  .allow         : f(rs)|'role'  access role or predicate
+		  .fn            : f(rs, pks, params)   the code to run
 	*	allow           : f|'r1 ...'    allow only if current user has a matching role
 
 Field attributes to set:
@@ -77,6 +74,8 @@ Field attributes to set:
 		null_text        : ''            text for null
 		empty_text       : ''            text for ''
 		text_color       : JS expression using row.COL and value -> color name
+		color_col        : 'col'         the color col in the lookup rowset
+		                                 for tag colors, see ui.build_color_tags()
 		internal         : t             cannot be made visible
 		hidden           : t             not visible by default
 	EDITING
@@ -88,6 +87,7 @@ Field attributes to set:
 		not_null         : t             can't be null
 	COMPUTED
 		compute          : f(rs, vals) -> val   comppute value
+		save             : f(rs, vals)   save the value; makes the field writable
 	TEXT
 		maxlen           : n             max length in bytes
 		sort_collation   : signature     'ai_ci' or 'list\0ITEM1\0ITEM2...'
@@ -129,16 +129,19 @@ Field attributes to set:
 
 Methods to implement:
 
-		prepare()                        prepare rowset (called on every request)
+		do_prepare()                     prepare rowset (called once, on first request,
+		                                 in a 'r' txn, before the fields are inited)
 		load_rows(result, param_vals, load_opt)
 		insert_row(vals)
-		update_row(vals)
+		update_row(vals)                 returns false if the row doesn't exist
 		delete_row(vals)
 		load_row(vals)                   the row by pk without request params
 		load_row_by_pk(vals)             unfiltered for saves
 		load_changed_rows(result, param_vals, since_txn_id)   optional
 		reserve_ids(n) -> {id1,...}    required for a single auto_increment pk
 		db() -> db                     the MDBX db
+		atomic(mode, fn, ...) -> ...   run fn in a 'r' or 'w' txn; a 'w' inside
+		                                 a 'w' is a child txn; defaults to fn(...)
 
 	File fields require load_row() and db().
 
@@ -165,6 +168,7 @@ API
 	decode_params({name->def}) -> {name->val}   the request's params
 	virtual_rowset(name, init, ...)           registers a rowset when named
 	dynamic_rowset(match_name, create_rowset)  calls create_rowset(match, rs_name)
+	prepare_rowsets()                         prepare all rowsets (validates schema)
 	rowset_attrs[rs_name] = attrs             overrides for named MDBX rowsets
 
 ACTIONS
@@ -246,6 +250,25 @@ function register_rowset_texts()
 	end
 end
 
+--prepare every registered rowset, to fail at startup instead of on a first
+--request. run it after sync_schema(): the checking happens while resolving
+--each scan's table schema. preparing one rowset can register the lookup
+--rowsets for its fk cols, so keep going while new names appear.
+function prepare_rowsets()
+	local prepared = {}
+	local found_new = true
+	while found_new do
+		found_new = false
+		for name, rs in sortedpairs(rowset) do
+			if not prepared[name] then
+				prepared[name] = true
+				found_new = true
+				rs:prepare()
+			end
+		end
+	end
+end
+
 function dynamic_rowset(match_name, create_rowset)
 	if isstr(match_name) then
 		local patt = match_name
@@ -274,7 +297,7 @@ end
 local function check_file_field(rs_name, field_name)
 	local rs = checkfound(rowset[checkarg(rs_name)])
 	rs:check_allow()
-	if rs.prepare then rs:prepare() end
+	rs:prepare()
 	local f = checkfound(rs.fields[checkarg(field_name)])
 	checkfound(f.is_file)
 	return rs, f
@@ -304,7 +327,7 @@ action['rowset.file'] = function(rs_name, field_name)
 	local file_name = checkarg(args'file')
 	local pk_vals = json_decode(checkarg(args'pk'))
 	local rs, f = check_file_field(rs_name, field_name)
-	checkfound(cell_has_file(rs, f, pk_vals, file_name))
+	checkfound(rs:atomic('r', cell_has_file, rs, f, pk_vals, file_name))
 	local path = rs.db():file_path(file_name)
 	local ext = path_ext(file_name)
 	if ext and inline_exts[mime_types[ext]] == ext then
@@ -330,7 +353,7 @@ local client_field_attrs = {
 	scale=1, decimals=1,
 	slider_min = 1, slider_max = 1,
 	slider_markers = 1, slider_scale_base = 1, slider_scales = 1,
-	lookup_rowset_name=1, lookup_cols=1,
+	lookup_rowset_name=1, lookup_cols=1, color_col=1,
 	w=1, min_w=1, max_w=1,
 	hour_step=1, minute_step=1, second_step=1, precision=1,
 	timeago=1, duration_format=1,
@@ -427,7 +450,7 @@ end
 
 function virtual_rowset(name, init, ...)
 
-	local rs = {name = name}
+	local rs = {name = assert(name)}
 	setmetatable(rs, rs)
 
 	local update_computed_fields
@@ -436,18 +459,9 @@ function virtual_rowset(name, init, ...)
 	rs.before = before
 	rs.override = override
 
-	function rs.init_fields(rs, resolve_types)
+	local function init_fields()
 
 		assertf(rs.fields[1], 'rowset %s: no fields', rs.name)
-
-		if resolve_types ~= false then --assume fields are not resolved
-			local schema = config'db_schema'
-			if schema then
-				for i,f in ipairs(rs.fields) do
-					schema:resolve_type(f)
-				end
-			end
-		end
 
 		rs.file_fields = nil --{field1, ...} | nil: fields with stored files
 		for i,f in ipairs(rs.fields) do
@@ -527,7 +541,7 @@ function virtual_rowset(name, init, ...)
 			if f.compute then
 				computed_fields = computed_fields or {}
 				add(computed_fields, f)
-				f.readonly = true
+				if not f.save then f.readonly = true end
 			end
 			if f.default_expr or f.default_fn or f.auto_increment then
 				f.has_server_default = true
@@ -597,6 +611,17 @@ function virtual_rowset(name, init, ...)
 
 	end
 
+	local is_prepared --prepare() ran to the end
+	local function prepare()
+		if rs.do_prepare then rs:do_prepare() end
+		init_fields()
+		is_prepared = true
+	end
+	function rs:prepare()
+		if is_prepared then return end
+		rs:atomic('r', prepare)
+	end
+
 	local function update_client_fields()
 		local translate = rs.name ~= nil
 		for i, f in ipairs(rs.fields) do
@@ -605,6 +630,20 @@ function virtual_rowset(name, init, ...)
 	end
 
 	rs.compute_row_vals = noop
+
+	function rs:atomic(mode, fn, ...)
+		return fn(...)
+	end
+
+	--apply_changes() calls this after insert_row() and update_row(), in the
+	--row's txn, to save the computed fields that have a value in vals.
+	function rs:save_computed_fields(vals)
+		for _, f in ipairs(rs.fields) do
+			if f.save and vals[f.name] ~= nil then
+				f.save(rs, vals)
+			end
+		end
+	end
 
 	local repl = repl
 
@@ -654,6 +693,9 @@ function virtual_rowset(name, init, ...)
 			end
 			if res.col_vals then
 				local col_vals = res.col_vals
+				--load_rows() returns no values for the computed fields of a scan
+				--rowset, which are the last fields, so empty cols are added for them.
+				for fi = #col_vals + 1, #rs.fields do col_vals[fi] = {} end
 				local row = {} -- the one row that all the rows go through
 				for ri = 1, #col_vals[1] do
 					for fi = 1, #col_vals do row[fi] = col_vals[fi][ri] end
@@ -884,7 +926,7 @@ function virtual_rowset(name, init, ...)
 					elseif istab(src_cell) then
 						local src_rs, src_f = check_file_field(src_cell.rowset, src_cell.field)
 						local src_db = src_rs.db()
-						v.file = src_db:atomic('r', function()
+						v.file = src_rs:atomic('r', function()
 							if cell_has_file(src_rs, src_f, src_cell.pk, file_name) then
 								return src_db:copy_file(file_name, rs.db())
 							end
@@ -903,6 +945,16 @@ function virtual_rowset(name, init, ...)
 		return file_errors
 	end
 
+	local function insert_row(self, vals)
+		rs.insert_row(self, vals)
+		rs:save_computed_fields(vals)
+	end
+
+	local function update_row(self, vals)
+		if rs.update_row(self, vals) == false then return end
+		rs:save_computed_fields(vals)
+	end
+
 	function rs:apply_changes(changes, param_vals, file_errors)
 
 		update_client_fields()
@@ -919,7 +971,8 @@ function virtual_rowset(name, init, ...)
 			elseif row.type == 'new' then
 				local can, err, field_errors = rs:can_add_row(row.values)
 				if can ~= false then
-					local ok, err = catch(row_errtypes, rs.insert_row, self, row.values)
+					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
+						insert_row, self, row.values)
 					if ok then
 						reload_row('insert', rt, row.values)
 					else
@@ -936,7 +989,8 @@ function virtual_rowset(name, init, ...)
 						'row is read-only')
 				end
 				if can ~= false then
-					local ok, err = catch(row_errtypes, rs.update_row, self, row.values)
+					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
+						update_row, self, row.values)
 					if ok then
 						--copy :foo:old to :foo so we can select the row back.
 						for k,v in pairs(row.values) do
@@ -960,7 +1014,8 @@ function virtual_rowset(name, init, ...)
 						'row cannot be deleted')
 				end
 				if can ~= false then
-					local ok, err = catch(row_errtypes, rs.delete_row, self, row.values)
+					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
+						rs.delete_row, self, row.values)
 					if ok then
 						reload_row('delete', rt, row.values)
 					else
@@ -1041,7 +1096,7 @@ function virtual_rowset(name, init, ...)
 		end
 		local method = post.exec or 'load'
 		local method = checkfound(rs['exec_'..method], 'command not found')
-		if rs.prepare then rs:prepare() end --prepare() sets rs.params
+		rs:prepare() --prepare() sets rs.params
 		local param_vals = decode_params(rs.params or empty) -- {name -> val}
 		local res = method(rs, param_vals, post, out_format)
 
@@ -1055,11 +1110,11 @@ function virtual_rowset(name, init, ...)
 	end
 
 	function rs:exec_load(params, post, out_format)
-		return rs:load(params, {recursive = post.recursive ~= false,
-			rows = out_format == 'xlsx'})
+		return rs:atomic('r', rs.load, rs, params,
+			{recursive = post.recursive ~= false, rows = out_format == 'xlsx'})
 	end
 
-	function rs:exec_load_changed_rows(params, post)
+	local function exec_load_changed_rows(params, post)
 		local res = {}
 		if not rs.load_changed_rows then
 			res.reload = true
@@ -1080,10 +1135,14 @@ function virtual_rowset(name, init, ...)
 		end
 		return res
 	end
+	function rs:exec_load_changed_rows(params, post)
+		return rs:atomic('r', exec_load_changed_rows, params, post)
+	end
 
 	function rs:exec_save(params, post)
 		local file_errors = rs.file_fields and prepare_file_values(post.changes)
-		local res = rs:apply_changes(post.changes, params, file_errors)
+		local res = rs:atomic('w', rs.apply_changes, rs,
+			post.changes, params, file_errors)
 		if rs.file_fields then rs.db():collect_freed_files() end
 		return res
 	end
@@ -1094,7 +1153,7 @@ function virtual_rowset(name, init, ...)
 		checkfound(rs.reserve_ids, 'command not found')
 		local n = checkarg(tonumber(post.n))
 		checkarg(n >= 1 and n <= 1000 and n == floor(n))
-		return {ids = rs:reserve_ids(n)}
+		return {ids = rs:atomic('w', rs.reserve_ids, rs, n)}
 	end
 
 	function rs:exec_action(params, post)
@@ -1115,10 +1174,6 @@ function virtual_rowset(name, init, ...)
 	end
 
 	init(rs, ...)
-	assertf(rs.name == name, 'rowset name must be declared in the constructor')
-	if not rs.manual_init_fields then
-		rs:init_fields()
-	end
 
 	rs.__call = rs.respond
 	if name then rowset[name] = rs end

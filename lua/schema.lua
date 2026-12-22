@@ -103,8 +103,9 @@ SCHEMA WORDS AND METHODS
 	- add_trigger and add_proc merge the extra `...` tables into the
 	  trigger or proc.
 	- sc:check_refs() errors if an fk references a table never defined.
-	- sc:resolve_type(t) resolves {flag, ..., attr = val} into attrs in
-	  place and drops the flags (used for virtual rowset fields).
+	- sc:resolve_type(t) -> field resolves {type|flag, ..., attr = val} into
+	  a new field: t's own attrs override the attrs of its types and flags
+	  (used for virtual rowset fields).
 	- sc:format_ix_name(tbl, cols, unique) and sc:format_fk_name(tbl, cols)
 	  build the index and fk names from the formats below.
 	- schema.package: {module name -> src}, used by sc:import().
@@ -209,6 +210,8 @@ schema.fk_name_format = 'fk_%s__%s'
 schema.ck_name_format = 'ck_%s__%s'
 schema.ix_name_format = '%s_%s__%s'
 
+local resolve_def --fw. decl.
+
 local function resolve_type(self, fld, t, i, n, fld_ct, allow_types, allow_flags, allow_unknown)
 	for i = i, n do
 		local k = t[i]
@@ -222,15 +225,21 @@ local function resolve_type(self, fld, t, i, n, fld_ct, allow_types, allow_flags
 		assertf(v ~= nil, 'unknown flag or type name `%s`', k)
 		v = call(v, self, fld_ct, fld)
 		if v then
-			resolve_type(self, fld, v, 1, #v, fld_ct, true, true) --recurse
-			for k,v in pairs(v) do --copy named attrs
-				if isstr(k) then
-					fld[k] = v
-				end
-			end
+			resolve_def(self, fld, v, fld_ct)
 		end
 	end
 	return n + 1
+end
+
+--resolve a type, flag or field def {type|flag, ..., attr = val} into fld:
+--its own attrs override the attrs of its types and flags.
+function resolve_def(self, fld, t, fld_ct)
+	resolve_type(self, fld, t, 1, #t, fld_ct, true, true) --recurse
+	for k,v in pairs(t) do --copy named attrs
+		if isstr(k) then
+			fld[k] = v
+		end
+	end
 end
 
 local function update_type(self, fld)
@@ -1204,10 +1213,11 @@ end
 
 --resolve_type() for virtual rowset fields -----------------------------------
 
-function schema:resolve_type(t) --{attr = val, flag1, ...}
-	resolve_type(self, t, t, 1, #t, empty, true, true)
-	update_type(self, t)
-	for i=#t,1,-1 do t[i] = nil end --remove flags
+function schema:resolve_type(t) --{attr = val, flag1, ...} -> field
+	local fld = {}
+	resolve_def(self, fld, t, empty)
+	update_type(self, fld)
+	return fld
 end
 
 return schema

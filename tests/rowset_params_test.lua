@@ -8,7 +8,7 @@ end})
 --a rowset with a plain param p and a col param c that counts its loads.
 local function params_rowset()
 	local load_n = 0 -- number of load_rows() calls
-	local rs = virtual_rowset(nil, function(rs)
+	local rs = virtual_rowset('params_test', function(rs)
 		rs.fields = {{name = 'id', type = 'number'}}
 		rs.pk = 'id'
 		rs.params = {
@@ -20,6 +20,7 @@ local function params_rowset()
 			res.rows = {{1}}
 		end
 	end)
+	rs:prepare()
 	return rs, function() return load_n end
 end
 

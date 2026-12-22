@@ -19,6 +19,17 @@ end
 local current_db -- db returned by db(), set by with_db()
 function db() return current_db end
 
+--the rowset methods in the txns that the rowset's requests open.
+local function load_in_txn(rs, ...)
+	return rs:atomic('r', rs.load, rs, ...)
+end
+local function load_row_in_txn(rs, ...)
+	return rs:atomic('r', rs.load_row, rs, ...)
+end
+local function apply_changes_in_txn(rs, ...)
+	return rs:atomic('w', rs.apply_changes, rs, ...)
+end
+
 --run f(db, file) against a fresh isolated db with table t and its changes
 --file open. db() returns that db while f runs.
 local function with_db(name, f, schema)
@@ -137,7 +148,7 @@ function test.prepare_table_rowsets()
 		assert(rs.can_change_rows == false)
 		assert(child_rs.name == 'table_child' and child_rs.fields.t_id)
 		assert(child_rs.fields.t_id.lookup_rowset_name == 'lookup_t')
-		local child_params = child_rs:load{}.params
+		local child_params = load_in_txn(child_rs, {}).params
 		local param = child_params.t_id
 		assert(param.for_cols == 't_id' and param.lookup_cols == 'id')
 		assert(param.lookup_rowset_name == 'table_t')
@@ -149,7 +160,7 @@ function test.prepare_table_rowsets()
 		assert(pair_param.lookup_rowset_name == 'table_pair')
 		assert(pair_param.client_filter == true)
 		assert(pair_param.auto_bind == false)
-		local terminal_params = rowset.table_terminal:load{}.params
+		local terminal_params = load_in_txn(rowset.table_terminal, {}).params
 		assert(terminal_params.t_id.auto_bind == true)
 		assert(terminal_params.name.auto_bind == false)
 		local parent_ids = {} -- {tree row id -> parent id}
@@ -226,7 +237,7 @@ function test.scan_param_settings()
 		})
 		local rs = rowset.unit_details
 		rs:prepare()
-		local res = rs:load({unit = 1}, {rows = true})
+		local res = load_in_txn(rs, {unit = 1}, {rows = true})
 		local param = res.params.unit
 		assert(param.for_cols == 'unit')
 		assert(param.lookup_rowset_name == 'table_unit')
@@ -272,13 +283,13 @@ function test.changed_rows_with_params()
 		local rs = rowset.children
 		rs:prepare()
 		local params = {t_id = 1}
-		local res = rs:load(params)
+		local res = load_in_txn(rs, params)
 		assert(res.can_load_changed_rows)
 		local txn_id = res.txn_id
 
 		local function fetch()
 			res = {}
-			rs:load_changed_rows(res, params, txn_id)
+			tdb:atomic('r', rs.load_changed_rows, rs, res, params, txn_id)
 			assert(not res.reload)
 			txn_id = res.txn_id
 			local ids = {} -- {id -> true}
@@ -318,7 +329,7 @@ function test.changed_rows_with_params()
 
 		--without the param the load loads no rows and returns no txn_id;
 		--the fetch that follows a push answers no changes and keeps it.
-		local res0 = rs:load({})
+		local res0 = load_in_txn(rs, {})
 		assert(#res0.rows == 0 and res0.txn_id == nil)
 		tdb:atomic('w', tdb.insert, tdb, 'child', '{}',
 			{id = 5, t_id = 1, name = 'e'})
@@ -374,7 +385,7 @@ function test.join_changed_rows()
 		rowset.pairs:prepare()
 		rowset.staffed:prepare()
 		local args = {team = 1}
-		local since = {since_txn_id = rs:load(args).txn_id}
+		local since = {since_txn_id = load_in_txn(rs, args).txn_id}
 		tdb:atomic('w', function()
 			tdb:insert('player', '{}', {id = 3, team_id = 1, name = 'b'})
 			tdb:update('player', '{}', {id = 2, team_id = 2})
@@ -424,7 +435,8 @@ function test.join_save()
 		rs:prepare()
 		assert(rs.fields.boss.readonly and rs.fields.manager.readonly)
 		local function save(op, vals)
-			local res = rs:apply_changes({rows = {{type = op, values = vals}}}, {})
+			local res = apply_changes_in_txn(rs,
+				{rows = {{type = op, values = vals}}}, {})
 			return res.rows[1]
 		end
 		--the pk is selected twice: the row is found by person_id, not copy_id.
@@ -483,9 +495,9 @@ function test.join_row_options()
 		})
 		local rs = rowset.lines
 		rs:prepare()
-		local rows = rs:load({}, {rows = true}).rows
+		local rows = load_in_txn(rs, {}, {rows = true}).rows
 		assert(rows[1][5] == 1 and rows[2][5] == 0)
-		local res = rs:apply_changes({rows = {
+		local res = apply_changes_in_txn(rs, {rows = {
 			{type = 'update', values = {
 				['id:old'] = 1, name = 'x', invoice_id = 2, locked = false, closed = false,
 			}},
@@ -543,13 +555,13 @@ function test.filtered_rowset_rows_by_pk()
 		})
 		local rs = rowset.docs
 		rs:prepare()
-		assert(rs:load_row{['id:old'] = 1}[3] == 'a')
-		assert(rs:load_row{['id:old'] = 2} == nil)
-		local res = rs:load({})
+		assert(load_row_in_txn(rs, {['id:old'] = 1})[3] == 'a')
+		assert(load_row_in_txn(rs, {['id:old'] = 2}) == nil)
+		local res = load_in_txn(rs, {})
 		assert(#res.col_vals[1] == 2 and res.can_load_changed_rows)
 		local doc_rs = rowset.doc
 		doc_rs:prepare()
-		local doc_res = doc_rs:load({id = 1})
+		local doc_res = load_in_txn(doc_rs, {id = 1})
 		assert(#doc_res.col_vals[1] == 1 and doc_res.can_load_changed_rows)
 
 		tdb:atomic('w', function()
@@ -559,7 +571,7 @@ function test.filtered_rowset_rows_by_pk()
 		end)
 		local function fetch(rs, params, txn_id)
 			local res = {}
-			rs:load_changed_rows(res, params, txn_id)
+			tdb:atomic('r', rs.load_changed_rows, rs, res, params, txn_id)
 			assert(not res.reload)
 			local names = {} -- {id -> name}
 			for _, row in ipairs(res.rows) do names[row[1]] = row[3] end
@@ -604,7 +616,7 @@ function test.table_rowset_server_param()
 		end)
 		local rs = rowset.table_part
 		rs:prepare()
-		local params = rs:load{}.params
+		local params = load_in_txn(rs, {}).params
 		assert(params.t_id.client_filter == false)
 		assert(params.other_t_id.client_filter == true)
 
@@ -614,12 +626,12 @@ function test.table_rowset_server_param()
 			sort(t)
 			return cat(t, ',')
 		end
-		local res = rs:load({t_id = {1}}, {rows = true})
+		local res = load_in_txn(rs, {t_id = {1}}, {rows = true})
 		assert(ids(res.rows) == '1')
 		assert(res.can_load_changed_rows)
 		local txn_id = res.txn_id
-		assert(ids(rs:load({}, {rows = true}).rows) == '1,2')
-		assert(ids(rs:load({t_id = {1, 2}}, {rows = true}).rows) == '1,2')
+		assert(ids(load_in_txn(rs, {}, {rows = true}).rows) == '1,2')
+		assert(ids(load_in_txn(rs, {t_id = {1, 2}}, {rows = true}).rows) == '1,2')
 
 		--insert under the other master: removed; moved in: row.
 		tdb:atomic('w', function()
@@ -627,7 +639,7 @@ function test.table_rowset_server_param()
 			tdb:update('part', '{}', {id = 2, t_id = 1})
 		end)
 		res = {}
-		rs:load_changed_rows(res, {t_id = {1}}, txn_id)
+		tdb:atomic('r', rs.load_changed_rows, rs, res, {t_id = {1}}, txn_id)
 		assert(not res.reload)
 		assert(ids(res.rows) == '2')
 		assert(#res.removed_pks == 1 and res.removed_pks[1][1] == 3)
@@ -663,7 +675,7 @@ function test.table_flags_internal_info()
 		local rs = rowset.table_grp
 		assert(rs.internal and rs.info == 'Groups text')
 		assert(rs.fields.secret.internal and not rs.fields.grp.internal)
-		assert(rs:load{}.info == 'Groups text')
+		assert(load_in_txn(rs, {}).info == 'Groups text')
 		assert(not rowset.table_person.internal)
 		assert(rowset.table_grp_person.internal)
 		assert(rowset.table_grp_person.label == 'Grp Person')

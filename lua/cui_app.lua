@@ -63,6 +63,15 @@ require'mdbx_schema'
 db_schema = mdbx_schema() -- application paper schema
 db_schema:import'schema_mdbx'
 
+--resolves in place the field defs {{paper_type, ..., attr = val}, ...} of a
+--virtual rowset into fields, and returns the list.
+function db_types(fields)
+	for i, def in ipairs(fields) do
+		fields[i] = db_schema:resolve_type(def)
+	end
+	return fields
+end
+
 require'webb_auth_mdbx'
 
 db_schema:import(function()

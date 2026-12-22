@@ -18,6 +18,14 @@ end
 local current_db -- db returned by db(), set by with_db()
 function db() return current_db end
 
+--the rowset methods in the txns that the rowset's requests open.
+local function load_in_txn(rs, ...)
+	return rs:atomic('r', rs.load, rs, ...)
+end
+local function apply_changes_in_txn(rs, ...)
+	return rs:atomic('w', rs.apply_changes, rs, ...)
+end
+
 local function members_schema()
 	local schema = mdbx_schema()
 	schema:import(function()
@@ -88,7 +96,7 @@ local function col(rs, row, name)
 end
 
 local function save(rs, values, param_vals)
-	local res = rs:apply_changes({rows = {{type = 'update', values = values}}},
+	local res = apply_changes_in_txn(rs, {rows = {{type = 'update', values = values}}},
 		param_vals or {})
 	local rt = res.rows[1]
 	assert(not rt.error and not rt.field_errors, rt.error)
@@ -110,7 +118,7 @@ function test.fields()
 		assert(not f.person_person and not f.grp_grp)
 		assert(rs.can_add_rows == false and rs.can_remove_rows == false)
 		assert(rs.can_change_rows ~= false)
-		local params = rs:load{}.params
+		local params = load_in_txn(rs, {}).params
 		assert(params.grp.for_cols == 'grp')
 		assert(params.grp.lookup_rowset_name == 'table_grp')
 		assert(params.person.for_cols == 'person')
@@ -119,7 +127,7 @@ end
 
 function test.load_cartesian()
 	with_db('load_cartesian', function(tdb, rs)
-		local rows = rows_by_key(rs, rs:load{grp = {1, 2}}.rows)
+		local rows = rows_by_key(rs, load_in_txn(rs, {grp = {1, 2}}).rows)
 		assert(count(rows) == 6)
 		assert(col(rs, rows['1 1'], '$member') == true)
 		assert(col(rs, rows['1 1'], 'role') == 'admin')
@@ -134,16 +142,16 @@ end
 
 function test.load_params()
 	with_db('load_params', function(tdb, rs)
-		local rows = rows_by_key(rs, rs:load{grp = {1}}.rows)
+		local rows = rows_by_key(rs, load_in_txn(rs, {grp = {1}}).rows)
 		assert(count(rows) == 3)
 		assert(rows['1 1'] and rows['1 2'] and rows['1 3'])
-		rows = rows_by_key(rs, rs:load{grp = {1, 2}, person = {3}}.rows)
+		rows = rows_by_key(rs, load_in_txn(rs, {grp = {1, 2}, person = {3}}).rows)
 		assert(count(rows) == 2)
 		assert(col(rs, rows['1 3'], '$member') == false)
 		assert(col(rs, rows['2 3'], '$member') == true)
-		assert(#rs:load{grp = {}}.rows == 0)
+		assert(#load_in_txn(rs, {grp = {}}).rows == 0)
 		--the scan for {grp} is reused with other values.
-		rows = rows_by_key(rs, rs:load{grp = {2}}.rows)
+		rows = rows_by_key(rs, load_in_txn(rs, {grp = {2}}).rows)
 		assert(count(rows) == 3 and rows['2 1'])
 	end)
 end
@@ -193,7 +201,7 @@ local function save_denied(rs, vals)
 	local req0 = env.http_request
 	env.http_request = {response_headers = {}}
 	local changes = {rows = {{type = 'update', values = vals}}}
-	local ok, err = pcall(rs.apply_changes, rs, changes, {})
+	local ok, err = pcall(apply_changes_in_txn, rs, changes, {})
 	env.http_request = req0
 	assert(not ok and err.type == 'http_response' and err.status == 403, err)
 end
@@ -213,13 +221,13 @@ end
 function test.changed_rows()
 	with_db('changed_rows', function(tdb, rs)
 		local params = {grp = {1}}
-		local txn_id = rs:load(params).txn_id
+		local txn_id = load_in_txn(rs, params).txn_id
 
 		--link insert in another group: not requested.
 		tdb:atomic('w', tdb.insert, tdb, 'grp_person', '{}',
 			{grp = 2, person = 2})
 		local res = {}
-		rs:load_changed_rows(res, params, txn_id)
+		tdb:atomic('r', rs.load_changed_rows, rs, res, params, txn_id)
 		assert(not res.reload and #res.rows == 0)
 
 		--link insert in the requested group.
@@ -227,7 +235,7 @@ function test.changed_rows()
 		tdb:atomic('w', tdb.insert, tdb, 'grp_person', '{}',
 			{grp = 1, person = 3})
 		res = {}
-		rs:load_changed_rows(res, params, txn_id)
+		tdb:atomic('r', rs.load_changed_rows, rs, res, params, txn_id)
 		assert(#res.rows == 1)
 		assert(res.rows[1][2] == 1 and res.rows[1][3] == 3)
 		assert(col(rs, res.rows[1], '$member') == true)
@@ -236,7 +244,7 @@ function test.changed_rows()
 		txn_id = res.txn_id
 		tdb:atomic('w', tdb.del, tdb, 'grp_person', 1, 3)
 		res = {}
-		rs:load_changed_rows(res, params, txn_id)
+		tdb:atomic('r', rs.load_changed_rows, rs, res, params, txn_id)
 		assert(#res.rows == 1 and col(rs, res.rows[1], '$member') == false)
 
 		--lookup update: the person's row in each requested group.
@@ -244,7 +252,7 @@ function test.changed_rows()
 		tdb:atomic('w', tdb.update, tdb, 'person', '{}',
 			{person = 2, name = 'p2b'})
 		res = {}
-		rs:load_changed_rows(res, {}, txn_id)
+		tdb:atomic('r', rs.load_changed_rows, rs, res, {}, txn_id)
 		local rows = rows_by_key(rs, res.rows)
 		assert(count(rows) == 2)
 		assert(col(rs, rows['1 2'], 'person_name') == 'p2b')
@@ -255,14 +263,14 @@ function test.changed_rows()
 		tdb:atomic('w', tdb.insert, tdb, 'person', '{}',
 			{person = 4, name = 'p4'})
 		res = {}
-		rs:load_changed_rows(res, params, txn_id)
+		tdb:atomic('r', rs.load_changed_rows, rs, res, params, txn_id)
 		assert(#res.rows == 1 and res.rows[1][3] == 4)
 
 		--lookup delete: full reload.
 		txn_id = res.txn_id
 		tdb:atomic('w', tdb.del, tdb, 'person', 4)
 		res = {}
-		rs:load_changed_rows(res, params, txn_id)
+		tdb:atomic('r', rs.load_changed_rows, rs, res, params, txn_id)
 		assert(res.reload)
 	end)
 end

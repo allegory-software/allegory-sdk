@@ -9,16 +9,16 @@ virtual_rowset('os_processes', function(rs)
 	rs.label = 'Processes'
 	rs.category = 'OS explorer'
 	rs.allow = 'dev'
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'name', label = 'Process'},
 		{
-			name = 'pid', label = 'PID', type = 'number',
+			'u32', name = 'pid', label = 'PID',
 			not_null = true, readonly = true,
 		},
-		{name = 'ppid', label = 'Parent PID', type = 'number'},
+		{'u32', name = 'ppid', label = 'Parent PID'},
 		{name = 'state', label = 'State'},
-		{name = 'rss', label = 'Memory', type = 'filesize'},
-		{name = 'cpu_time', label = 'CPU time', type = 'duration'},
+		{'filesize', name = 'rss', label = 'Memory'},
+		{'duration', name = 'cpu_time', label = 'CPU time'},
 	}
 	rs.pk = 'pid'
 	rs.id_col = 'pid'
@@ -136,7 +136,7 @@ virtual_rowset('os_files', function(rs)
 	rs.label = 'Files'
 	rs.category = 'OS explorer'
 	rs.allow = 'dev'
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'name', label = 'Name', type = 'os_file_name'},
 		{
 			name = 'path', label = 'Path', not_null = true,
@@ -144,10 +144,10 @@ virtual_rowset('os_files', function(rs)
 		},
 		{name = 'parent_path', label = 'Parent path'},
 		{name = 'type', label = 'Type'},
-		{name = 'size', label = 'Size', type = 'filesize'},
-		{name = 'percent', label = 'Percent', type = 'percent'},
-		{name = 'mtime', label = 'Modified', type = 'datetime'},
-		{name = 'has_children', type = 'bool', internal = true},
+		{'filesize', name = 'size', label = 'Size'},
+		{'percent', name = 'percent', label = 'Percent'},
+		{'time', name = 'mtime', label = 'Modified'},
+		{'bool', name = 'has_children', internal = true},
 	}
 	rs.pk = 'path'
 	rs.domains = {path = 'local_path'}
@@ -214,7 +214,7 @@ virtual_rowset('os_file', function(rs)
 	rs.label = 'File'
 	rs.category = 'OS explorer'
 	rs.allow = 'dev'
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'path', not_null = true, readonly = true},
 		{name = 'contents', label = 'Contents', maxlen = max_file_size},
 	}
@@ -270,10 +270,10 @@ virtual_rowset('os_ports', function(rs)
 	rs.label = 'Ports'
 	rs.category = 'OS explorer'
 	rs.allow = 'dev'
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'protocol', label = 'Protocol', not_null = true},
 		{name = 'address', label = 'Address'},
-		{name = 'port', label = 'Port', type = 'number'},
+		{'u32', name = 'port', label = 'Port'},
 		{name = 'inode', label = 'Socket inode', not_null = true,
 			hidden = true},
 	}

@@ -184,6 +184,9 @@ PAPER-SCHEMA HELPERS (schema_mdbx.lua)
 	virtual                                        leading table marker
 	members                                        leading table marker: link
 	                                               table rowset is members_rowset
+	members_of      (fk_col, field_name)           leading link table flag: adds
+	                                               an id_list field to the table
+	                                               rowset of fk_col's ref table
 TRIGGERS
 
 	table_schema.triggers = {
@@ -2174,6 +2177,14 @@ function Db:table_schema(tab)
 		return self.live_schema[name] or nil
 	end
 	return load_live_schema(self, name)
+end
+
+--a field named `name` (default `col`) copied from the finished column col of
+--table tab.
+function Db:field_from(tab, col, name)
+	local f = update({}, self:table_schema(tab).fields[col])
+	f.name = name or col
+	return f
 end
 
 local function try_open(self, tab)

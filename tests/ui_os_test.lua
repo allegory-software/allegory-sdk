@@ -1,6 +1,8 @@
+require'cui_app'
 require'views_os'
 
 local rs = rowset.os_file
+rs:prepare()
 local dir = '/tmp/sdk_file_editor_'..uuid()
 mkdir(dir)
 currentthread():ownenv().http_request = {response_headers = {}}

@@ -179,7 +179,6 @@ local function table_rowset(name, tbl, name_col, label, var_names,
 		rs.label = label
 		rs.category = 'Many Machines'
 		rs.allow = 'dev'
-		rs.manual_init_fields = true
 		rs.pk = 'dir'
 		rs.name_col = name_col
 		rs.domains = {dir = 'mm_var_dir'}
@@ -198,6 +197,7 @@ local function table_rowset(name, tbl, name_col, label, var_names,
 		for _, var in ipairs(var_names) do
 			add(rs.fields, {name = var, type = var_type(var)})
 		end
+		db_types(rs.fields)
 
 		local function table_row(var_dir, dir, dirs_by_inode)
 			local path = indir(var_dir, dir)
@@ -251,8 +251,6 @@ local function table_rowset(name, tbl, name_col, label, var_names,
 				end
 			end
 		end
-
-		rs:init_fields(false)
 	end)
 end
 
@@ -269,8 +267,7 @@ virtual_rowset('mm_vars', function(rs)
 	rs.label = 'Vars'
 	rs.category = 'Many Machines'
 	rs.allow = 'dev'
-	rs.manual_init_fields = true
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'dir', hidden = true, readonly = true, not_null = true},
 		{name = 'name', readonly = true},
 		{name = 'info', readonly = true},
@@ -286,7 +283,6 @@ virtual_rowset('mm_vars', function(rs)
 			add(res.rows, {dir, dir:match'[^/]+$', read_info(path)})
 		end
 	end
-	rs:init_fields(false)
 end)
 
 --vars detail ----------------------------------------------------------------
@@ -297,8 +293,7 @@ virtual_rowset('mm_vars_detail', function(rs)
 	rs.label = 'Vars detail'
 	rs.category = 'Many Machines'
 	rs.allow = 'dev'
-	rs.manual_init_fields = true
-	rs.fields = {
+	rs.fields = db_types{
 		{name = 'dir', hidden = true, not_null = true},
 		{name = 'var', not_null = true},
 		{name = 'value', not_null = true},
@@ -306,7 +301,7 @@ virtual_rowset('mm_vars_detail', function(rs)
 			name = 'source', readonly = true,
 			lookup_rowset_name = 'mm_vars', lookup_cols = 'dir',
 		},
-		{name = 'secret', type = 'bool'},
+		{'bool', name = 'secret'},
 		{name = 'path', hidden = true, readonly = true},
 	}
 	rs.pk = 'dir var'
@@ -369,6 +364,4 @@ virtual_rowset('mm_vars_detail', function(rs)
 		local file = checkfound(dir_vars(path, vars_dirs_by_inode(var_dir))[var])
 		write_value(file.path, vals.value)
 	end
-
-	rs:init_fields(false)
 end)

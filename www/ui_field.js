@@ -449,7 +449,7 @@ ui.add_validation_rule({
 
 ui.add_validation_rule({
 	name     : 'values_known',
-	applies  : (e) => e.is_values,
+	applies  : (e) => e.is_values && e.known_values,
 	validate : (e, v) => {
 		if (isarray(v)) {
 			for (let item of v)
@@ -1234,6 +1234,19 @@ enm.build_icons = enum_list.build_icons = function(v, opt) {
 		opt.full_width ? null : 0, opt.fg)
 	return true
 }
+
+//// ID LIST -----------------------------------------------------------------
+
+// a list of ids from the lookup rowset, or null. to_text() is in ui_nav.js.
+// on save, the old list is sent under 'name:old' too, so that only the ids
+// that the user added and removed are written on the server.
+let id_list = {
+	is_values: true,
+	send_old: true,
+	has_item: checklist_filter_input.has_item,
+	toggle_item: checklist_filter_input.toggle_item,
+}
+field_types.id_list = id_list
 
 //// TAGS --------------------------------------------------------------------
 

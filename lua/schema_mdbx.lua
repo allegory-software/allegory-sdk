@@ -174,6 +174,15 @@ return function()
 	--membership association via a checkbox column instead of a dropdown.
 	function members(self, tbl) tbl.members = true end
 
+	--table-level flag on a link table: adds the field field_name to the table
+	--rowset of the table referenced by fk_col, with the ids of the rows linked
+	--to each row.
+	function members_of(fk_col, field_name)
+		return function(self, tbl)
+			tbl.members_of = {fk_col = fk_col, field_name = field_name}
+		end
+	end
+
 	--table-level and field-level marker: table/field is client-accessible but
 	--not published for direct access (it is used internally by some feature).
 	function internal(self, tbl, fld) (fld or tbl).internal = true end

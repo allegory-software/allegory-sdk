@@ -5,7 +5,6 @@
 
 API
 	scan_rowset       (name, opt) -> rs  rowset over a table scan
-	prepare_rowsets   ()              prepare all rowsets (validates schema)
 	watch_row_changes (db)            push changed rowsets to events clients
 	changed_rowsets_since(db, txn_id) -> {rowset_name->true}, txn_id
 
@@ -23,6 +22,13 @@ SCAN ROWSET OPTIONS
 	on_rows_changed            optional; see LOADING CHANGED ROWS
 
 	plus every rowset.lua property: cols, hide_cols, ro_cols, rw_cols, etc.
+	computed_fields fn(db) -> {field,...}
+	                           optional; fields with compute() that are not scan
+	                           outputs, added after the output cols; called in
+	                           a txn.
+	A computed field that reads another table sets `source_table` to that
+	table and `source_row_key(raw_pk) -> table, raw_pk`, which returns the
+	rowset row to report as changed when a row of that table changes.
 
 	Fields come from the scan's output cols. An output col that comes from a
 	table col gets its type, label, enum values, bounds and defaults from the
@@ -112,20 +118,24 @@ local function old_or_val(vals, name)
 end
 
 --so the client shows and picks a name instead of a raw fk value.
+local function set_fk_lookup_attrs(db, f, fk)
+	local lrs_name = 'lookup_'..fk.ref_table
+	local lrs = rowset[lrs_name]
+	f.lookup_rowset_name = lrs_name
+	f.lookup_cols = fk.ref_cols[1]
+	local ref_schema = db:table_schema(fk.ref_table)
+	local name_field = ref_schema.fields[lrs.name_col]
+	f.icon = ref_schema.icon or name_field and name_field.icon
+		or f.icon
+	f.w = name_field and name_field.w or f.w
+end
+
 local function set_lookup_attrs(db, fields)
 	for _, f in ipairs(fields) do
 		if f.table then
 			local fk = fks_by_col(db:table_schema(f.table))[f.col]
 			if fk then
-				local lrs_name = 'lookup_'..fk.ref_table
-				local lrs = rowset[lrs_name]
-				f.lookup_rowset_name = lrs_name
-				f.lookup_cols = fk.ref_cols[1]
-				local ref_schema = db:table_schema(fk.ref_table)
-				local name_field = ref_schema.fields[lrs.name_col]
-				f.icon = ref_schema.icon or name_field and name_field.icon
-					or f.icon
-				f.w = name_field and name_field.w or f.w
+				set_fk_lookup_attrs(db, f, fk)
 			end
 		end
 	end
@@ -171,9 +181,16 @@ local function find_write_table(db, out_specs, pk)
 	return tbl, member
 end
 
+local function atomic(rs, mode, fn, ...)
+	return rs.db():atomic(mode, fn, ...)
+end
+
 --row change notifications ---------------------------------------------------
 
-local function init_load_changed_rows(rs, source_tables, load_scan_changed_rows)
+--source_row_keys: {table -> f(raw_pk) -> table, raw_pk}: when a row of table
+--changes, f returns the rowset row to report as changed.
+local function init_load_changed_rows(rs, source_tables, source_row_keys,
+	load_scan_changed_rows)
 
 	local pk_decoders -- {table -> fn(raw_pk) -> pk_val1, ...}
 
@@ -190,6 +207,8 @@ local function init_load_changed_rows(rs, source_tables, load_scan_changed_rows)
 				if next_row then
 					local tbl, raw_pk = next_row()
 					if tbl then
+						local source_row_key = source_row_keys[tbl]
+						if source_row_key then tbl, raw_pk = source_row_key(raw_pk) end
 						if pk_decoders then
 							return tbl, pk_decoders[tbl](raw_pk)
 						else
@@ -241,9 +260,11 @@ local function init_load_changed_rows(rs, source_tables, load_scan_changed_rows)
 		end
 	end
 	if rs.on_rows_changed or load_scan_changed_rows then
-		function rs:load_changed_rows(...)
-			return rs.db():atomic('r', load_changed_rows, self, ...)
-		end
+		rs.load_changed_rows = load_changed_rows
+	end
+
+	for tbl in pairs(source_tables) do
+		attr(attr(table_rowset_deps, db), tbl)[rs.name] = true
 	end
 
 end
@@ -254,18 +275,16 @@ local function scan_rowset_init(rs, opt, ...)
 	if rs.name then update(rs, rowset_attrs[rs.name]) end
 
 	rs.db = rs.db or db
+	rs.atomic = atomic
 	assert(rs.scan, 'scan missing')
 	rs.pk = collect(words(assert(rs.pk, 'pk missing')))
 	assert(#rs.pk > 0, 'pk empty')
-
-	rs.manual_init_fields = true
 
 	local scan     --the prepared scan, built on first use
 	local scans_by_params = {} --{'NAME1 NAME2' -> scan}; params sorted; '' for none.
 	local row_scan        --unfiltered pk lookup for saves
 	local load_scan_row   --pk lookup through the scan for no params
 	local load_joined_row --unfiltered joined row for saves
-	local is_prepared     --prepare() ran to the end
 	local write_table, write_member
 	local key_names = {}  --{NAME,...} outputs holding write_table's pk
 	local key_cols  = {}  --{COL,...}  the pk cols themselves
@@ -305,7 +324,7 @@ local function scan_rowset_init(rs, opt, ...)
 
 	--building a scan resolves its table schema, which needs a transaction,
 	--so this runs on the first request rather than at load time.
-	local function prepare()
+	function rs:do_prepare()
 		local db = rs.db()
 		--rs.params is not complete yet: the scan for no params adds its args.
 		scan = rs.scan(db, empty):null_value(null)
@@ -316,7 +335,7 @@ local function scan_rowset_init(rs, opt, ...)
 			local spec = scan.out_specs[name]
 			local f
 			if spec.table then
-				f = update({}, db:table_schema(spec.table).fields[spec.col])
+				f = db:field_from(spec.table, spec.col, name)
 				f.table = spec.table
 			else
 				f = {readonly = true}
@@ -436,24 +455,27 @@ local function scan_rowset_init(rs, opt, ...)
 			rs.load_row = load_row
 		end
 
-		init_load_changed_rows(rs, scan.source_tables,
-			not rs.on_rows_changed and changed_rows_loader(scan)
-				and load_scan_changed_rows)
+		--the computed fields are not scan outputs, so they come after the
+		--loops above that read the scan's out_specs.
+		local computed_fields = rs.computed_fields and rs.computed_fields(db) or empty
+		extend(fields, computed_fields)
 
-		rs:init_fields(false)
-
-		for tbl in pairs(scan.source_tables) do
-			attr(attr(table_rowset_deps, db), tbl)[rs.name] = true
+		--changes to the tables of the computed fields are reported too.
+		local source_tables   = update({}, scan.source_tables) -- {table -> true}
+		local source_row_keys = {} -- {table -> f(raw_pk) -> table, raw_pk}
+		for _, f in ipairs(computed_fields) do
+			if f.source_table then
+				source_tables[f.source_table] = true
+				source_row_keys[f.source_table] = f.source_row_key
+			end
 		end
 
-		is_prepared = true
-	end
-	function rs:prepare()
-		if is_prepared then return end
-		rs.db():atomic('r', prepare)
+		init_load_changed_rows(rs, source_tables, source_row_keys,
+			not rs.on_rows_changed and changed_rows_loader(scan)
+				and load_scan_changed_rows)
 	end
 
-	local function load_rows(res, param_vals, load_opt)
+	function rs:load_rows(res, param_vals, load_opt)
 		local scan = scan_for_params(param_vals)
 		if load_opt.rows then
 			res.rows = scan:rows_array('[]', param_vals)
@@ -461,9 +483,6 @@ local function scan_rowset_init(rs, opt, ...)
 			res.col_vals = scan:cols_array(param_vals)
 		end
 		res.txn_id = rs.db():txn_id()
-	end
-	function rs:load_rows(res, param_vals, load_opt)
-		rs.db():atomic('r', load_rows, res, param_vals, load_opt)
 	end
 
 	--loading changed rows
@@ -495,9 +514,7 @@ local function scan_rowset_init(rs, opt, ...)
 		for i, name in ipairs(key_names) do
 			pk_vals[i] = old_or_val(vals, name)
 		end
-		--the row of a file read is loaded outside of a save's txn.
-		return rs.db():atomic('any', load, empty,
-			unpack(pk_vals, 1, #key_names))
+		return load(empty, unpack(pk_vals, 1, #key_names))
 	end
 
 	--[[local]] function load_row(self, vals)
@@ -526,61 +543,48 @@ local function scan_rowset_init(rs, opt, ...)
 	end
 
 	--[[local]] function insert_row(self, vals)
-		rs.db():atomic('w', function()
-			local t = written_vals(vals)
-			--written_vals() leaves the pk col out when it's read-only.
-			for i, name in ipairs(key_names) do
-				local v = vals[name]
-				check_for('row', nil, 'insert', v ~= nil,
-					'pk required: %s', name)
-				t[key_cols[i]] = v
-			end
-			rs.db():insert(write_table, '{}', t)
-		end)
+		local t = written_vals(vals)
+		--written_vals() leaves the pk col out when it's read-only.
+		for i, name in ipairs(key_names) do
+			local v = vals[name]
+			check_for('row', nil, 'insert', v ~= nil,
+				'pk required: %s', name)
+			t[key_cols[i]] = v
+		end
+		rs.db():insert(write_table, '{}', t)
 	end
 
 	--[[local]] function reserve_ids(self, n)
-		return rs.db():atomic('w', function()
-			local first_id = rs.db():seq(write_table, n) + 1
-			local ids = {}
-			for i = 1, n do ids[i] = first_id + i - 1 end
-			return ids
-		end)
+		local first_id = rs.db():seq(write_table, n) + 1
+		local ids = {}
+		for i = 1, n do ids[i] = first_id + i - 1 end
+		return ids
 	end
 
 	--[[local]] function update_row(self, vals)
-		rs.db():atomic('w', function()
-			local db = rs.db()
-			local t = written_vals(vals)
-			local keys = {}
-			for i, name in ipairs(key_names) do
-				keys[i] = old_or_val(vals, name)
-				t[key_cols[i]] = keys[i]
-			end
-			--row deleted by another user: write nothing; reload_row() finds
-			--it gone and answers remove.
-			if not rs.readonly_col
-				and not db:exists(write_table, unpack(keys, 1, #key_names))
-			then
-				return
-			end
-			db:update(write_table, '{}', t)
-		end)
+		local db = rs.db()
+		local t = written_vals(vals)
+		local keys = {}
+		for i, name in ipairs(key_names) do
+			keys[i] = old_or_val(vals, name)
+			t[key_cols[i]] = keys[i]
+		end
+		--row deleted by another user: write nothing; reload_row() finds
+		--it gone and answers remove.
+		if not rs.readonly_col
+			and not db:exists(write_table, unpack(keys, 1, #key_names))
+		then
+			return false
+		end
+		db:update(write_table, '{}', t)
 	end
 
 	--[[local]] function delete_row(self, vals)
-		rs.db():atomic('w', function()
-			local keys = {}
-			for i, name in ipairs(key_names) do
-				keys[i] = old_or_val(vals, name)
-			end
-			rs.db():del(write_table, unpack(keys, 1, #key_names))
-		end)
-	end
-
-	local apply_changes = rs.apply_changes
-	function rs:apply_changes(...)
-		return rs.db():atomic('w', apply_changes, self, ...)
+		local keys = {}
+		for i, name in ipairs(key_names) do
+			keys[i] = old_or_val(vals, name)
+		end
+		rs.db():del(write_table, unpack(keys, 1, #key_names))
 	end
 
 end
@@ -643,29 +647,6 @@ function prepare_table_rowsets()
 	end
 end
 
---prepare every registered rowset, to fail at startup instead of on a first
---request. run it after sync_schema(): the checking happens while resolving
---each scan's table schema. preparing one rowset can register the lookup
---rowsets for its fk cols, so keep going while new names appear.
-function prepare_rowsets()
-	local prepared = {}
-	local found_new = true
-	while found_new do
-		found_new = false
-		for name, rs in sortedpairs(rowset) do
-			if not prepared[name] then
-				prepared[name] = true
-				found_new = true
-				if istab(rs) then --function rowset: nothing to prepare.
-					if rs.prepare then
-						rs:prepare()
-					end
-				end
-			end
-		end
-	end
-end
-
 --LOOKUP ROWSETS -------------------------------------------------------------
 
 dynamic_rowset('^lookup_(.+)$', function(tbl, name)
@@ -717,10 +698,97 @@ local function table_label(tbl, schema)
 		or tbl:gsub('^%w', string.upper):gsub('_(%w)', upper_word)
 end
 
+--[[
+the field added by members_of(): the ids of the rows linked to each row.
+fk: the link table's fk to the row's table. col: the link table's col with
+the linked ids. col_fk: the fk of col. is_fk_col_first: the link table's pk
+is (fk_col, col), not (col, fk_col). called in a txn.
+when a link row changes, the row that it links to is reported as changed.
+on save, the client sends the old ids under 'name:old' (none for a new row),
+and only the added and removed links are written.
+]]
+local function member_ids_field(name, fk, col, col_fk, is_fk_col_first)
+	local db = db()
+	local link_tbl = fk.table
+	local fk_col   = fk.cols[1]
+	local pk_col   = fk.ref_cols[1]
+	local ids_scan = db:scan(fk.index.name, fk_col..' = ?'):select(col)
+	local row_schema = db:table_schema(fk.ref_table)
+	assertf(#row_schema.pk == 1 and row_schema.pk[1] == pk_col,
+		'members_of: %s.%s does not reference the pk of %s',
+		link_tbl, fk_col, fk.ref_table)
+	local link_key = MDBX_val() -- {data, size}, encoded link table pk
+	local encode_row_key = db:key_encoder(db:table_schema(link_tbl), {fk_col},
+		row_schema, nil, link_key)
+	local f = {
+		name = name,
+		type = 'id_list',
+		source_table = link_tbl,
+		source_row_key = function(raw_pk)
+			link_key.data, link_key.size = raw_pk, #raw_pk
+			local _, p, sz = encode_row_key()
+			return fk.ref_table, str(p, sz)
+		end,
+		compute = function(rs, vals)
+			local ids = ids_scan:cols_array{vals[pk_col]}[1]
+			return ids[1] ~= nil and ids or nil
+		end,
+		save = function(rs, vals)
+			local db = rs.db()
+			local id = old_or_val(vals, pk_col)
+			local ids        = repl(vals[name], null) or empty
+			local old_ids    = repl(vals[name..':old'], null) or empty
+			local id_set     = index(ids) -- {id -> i}
+			local old_id_set = index(old_ids) -- {id -> i}
+			for _, old_id in ipairs(old_ids) do
+				if not id_set[old_id] then
+					if is_fk_col_first then
+						db:del(link_tbl, id, old_id)
+					else
+						db:del(link_tbl, old_id, id)
+					end
+				end
+			end
+			--another user may have added the same link.
+			for _, new_id in ipairs(ids) do
+				if not old_id_set[new_id] then
+					db:upsert(link_tbl, '{}', {
+						[fk_col] = id,
+						[col] = new_id,
+					})
+				end
+			end
+		end,
+	}
+	set_fk_lookup_attrs(db, f, col_fk)
+	return f
+end
+
 dynamic_rowset('^table_(.+)$', function(tbl, name)
 	local schema = checkfound(db():atomic('any', function(tbl)
 		return db():table_schema(tbl)
 	end, tbl))
+
+	--the fields added to tbl by members_of() on its link tables.
+	local function member_fields(db)
+		local fields = {} -- {field1, ...}
+		for _, fk in pairs(db:table_schema(tbl).ref_fks or empty) do
+			local link_schema = db:table_schema(fk.table)
+			local def = link_schema.members_of
+			if def and #fk.cols == 1 and fk.cols[1] == def.fk_col then
+				local pk = link_schema.pk
+				assertf(#pk == 2 and (pk[1] == def.fk_col or pk[2] == def.fk_col),
+					'members_of: pk of %s is not %s and one other col',
+					fk.table, def.fk_col)
+				local is_fk_col_first = pk[1] == def.fk_col
+				local col = is_fk_col_first and pk[2] or pk[1]
+				add(fields, member_ids_field(def.field_name, fk, col,
+					fks_by_col(link_schema)[col], is_fk_col_first))
+			end
+		end
+		return fields
+	end
+
 	checkfound(not schema.is_index)
 	if schema.members then
 		assertf(is_link_table(schema), 'members: `%s` is not a link table', tbl)
@@ -785,6 +853,7 @@ dynamic_rowset('^table_(.+)$', function(tbl, name)
 		end,
 		pk = cat(schema.pk, ' '),
 		params = params,
+		computed_fields = member_fields,
 		parent_col = schema.parent_col,
 		tree_col = schema.parent_col and name_col,
 	})
@@ -798,14 +867,13 @@ local function members_rowset_init(rs, link_table, ...)
 	update(rs, ...)
 	if rs.name then update(rs, rowset_attrs[rs.name]) end
 	rs.db = rs.db or db
-	rs.manual_init_fields = true
+	rs.atomic = atomic
 
-	local is_prepared
 	local lookups    -- {{key_col=, table=, col=, param=},...} in pk order
 	local outputs    -- {{name=, member=, col=},...} in field order
 	local scans = {} -- {'1'|'0' per key col's param presence -> scan}
 
-	local function prepare()
+	function rs:do_prepare()
 		local db = rs.db()
 		local schema = db:table_schema(link_table)
 
@@ -904,19 +972,7 @@ local function members_rowset_init(rs, link_table, ...)
 		for _, lookup in ipairs(lookups) do
 			source_tables[lookup.table] = true
 		end
-		init_load_changed_rows(rs, source_tables)
-
-		rs:init_fields(false)
-
-		for tbl in pairs(source_tables) do
-			attr(attr(table_rowset_deps, db), tbl)[rs.name] = true
-		end
-
-		is_prepared = true
-	end
-	function rs:prepare()
-		if is_prepared then return end
-		rs.db():atomic('r', prepare)
+		init_load_changed_rows(rs, source_tables, empty)
 	end
 
 	local function create_scan(param_vals)
@@ -957,12 +1013,9 @@ local function members_rowset_init(rs, link_table, ...)
 		return rows
 	end
 
-	local function load_rows(res, param_vals)
+	function rs:load_rows(res, param_vals)
 		res.rows = read_rows(param_vals)
 		res.txn_id = rs.db():txn_id()
-	end
-	function rs:load_rows(res, param_vals)
-		rs.db():atomic('r', load_rows, res, param_vals)
 	end
 
 	function rs:load_row(vals)
@@ -970,43 +1023,36 @@ local function members_rowset_init(rs, link_table, ...)
 		for _, lookup in ipairs(lookups) do
 			param_vals[lookup.param] = {old_or_val(vals, lookup.key_col)}
 		end
-		return rs.db():atomic('any', read_rows, param_vals)[1]
+		return read_rows(param_vals)[1]
 	end
 
 	function rs:update_row(vals)
-		rs.db():atomic('w', function()
-			local db = rs.db()
-			local keys = {}
+		local db = rs.db()
+		local keys = {}
+		for i, lookup in ipairs(lookups) do
+			keys[i] = old_or_val(vals, lookup.key_col)
+		end
+		local member_readonly = rs.fields['$member'].readonly
+		if vals['$member'] == false then
+			allow(not member_readonly)
+			db:del(link_table, unpack(keys, 1, #lookups))
+		else
+			if member_readonly then
+				local exists = db:exists(link_table, unpack(keys, 1, #lookups))
+				allow(exists)
+			end
+			local t = {}
 			for i, lookup in ipairs(lookups) do
-				keys[i] = old_or_val(vals, lookup.key_col)
+				t[lookup.key_col] = keys[i]
 			end
-			local member_readonly = rs.fields['$member'].readonly
-			if vals['$member'] == false then
-				allow(not member_readonly)
-				db:del(link_table, unpack(keys, 1, #lookups))
-			else
-				if member_readonly then
-					local exists = db:exists(link_table, unpack(keys, 1, #lookups))
-					allow(exists)
+			for _, f in ipairs(rs.fields) do
+				if f.table == link_table and not f.readonly then
+					local v = vals[f.name]
+					if v ~= nil then t[f.col] = v end
 				end
-				local t = {}
-				for i, lookup in ipairs(lookups) do
-					t[lookup.key_col] = keys[i]
-				end
-				for _, f in ipairs(rs.fields) do
-					if f.table == link_table and not f.readonly then
-						local v = vals[f.name]
-						if v ~= nil then t[f.col] = v end
-					end
-				end
-				db:upsert(link_table, '{}', t)
 			end
-		end)
-	end
-
-	local apply_changes = rs.apply_changes
-	function rs:apply_changes(...)
-		return rs.db():atomic('w', apply_changes, self, ...)
+			db:upsert(link_table, '{}', t)
+		end
 	end
 
 	function rs:on_rows_changed(changes, param_vals)

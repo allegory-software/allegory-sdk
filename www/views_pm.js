@@ -10,6 +10,9 @@ ui.rowset_attrs.table_task = {
 	group_by: 'task_list',
 	keep_empty_groups: true,
 	start_expanded: true,
+	field_attrs: {
+		tags: {build: ui.build_color_tags, color_col: 'color'},
+	},
 	card_h: 8,
 	build_card: function(nav, ri, focus_state) {
 		ui.m(0, 0, 0, ui.sp1())

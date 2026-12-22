@@ -278,34 +278,30 @@ document_rowset('model_data', {
 
 --items tree -----------------------------------------------------------------
 
---a copy of a schema field, for its type, format and enum values.
-local function schema_field(tbl, col, name)
-	local f = update({}, db_schema.tables[tbl].fields[col])
-	f.name = name or col
-	return f
-end
-
 --items unfolded along item_part, one row per path from a root item: a part
 --used by many items appears under each of them.
 virtual_rowset('item_tree', function(rs)
 	rs.label = 'Items Tree'
 	rs.category = 'Project Management'
 	rs.icon = 'list-tree'
-	rs.fields = {
-		{
-			name = 'id', label = 'Path', not_null = true,
-			readonly = true, hidden = true,
-		},
-		{name = 'parent_id', label = 'Parent path'},
-		schema_field('item', 'item'),
-		schema_field('item', 'name'),
-		schema_field('item', 'type'),
-		schema_field('item', 'unit'),
-		schema_field('measure', 'name', 'measure'),
-		schema_field('item_part', 'qty'),
-		schema_field('item', 'unit_cost'),
-		schema_field('item', 'currency'),
-	}
+	function rs:do_prepare()
+		local db = db()
+		rs.fields = {
+			{
+				name = 'id', label = 'Path', not_null = true,
+				readonly = true, hidden = true,
+			},
+			{name = 'parent_id', label = 'Parent path'},
+			db:field_from('item', 'item'),
+			db:field_from('item', 'name'),
+			db:field_from('item', 'type'),
+			db:field_from('item', 'unit'),
+			db:field_from('measure', 'name', 'measure'),
+			db:field_from('item_part', 'qty'),
+			db:field_from('item', 'unit_cost'),
+			db:field_from('item', 'currency'),
+		}
+	end
 	rs.pk = 'id'
 	rs.parent_col = 'parent_id'
 	rs.tree_col = 'name'

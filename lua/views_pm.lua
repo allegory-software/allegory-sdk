@@ -20,7 +20,6 @@ db_schema:import(function()
 		task_list   , id, not_null, child_fk, label'List',
 		title       , name, not_null,
 		note        , note, {control = 'code_edit'},
-		tags        , tags,
 		reported_by , id, weak_fk(user),
 			client_default'user.id',
 			server_default(function() return user() end),
@@ -33,6 +32,17 @@ db_schema:import(function()
 		task_checklist , idpk,
 		task           , id, not_null, child_fk,
 		name           , name, not_null,
+	}
+
+	tables.tag = { icon'tags', label'Tags', lookup_extra_cols'color',
+		tag   , idpk,
+		name  , name, not_null,
+		color , color,
+	}
+
+	tables.task_tags = { members_of(task, tags),
+		task , id, not_null, child_fk,
+		tag  , id, not_null, child_fk, pk(task, tag),
 	}
 
 end)
