@@ -2698,8 +2698,11 @@ ui.focused_by_key = false
 let focusing_id
 
 ui.focus = function(id, by_key) {
-	if (ui.focused_id == id)
+	if (ui.focused_id == id) {
+		if (by_key)
+			ui.focused_by_key = true
 		return
+	}
 	ui.focused_id = id
 	ui.focused_by_key = by_key
 	focusing_id = id
@@ -9310,6 +9313,7 @@ function list_update(id, s) {
 	let value_changed
 	if (d) {
 		focused_item = next_list_item(items, focused_item, d)
+		ui.focus(id, true)
 		if (!is_multi) {
 			value = focused_item
 			value_changed = 'key'
@@ -9362,6 +9366,15 @@ ui.list_item = function(item, field, opt, state, align, sides) {
 
 ui.bare_list_item = function(item, field, opt, state, align) {
 	let color = opt?.item_color ?? 'text'
+	// selected items show a check mark instead of a bg. the focused item
+	// gets a bg only when the list is focused by key.
+	let focus_states = STATE_FOCUSED | STATE_ITEM_FOCUSED
+	let is_key_focused = ui.focused_by_key && (state & focus_states) == focus_states
+	let bg_state = state & ~STATE_ITEM_SELECTED
+	if (!is_key_focused)
+		bg_state &= ~focus_states
+	let bg = opt?.item_bg_color ?? (is_key_focused ? 'item' : 'bg')
+	ui.bb(bg, bg_state, null, null, null, ui.sp05())
 	// check mark column: blank for unselected items.
 	ui.h(1, ui.sp2())
 		ui.min_w(ui.em(2) - ui.sp2())

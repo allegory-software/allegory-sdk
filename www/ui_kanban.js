@@ -520,12 +520,26 @@ let lookup_vals = [] // the vals of ln.lookup() in build_color_tags()
 ui.build_color_tags = function(v, opt) {
 	if (!opt)
 		return this.to_text(v)
-	let ln = this.lookup_nav
-	let name_field = ln.ready && ui.lookup_name_field(this, ln)
-	let val_field = name_field && ui.lookup_val_field(this, ln)
-	let color_field = val_field && ln.all_fields_map[this.color_col]
+	build_color_tag_boxes(this, v, opt.fr, opt.align)
+	return true
+}
+
+// field.build_value() for an id_list field: the boxes of build_color_tags()
+// for a list of ids, the name as text for a single id.
+ui.build_color_tags_value = function(v, field, fr, align, valign, max_w) {
+	if (isarray(v))
+		build_color_tag_boxes(field, v, fr, align)
+	else
+		ui.text('', field.to_text(v), fr, align, valign, max_w)
+}
+
+function build_color_tag_boxes(field, v, fr, align) {
+	let ln = field.lookup_nav
+	let name_field = ln.ready && ui.lookup_name_field(field, ln)
+	let val_field = name_field && ui.lookup_val_field(field, ln)
+	let color_field = val_field && ln.all_fields_map[field.color_col]
 	ui.color('text', 'active')
-	ui.h(opt.fr ?? 0, ui.sp(), opt.align, 'c')
+	ui.h(fr ?? 0, ui.sp(), align, 'c')
 		for (let i = 0; i < v.length; i++) {
 			let id = v[i]
 			let ln_ri = null
@@ -543,11 +557,10 @@ ui.build_color_tags = function(v, opt) {
 				else
 					ui.bb(null, null, 1, 'light', null, ui.sp05())
 				ui.repeat_color()
-				ui.text('', s, 0, opt.align, 'c')
+				ui.text('', s, 0, align, 'c')
 			ui.end_stack()
 		}
 	ui.end_h()
-	return true
 }
 
 }()) // module function

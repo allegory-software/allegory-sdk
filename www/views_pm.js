@@ -11,7 +11,11 @@ ui.rowset_attrs.table_task = {
 	keep_empty_groups: true,
 	start_expanded: true,
 	field_attrs: {
-		tags: {build: ui.build_color_tags, color_col: 'color'},
+		tags: {
+			build: ui.build_color_tags,
+			build_value: ui.build_color_tags_value,
+			color_col: 'color',
+		},
 	},
 	card_h: 8,
 	build_card: function(nav, ri, focus_state) {
