@@ -171,7 +171,6 @@ Sets by default:
 
 API
 
-	push_rowset_changed_events({rowset_name->true}, txn_id)
 	decode_params({name->def}) -> {name->val}   the request's params
 	virtual_rowset(name, init, ...)           registers a rowset when named
 	dynamic_rowset(match_name, create_rowset)  calls create_rowset(match, rs_name)
@@ -181,7 +180,6 @@ API
 ACTIONS
 
 	rowset.json               named rowsets action
-	rowset.events             rowset-refresh push-notifications
 
 ]]
 
@@ -1308,86 +1306,3 @@ virtual_rowset('rowsets_tree', function(rs)
 		res.rows = rows
 	end
 end)
-
---reload push-notifications --------------------------------------------------
-
-local waiting_events_threads = {} --{thread -> true}
-local changed_rowsets = {} --{events_req->{rowset->true}}
-local last_txn_id = {} --{events_req->txn_id}; last txn_id pushed to events_req
-
-local function add_changed_rowsets(req, rowsets, txn_id)
-	local rt = changed_rowsets[req]
-	for rowset_name in pairs(rowsets) do
-		rt[rowset_name] = true
-	end
-	last_txn_id[req] = txn_id
-end
-
-function push_rowset_changed_events(rowsets, txn_id)
-	for req in pairs(changed_rowsets) do
-		add_changed_rowsets(req, rowsets, txn_id)
-	end
-	for thread in pairs(waiting_events_threads) do
-		resume(thread)
-	end
-end
-
-action['rowset.events'] = function()
-	setheader('cache-control', 'no-cache')
-	setconnectionclose()
-	setcompress(false)
-	local waiting_thread
-	local rowsets = {}
-	local req = http_request()
-	changed_rowsets[req] = rowsets
-	local function resume_waiting_thread()
-		changed_rowsets[req] = nil
-		last_txn_id[req] = nil
-		if waiting_thread then
-			return resume(waiting_thread, 'closed')
-		end
-	end
-	--when client closes the socket...
-	http_request():onfinish(resume_waiting_thread)
-	--when we close the socket from another thread...
-	http_request().tcp:onclose(resume_waiting_thread)
-	--browser sends last-event-id header when it reconnects an EventSource,
-	--which is the last txn_id received because we send txn_id as event-id.
-	--push the rowsets that changed since.
-	local last_event_id = tonumber(headers'last-event-id')
-	if last_event_id then
-		add_changed_rowsets(req, changed_rowsets_since(db(), last_event_id))
-	else
-		--a new EventSource gets the current txn_id as its first event-id,
-		--so that it can send it back when it reconnects.
-		local db = db()
-		last_txn_id[req] = db:atomic('r', db.txn_id, db)
-	end
-	--the first message is sent without waiting: proxies answer 504 to a
-	--request whose response headers don't arrive in time.
-	while true do
-		local t = {}
-		local id = last_txn_id[req]
-		t[#t+1] = 'id: '..id..'\n'
-		for rowset_name in pairs(rowsets) do
-			t[#t+1] = 'data: '..rowset_name..'\n'
-			rowsets[rowset_name] = nil
-		end
-		t[#t+1] = '\n'
-		local events = concat(t)
-		assert(not out_buffering())
-		out(events)
-		out_flush()
-		if isempty(rowsets) then
-			local thread = currentthread()
-			waiting_events_threads[thread] = true
-			waiting_thread = thread
-			local action = suspend()
-			waiting_events_threads[thread] = nil
-			waiting_thread = nil
-			if action == 'closed' then
-				break
-			end
-		end
-	end
-end

@@ -25,8 +25,8 @@ Where things are:
 	(run_waiting_requests), pinning (ROW_PINNED).
 - The grid's smoke screen and Reload button: www/ui_grid.js, e.build().
 - Collation in lookups: compare_cell() in www/ui_field.js.
-- Server: lua/rowset.lua (apply_changes, the rowset.events action and its
-	Last-Event-ID replay), lua/rowset_mdbx.lua (changed_rowsets_since,
+- Server: lua/rowset.lua (apply_changes), lua/rowset_mdbx.lua (the
+	rowset.events action and its Last-Event-ID replay, changed_rowsets_since,
 	watch_row_changes, load_changed_rows), lua/mdbx_schema.lua (the ring).
 
 Tests:
