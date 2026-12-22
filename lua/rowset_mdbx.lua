@@ -559,9 +559,7 @@ local function scan_rowset_init(rs, opt, ...)
 		end
 		--row deleted by another user: write nothing; reload_row() finds
 		--it gone and answers remove.
-		if not rs.readonly_col
-			and not db:exists(write_table, unpack(keys, 1, #key_names))
-		then
+		if not db:exists(write_table, unpack(keys, 1, #key_names)) then
 			return false
 		end
 		db:update(write_table, '{}', t)

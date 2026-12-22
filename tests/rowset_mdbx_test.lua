@@ -505,8 +505,14 @@ function test.join_row_options()
 			{type = 'update', pk = {id = 99}, values = {name = 'x'}},
 			{type = 'update', pk = {id = 2}, values = {name = 'a', invoice_id = 1}},
 			{type = 'remove', pk = {id = 2}, values = {}},
+			{type = 'remove', pk = {id = 98}, values = {}},
 		}}, {})
-		for i = 1, 4 do assert(res.rows[i].error and not res.rows[i].remove) end
+		--rows 1-3: read-only, not removable, and hidden by the join (row 3).
+		for i = 1, 3 do assert(res.rows[i].error and not res.rows[i].remove) end
+		--rows 4 and 7: deleted by another user.
+		for _, i in ipairs{4, 7} do
+			assert(not res.rows[i].error and res.rows[i].remove)
+		end
 		assert(not res.rows[5].error and res.rows[5].values[5] == 1)
 		assert(res.rows[6].error and not res.rows[6].remove)
 		tdb:atomic('r', function()
@@ -515,6 +521,47 @@ function test.join_row_options()
 			assert(tdb:exists('line', 3))
 		end)
 		rowset.lines = nil
+	end, schema)
+end
+
+--a rowset over one table loads rows by pk from the write table: a row deleted by
+--another user is removed, whatever the row options.
+function test.single_table_row_options()
+	local schema = mdbx_schema()
+	schema:import(function()
+		import'schema_mdbx'
+		tables.note = {id, idpk, closed, bool, name, text}
+	end)
+	with_db('single_table_row_options', function(tdb)
+		tdb:atomic('w', function()
+			tdb:insert('note', '{}', {id = 1, closed = true, name = 'a'})
+			tdb:insert('note', '{}', {id = 2, closed = false, name = 'b'})
+		end)
+		scan_rowset('notes', {
+			pk = 'id',
+			readonly_col = 'closed',
+			no_remove_col = 'closed',
+			scan = function(db)
+				return db:scan('note', ''):select'id, closed, name'
+			end,
+		})
+		local rs = rowset.notes
+		rs:prepare()
+		local res = apply_changes_in_txn(rs, {rows = {
+			{type = 'update', pk = {id = 1}, values = {name = 'x'}},
+			{type = 'remove', pk = {id = 1}, values = {}},
+			{type = 'update', pk = {id = 99}, values = {name = 'x'}},
+			{type = 'remove', pk = {id = 98}, values = {}},
+			{type = 'update', pk = {id = 2}, values = {name = 'y'}},
+		}}, {})
+		for i = 1, 2 do assert(res.rows[i].error and not res.rows[i].remove) end
+		for i = 3, 4 do assert(not res.rows[i].error and res.rows[i].remove) end
+		assert(not res.rows[5].error and res.rows[5].values[3] == 'y')
+		tdb:atomic('r', function()
+			assert(tdb:find('note', 'name', 1) == 'a')
+			assert(tdb:find('note', 'name', 2) == 'y')
+		end)
+		rowset.notes = nil
 	end, schema)
 end
 

@@ -136,7 +136,9 @@ Methods to implement:
 		update_row(pk, vals, old_vals)   returns false if the row doesn't exist
 		delete_row(pk)
 		load_row(pk)                     the row by pk without request params
-		load_row_by_pk(pk)               unfiltered for saves
+		load_row_by_pk(pk)               unfiltered for saves; returns nil if the row
+		                                 is deleted, nil, 'no_match' if it exists but
+		                                 the rowset does not show it
 		load_changed_rows(result, param_vals, since_txn_id)   optional
 		reserve_ids(n) -> {id1,...}    required for a single auto_increment pk
 		db() -> db                     the MDBX db
@@ -570,8 +572,8 @@ function virtual_rowset(name, init, ...)
 		if rs.readonly_col and rs.can_change_rows ~= false
 			or rs.no_remove_col and rs.can_remove_rows ~= false
 		then
-			assertf(rs.load_row_by_pk or rs.load_row,
-				'rowset %s: row restrictions require load_row_by_pk() or load_row()', rs.name)
+			assertf(rs.load_row_by_pk,
+				'rowset %s: row restrictions require load_row_by_pk()', rs.name)
 		end
 
 		local has_server_default_pk = false
@@ -801,10 +803,13 @@ function virtual_rowset(name, init, ...)
 	end
 
 	local function check_row_option(col, pk, message)
-		local load_row = rs.load_row_by_pk or rs.load_row
-		local ok, row = catch(row_errtypes, load_row, rs, pk)
+		local ok, row, reason = catch(row_errtypes, rs.load_row_by_pk, rs, pk)
 		if not ok then return false, db_error(row) end
-		if not row then return false, 'row not found' end
+		if not row then
+			--no reason: deleted by another user. no_match: not visible here.
+			if reason == 'no_match' then return false, 'row not found' end
+			return true, nil, true
+		end
 		local field = rs.fields[col]
 		if field.compute then update_computed_fields(row) end
 		--the client tests the flag with JS truthiness on the JSON value.
@@ -1007,11 +1012,12 @@ function virtual_rowset(name, init, ...)
 			elseif row.type == 'update' then
 				drop_readonly_vals(row.values)
 				local can, err, field_errors = rs:can_change_row(row.pk, row.values)
+				local is_deleted
 				if can ~= false and rs.readonly_col then
-					can, err = check_row_option(rs.readonly_col, row.pk,
+					can, err, is_deleted = check_row_option(rs.readonly_col, row.pk,
 						'row is read-only')
 				end
-				if can ~= false then
+				if can ~= false and not is_deleted then
 					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
 						update_row, self, row.pk, row.values, row.old_values or empty)
 					if ok then
@@ -1019,17 +1025,20 @@ function virtual_rowset(name, init, ...)
 					else
 						set_write_error(rt, err)
 					end
+				elseif is_deleted then
+					rt.remove = true
 				else
 					rt.error = err or true
 					rt.field_errors = field_errors
 				end
 			elseif row.type == 'remove' then
 				local can, err, field_errors = rs:can_remove_row(row.pk)
+				local is_deleted
 				if can ~= false and rs.no_remove_col then
-					can, err = check_row_option(rs.no_remove_col, row.pk,
+					can, err, is_deleted = check_row_option(rs.no_remove_col, row.pk,
 						'row cannot be deleted')
 				end
-				if can ~= false then
+				if can ~= false and not is_deleted then
 					local ok, err = catch(row_errtypes, rs.atomic, rs, 'w',
 						rs.delete_row, self, row.pk)
 					if ok then
@@ -1037,7 +1046,7 @@ function virtual_rowset(name, init, ...)
 					else
 						rt.error = db_error(err)
 					end
-				else
+				elseif can == false then
 					rt.error = err or true
 					rt.field_errors = field_errors
 				end
