@@ -63,7 +63,6 @@ UPDATE
 	db:update         (name|dbi, [cols], keysvals...)         update (must exist)
 	db:upsert         (name|dbi, [cols], keysvals...)         insert or update
 	db:del            (name|uk_name|dbi, keys...) -> deleted  delete
-	db:del            (name|uk_name|dbi, '{}', {col->val}) -> deleted
 	db:put_records    (name|dbi, [cols, ]{keysvals1,...})     bulk put
 	cur:update        ([val_cols], vals...)                   update current
 	cur:del           ()                                      delete current
@@ -4186,10 +4185,9 @@ function Db:del(tab, ...)
 	local dbi, schema = self:dbi_schema(tab)
 	assertf(not (schema.is_index and not schema.is_unique),
 		'cannot delete through non-unique index: %s', schema.name)
-	local as = ... == '{}' and '{}' or nil --db:del(tab, '{}', {col -> val})
 	local k, k_buf_sz = take_key_rec_buffer(), MDBX_MAX_KEY_SIZE
 	local k_sz, _, null_col = encode_key(self, schema, 'del', nil, false,
-		k, k_buf_sz, schema.key_cols, as, select(as and 2 or 1, ...))
+		k, k_buf_sz, schema.key_cols, nil, ...)
 	--a null index key can match many rows, so it names no row to delete.
 	assertf(not null_col, 'cannot delete through a null index key: %s.%s',
 		schema.name, null_col)
