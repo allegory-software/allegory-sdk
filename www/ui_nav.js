@@ -611,6 +611,8 @@ ui.rowsets = {} // {rowset_name -> rowset}
 
 // client-side attributes of server rowsets, like functions, which JSON can't
 // carry. They are assigned over the rowset's attributes on every load reply.
+// field_attrs: {col -> attrs} is assigned over the field's attributes, before
+// the nav's field_attrs.
 ui.rowset_attrs = {} // {rowset_name -> {attr -> val}}
 
 //// SHARED NAVS -------------------------------------------------------------
@@ -6392,9 +6394,10 @@ ui.nav = function(id, opt) {
 				return
 			if (warn_if(all_fields_map[name], e.id, 'duplicate field name:', name))
 				return
+			let rs_attrs = rs.field_attrs?.[name] // from ui.rowset_attrs
 			let attrs = e.field_attrs?.[name]
-			if (attrs)
-				field_opt = assign_opt({}, field_opt, attrs)
+			if (rs_attrs || attrs)
+				field_opt = assign_opt({}, field_opt, rs_attrs, attrs)
 			let field = ui.create_field(field_opt, e.id)
 			if (!field)
 				return
