@@ -200,7 +200,7 @@ for _, shape in ipairs{'numeric', 'mixed'} do
 			gz:free()
 			add(results, {name = name, n = n, samples = samples})
 		end
-		rowset[name] = nil
+		rowsets[name] = nil
 		db:close()
 		io.stderr:write(name..' complete\n')
 	end

@@ -179,6 +179,7 @@ API
 
 ACTIONS
 
+	rowsets.NAME              the registered rowsets
 	rowset.json               named rowsets action
 
 ]]
@@ -244,11 +245,11 @@ local function register_rowset_text(rs)
 end
 
 local rowset_mt = {}
-rowset = setmetatable({}, rowset_mt)
+rowsets = setmetatable({}, rowset_mt)
 rowset_attrs = {}
 
 function register_rowset_texts()
-	for _, rs in pairs(rowset) do
+	for _, rs in pairs(rowsets) do
 		if istab(rs) and rs.client_fields then
 			register_rowset_text(rs)
 		end
@@ -264,7 +265,7 @@ function prepare_rowsets()
 	local found_new = true
 	while found_new do
 		found_new = false
-		for name, rs in sortedpairs(rowset) do
+		for name, rs in sortedpairs(rowsets) do
 			if not prepared[name] then
 				prepared[name] = true
 				found_new = true
@@ -291,16 +292,16 @@ function dynamic_rowset(match_name, create_rowset)
 	end)
 end
 
-action['rowset.json'] = function(name)
-	return checkfound(rowset[checkarg(name)])('json')
-end
+action('rowset.json', function(name)
+	return checkfound(rowsets[checkarg(name)])('json')
+end)
 
-action['rowset.xlsx'] = function(name)
-	return checkfound(rowset[checkarg(name)])('xlsx')
-end
+action('rowset.xlsx', function(name)
+	return checkfound(rowsets[checkarg(name)])('xlsx')
+end)
 
 local function check_file_field(rs_name, field_name)
-	local rs = checkfound(rowset[checkarg(rs_name)])
+	local rs = checkfound(rowsets[checkarg(rs_name)])
 	rs:check_allow()
 	rs:prepare()
 	local f = checkfound(rs.fields[checkarg(field_name)])
@@ -328,7 +329,7 @@ local inline_exts = {
 }
 
 --/rowset.file/ROWSET/FIELD?pk=[VAL1,...]&file=FILE_NAME
-action['rowset.file'] = function(rs_name, field_name)
+action('rowset.file', function(rs_name, field_name)
 	local file_name = checkarg(args'file')
 	local pk_vals = json_decode(checkarg(args'pk'))
 	local rs, f = check_file_field(rs_name, field_name)
@@ -344,7 +345,7 @@ action['rowset.file'] = function(rs_name, field_name)
 		setheader('content-disposition', 'attachment')
 	end
 	checkfound(try_outfile(path))
-end
+end)
 
 local client_field_attrs = {
 	section = 1, tab = 1,
@@ -1199,7 +1200,7 @@ function virtual_rowset(name, init, ...)
 	init(rs, ...)
 
 	rs.__call = rs.respond
-	if name then rowset[name] = rs end
+	if name then rowsets[name] = rs end
 
 	return rs
 end
@@ -1208,7 +1209,7 @@ end
 
 local function list_rowsets()
 	local list = {}
-	for name, rs in pairs(rowset) do
+	for name, rs in pairs(rowsets) do
 		if not istab(rs) or not rs.internal then
 			local t = istab(rs) and rs or empty
 			local masters = {}

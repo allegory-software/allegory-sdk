@@ -11,8 +11,8 @@ API
 
 	rowset.events                     rowset-refresh push-notifications (action)
 
-	rowset.lookup_TABLE               lookup rowset, created on first access
-	rowset.table_TABLE                full table rowset, created on first access
+	rowsets.lookup_TABLE              lookup rowset, created on first access
+	rowsets.table_TABLE               full table rowset, created on first access
 
 SCAN ROWSET OPTIONS
 
@@ -114,7 +114,7 @@ end
 --so the client shows and picks a name instead of a raw fk value.
 local function set_fk_lookup_attrs(db, f, fk)
 	local lrs_name = 'lookup_'..fk.ref_table
-	local lrs = rowset[lrs_name]
+	local lrs = rowsets[lrs_name]
 	f.lookup_rowset_name = lrs_name
 	f.lookup_cols = fk.ref_cols[1]
 	local ref_schema = db:table_schema(fk.ref_table)
@@ -649,7 +649,7 @@ function push_rowset_changed_events(rowsets, txn_id)
 	end
 end
 
-action['rowset.events'] = function()
+action('rowset.events', function()
 	setheader('cache-control', 'no-cache')
 	setconnectionclose()
 	setcompress(false)
@@ -707,14 +707,14 @@ action['rowset.events'] = function()
 			end
 		end
 	end
-end
+end)
 
 --STARTUP VALIDATION ---------------------------------------------------------
 
 function prepare_table_rowsets()
 	for tbl, schema in sortedpairs(db().schema.tables) do
 		local name = 'table_'..tbl
-		local rs = rowset[name]
+		local rs = rowsets[name]
 		rs:prepare()
 	end
 end
@@ -974,7 +974,7 @@ local function members_rowset_init(rs, link_table, ...)
 			local fk_name = assertf(fk_names[col], 'members: no fk: %s.%s',
 				link_table, col)
 			local fk = schema.fks[fk_name]
-			local lrs = rowset['lookup_'..fk.ref_table]
+			local lrs = rowsets['lookup_'..fk.ref_table]
 			local lookup = {
 				key_col = col,
 				table = fk.ref_table,
@@ -1010,7 +1010,7 @@ local function members_rowset_init(rs, link_table, ...)
 
 		for _, lookup in ipairs(lookups) do
 			local lschema = db:table_schema(lookup.table)
-			local name_col = rowset['lookup_'..lookup.table].name_col
+			local name_col = rowsets['lookup_'..lookup.table].name_col
 			for _, col in ipairs(lschema.cols) do
 				if col ~= lookup.col then
 					local f = update({}, lschema.fields[col])

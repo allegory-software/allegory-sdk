@@ -235,9 +235,9 @@ do
 					'invite_token', demo_call.call)
 			end
 		end)
-		action['call_demo.json'] = function()
+		action('call_demo.json', function()
 			return demo_call
-		end
+		end)
 		scan_rowset('grid_save', {
 			category = 'Demo',
 			scan = function(db)
@@ -256,7 +256,7 @@ do
 				test_description = {w = 45},
 			},
 		})
-		local rs = rowset.grid_save
+		local rs = rowsets.grid_save
 		add_test_actions(rs, 'grid_save', 'id', 6)
 
 		--a detail of grid_save that the server filters by parent_id.
@@ -284,17 +284,17 @@ do
 				test_description = {w = 45},
 			},
 		})
-		rs = rowset.grid_typed
+		rs = rowsets.grid_typed
 		add_test_actions(rs, 'grid_typed', 'code', 'A3')
 	end)
 end
 
-action.error = error
+action('error', error)
 
 --NOTE: a session is a browser tab.
 local session_state = {} --{sid->{signals=, waiting_thread=}}
 
-action.rtc_signal = function()
+action('rtc_signal', function()
 	local post = post()
 	local sid = checkarg(str_arg(post.sid), 'sid required')
 	local state = checkarg(session_state[sid], 'invalid session id')
@@ -305,9 +305,9 @@ action.rtc_signal = function()
 	if to_state.waiting_thread then
 		resume(to_state.waiting_thread)
 	end
-end
+end)
 
-action['rtc_signal.events'] = function()
+action('rtc_signal.events', function()
 	setheader('cache-control', 'no-cache')
 	setconnectionclose()
 	setcompress(false)
@@ -344,7 +344,7 @@ action['rtc_signal.events'] = function()
 			end
 		end
 	end
-end
+end)
 
 local main_action = app.main_action
 function app.main_action(vars)

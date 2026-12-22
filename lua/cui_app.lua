@@ -145,7 +145,7 @@ function table_action(tbl_name, def)
 end
 
 function rowset_action(rowset_name, def)
-	add(attr(rowset[rowset_name], 'actions'), def)
+	add(attr(rowsets[rowset_name], 'actions'), def)
 end
 
 cmd('install', 'Install application', function()
@@ -191,9 +191,9 @@ function user_json()
 	}
 end
 
-action['user.json'] = user_json
+action('user.json', user_json)
 
-action['ui_state.json'] = function()
+action('ui_state.json', function()
 	local uid = user() -- current user id
 	check401(uid and not user'anonymous', 'sign in required')
 	if method'POST' then
@@ -208,9 +208,9 @@ action['ui_state.json'] = function()
 		checkarg(method'GET')
 		return {ui_state = user_ui_state()}
 	end
-end
+end)
 
-action['log.json'] = function()
+action('log.json', function()
 	checkarg(method'POST')
 	local entries = checkarg(post'entries') -- {{severity=, message=, count=},...}
 	checkarg(#entries <= 100, 'too many log entries')
@@ -227,49 +227,49 @@ action['log.json'] = function()
 			uid, dropped)
 	end
 	return true
-end
+end)
 
-action['gen_auth_code.json'] = function()
+action('gen_auth_code.json', function()
 	checkarg(method'POST')
 	local email = checkarg(str_arg(post'email'), 'Email required')
 	local code = auth_gen_code{email = email}
 	return {email = email, code = config'env' == 'dev' and code or nil}
-end
+end)
 
-action['login.json'] = function()
+action('login.json', function()
 	checkarg(method'POST')
 	local email = checkarg(str_arg(post'email'))
 	local code = checkarg(str_arg(post'code'))
 	login{type = 'code', email = email, code = code}
 	return user_json()
-end
+end)
 
-action['logout.json'] = function()
+action('logout.json', function()
 	checkarg(method'POST')
 	login{type = 'logout'}
 	return user_json()
-end
+end)
 
-action['impersonate.json'] = function()
+action('impersonate.json', function()
 	checkarg(method'POST')
 	login{type = 'impersonate', uid = post'uid'}
 	return user_json()
-end
+end)
 
-action['unimpersonate.json'] = function()
+action('unimpersonate.json', function()
 	checkarg(method'POST')
 	login{type = 'unimpersonate'}
 	return user_json()
-end
+end)
 
 --tie webb to cui
-action['strings.js'] = function()
+action('strings.js', function()
 	local texts = S_texts(lang(), 'js')
 	if isempty(texts) then return end
 	out('assign(S_texts, '); out(json(texts)); out')'
-end
+end)
 
-function action.en()
+action('en', function()
 	local vars = {}
 	login() --sets lang from user profile.
 	vars.theme = user'theme'
@@ -295,7 +295,7 @@ function action.en()
 	vars.user = json(page_user)
 	vars.ui_state = user_ui_state():gsub('<', '\\u003c')
 	app.main_action(vars)
-end
+end)
 
 local function main_action(vars)
 	out((([[
@@ -361,7 +361,7 @@ glue.send_log_entries = function(entries, dropped) {
 	end)))
 end
 
-action['404.html'] = action.en
+action('404.html', actions.en)
 
 function cui_module(path)
 	local name = basename(path)
@@ -385,7 +385,7 @@ local function cui_app(...)
 	app.main_action = main_action
 	function app:respond(req)
 		tenant()
-		checkfound(action(unpack(args())))
+		checkfound(run_action(unpack(args())))
 	end
 	function app:install()
 		local db = db() -- application database

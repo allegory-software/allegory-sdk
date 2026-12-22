@@ -5,7 +5,7 @@ local dir = '/tmp/sdk_views_mm_'..uuid()
 currentthread():ownenv().http_request = {response_headers = {}}
 config{mm_var_dir = dir}
 for _, name in ipairs{'mm_machines', 'mm_deploys', 'mm_vars', 'mm_vars_detail'} do
-	rowset[name]:prepare()
+	rowsets[name]:prepare()
 end
 
 local function expect_error(message, f)
@@ -54,7 +54,7 @@ local ok, err = xpcall(function()
 	symlink(indir(dir, 'deploys/d1/machine'), '../../machines/m1')
 
 	--machines: the listed vars, typed; own files override dot dirs.
-	local res = rowset.mm_machines:load{}
+	local res = rowsets.mm_machines:load{}
 	local names = {} -- {field name, ...}
 	for i, f in ipairs(res.fields) do names[i] = f.name end
 	assert(cat(names, ' ') == 'dir machine info active public_ip local_ip'
@@ -69,7 +69,7 @@ local ok, err = xpcall(function()
 
 	--deploys get the dot dirs of their machine, which sort after their own;
 	--machine is the dir of the machine that the machine symlink points to.
-	local res = rowset.mm_deploys:load{}
+	local res = rowsets.mm_deploys:load{}
 	local d1 = find_row(res.rows, 'deploys/d1')
 	local col = {} -- {field name -> field index}
 	for i, f in ipairs(res.fields) do col[f.name] = i end
@@ -79,7 +79,7 @@ local ok, err = xpcall(function()
 	assert(d1[col.domain] == 'd1.com' and d1[col.env] == null)
 
 	--detail: source is the dot dir holding the file, null for own files.
-	local rows = rowset.mm_vars_detail:load{}.rows
+	local rows = rowsets.mm_vars_detail:load{}.rows
 	assert(find_row(rows, 'machines/m1', 'git_key')[4] == 'vars/.git-key')
 	assert(find_row(rows, 'machines/m1', 'timezone')[4]
 		== 'vars/.machine-defaults')
@@ -96,16 +96,16 @@ local ok, err = xpcall(function()
 	local path = find_row(rows, 'machines/m1', 'local_subnet')[6]
 	assert(file_attr(path, 'type', false) == 'file')
 	assert(load(path) == '10.0.0.0/24\n')
-	assert(rowset.mm_vars_detail.domains.path == 'local_path')
+	assert(rowsets.mm_vars_detail.domains.path == 'local_path')
 
 	--dot dirs.
-	local rows = rowset.mm_vars:load{}.rows
+	local rows = rowsets.mm_vars:load{}.rows
 	assert(#rows == 3)
 	assert(find_row(rows, 'vars/.git-key')[3] == 'git key')
 
 	--table edits write at the source, into the target of a symlink.
 	local link = indir(dir, 'vars/.machine-defaults/local_subnet')
-	local saved = rowset.mm_machines:apply_changes({rows = {{type = 'update',
+	local saved = rowsets.mm_machines:apply_changes({rows = {{type = 'update',
 		pk = {dir = 'machines/m2'},
 		values = {local_subnet = '10.1.0.0/24', active = true}}}}, {})
 	assert(not saved.rows[1].error)
@@ -114,24 +114,24 @@ local ok, err = xpcall(function()
 	assert(load(indir(dir, 'vars/.machine-defaults/active')) == '1\n')
 	assert(saved.rows[1].values[4] == true)
 	assert(saved.rows[1].values[7] == '10.1.0.0/24')
-	rowset.mm_machines:update_row({dir = 'machines/m1'}, {active = false})
+	rowsets.mm_machines:update_row({dir = 'machines/m1'}, {active = false})
 	assert(load(indir(dir, 'machines/m1/active')) == '0\n')
 	expect_error('add new vars in the vars detail: public_ip', function()
-		rowset.mm_machines:update_row({dir = 'machines/m2'},
+		rowsets.mm_machines:update_row({dir = 'machines/m2'},
 			{public_ip = '1.2.3.4'})
 	end)
 	expect_error('vars cannot be cleared', function()
-		rowset.mm_machines:update_row({dir = 'machines/m1'}, {active = null})
+		rowsets.mm_machines:update_row({dir = 'machines/m1'}, {active = null})
 	end)
 	expect_error('invalid dir: deploys/d1', function()
-		rowset.mm_machines:update_row({dir = 'deploys/d1'}, {active = true})
+		rowsets.mm_machines:update_row({dir = 'deploys/d1'}, {active = true})
 	end)
 	expect_error('invalid dir: machines/..', function()
-		rowset.mm_machines:load_row{dir = 'machines/..'}
+		rowsets.mm_machines:load_row{dir = 'machines/..'}
 	end)
 
 	--detail edits and inserts.
-	local rs = rowset.mm_vars_detail
+	local rs = rowsets.mm_vars_detail
 	rs:update_row({dir = 'machines/m1', var = 'services'}, {value = 'cron\nmon'})
 	assert(load(indir(dir, 'machines/m1/services')) == 'cron\nmon\n')
 	expect_error('only the value of a saved var can change', function()

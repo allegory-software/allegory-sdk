@@ -59,7 +59,7 @@ end
 
 function test.push_from_other_process()
 	with_db('push_from_other_process', function(tdb, file)
-		local rs = rowset.table_t
+		local rs = rowsets.table_t
 		prepare_rowsets()
 		assert(rs.name == 'table_t')
 		local pushes = {} -- {{names = {rowset_name -> true}, txn_id = n}, ...}
@@ -105,7 +105,7 @@ db:close()
 			tdb:close()
 		end)
 		push_rowset_changed_events = push0
-		rowset.table_t = nil
+		rowsets.table_t = nil
 	end)
 end
 
@@ -135,15 +135,15 @@ function test.prepare_table_rowsets()
 		add_fk('child', 'c1 c2', 'pair')
 	end)
 	with_db('prepare_table_rowsets', function(tdb)
-		assert(rawget(rowset, 'table_t') == nil)
-		assert(rawget(rowset, 'table_child') == nil)
+		assert(rawget(rowsets,'table_t') == nil)
+		assert(rawget(rowsets,'table_child') == nil)
 		rowset_attrs.table_t = {can_change_rows = false}
 		rowset_attrs.lookup_t = {allow = 'admin', pk = 'id'}
 		prepare_table_rowsets()
 		rowset_attrs.table_t = nil
 		rowset_attrs.lookup_t = nil
-		local rs = assert(rawget(rowset, 'table_t'))
-		local child_rs = assert(rawget(rowset, 'table_child'))
+		local rs = assert(rawget(rowsets,'table_t'))
+		local child_rs = assert(rawget(rowsets,'table_child'))
 		assert(rs.name == 'table_t' and rs.fields.secret.internal)
 		assert(rs.can_change_rows == false)
 		assert(child_rs.name == 'table_child' and child_rs.fields.t_id)
@@ -160,44 +160,44 @@ function test.prepare_table_rowsets()
 		assert(pair_param.lookup_rowset_name == 'table_pair')
 		assert(pair_param.client_filter == true)
 		assert(pair_param.auto_bind == false)
-		local terminal_params = load_in_txn(rowset.table_terminal, {}).params
+		local terminal_params = load_in_txn(rowsets.table_terminal, {}).params
 		assert(terminal_params.t_id.auto_bind == true)
 		assert(terminal_params.name.auto_bind == false)
 		local parent_ids = {} -- {tree row id -> parent id}
-		for _, row in ipairs(rowset.rowsets_tree:load{}.rows) do
+		for _, row in ipairs(rowsets.rowsets_tree:load{}.rows) do
 			parent_ids[row[1]] = row[2]
 		end
 		assert(parent_ids.table_child == null)
 		assert(parent_ids['table_t/table_child'] == nil)
 		assert(parent_ids['table_t/table_terminal'] == 'table_t')
-		local lookup = assert(rawget(rowset, 'lookup_t'))
+		local lookup = assert(rawget(rowsets,'lookup_t'))
 		assert(lookup.internal)
 		assert(lookup.allow == 'admin' and lookup.pk[1] == 'id')
 		assert(lookup:can_add_row{} == false)
 		assert(lookup:can_change_row{} == false)
 		assert(lookup:can_remove_row{} == false)
-		local terminal = rowset.lookup_terminal
+		local terminal = rowsets.lookup_terminal
 		terminal:prepare()
 		for _, f in ipairs(terminal.fields) do
 			assert(not f.lookup_rowset_name)
 			assert(not f.lookup_cols and not f.display_col)
 		end
-		assert(rowset.table_terminal.fields.t_id.lookup_rowset_name == 'lookup_t')
-		assert(rowset.table_terminal.fields.name.lookup_rowset_name == 'lookup_t')
+		assert(rowsets.table_terminal.fields.t_id.lookup_rowset_name == 'lookup_t')
+		assert(rowsets.table_terminal.fields.name.lookup_rowset_name == 'lookup_t')
 		prepare_table_rowsets()
-		assert(rowset.table_t == rs and rowset.table_child == child_rs)
+		assert(rowsets.table_t == rs and rowsets.table_child == child_rs)
 		local listed = {}
-		for _, row in ipairs(rowset.rowsets:load{}.rows) do
+		for _, row in ipairs(rowsets.rowsets:load{}.rows) do
 			listed[row[1]] = true
 		end
 		assert(listed.table_t and listed.table_child)
 		assert(not listed.lookup_t)
-		rowset.table_t = nil
-		rowset.table_child = nil
-		rowset.table_pair = nil
-		rowset.lookup_t = nil
-		rowset.table_terminal = nil
-		rowset.lookup_terminal = nil
+		rowsets.table_t = nil
+		rowsets.table_child = nil
+		rowsets.table_pair = nil
+		rowsets.lookup_t = nil
+		rowsets.table_terminal = nil
+		rowsets.lookup_terminal = nil
 	end, schema)
 end
 
@@ -235,7 +235,7 @@ function test.scan_param_settings()
 					:select('id, unit')
 			end,
 		})
-		local rs = rowset.unit_details
+		local rs = rowsets.unit_details
 		rs:prepare()
 		local res = load_in_txn(rs, {unit = 1}, {rows = true})
 		local param = res.params.unit
@@ -246,8 +246,8 @@ function test.scan_param_settings()
 		assert(param.type == 'number' and param.min == 1)
 		assert(param.max == 2^32-1)
 		assert(#res.rows == 1 and res.rows[1][1] == 1)
-		rowset.unit_details = nil
-		rowset.lookup_unit = nil
+		rowsets.unit_details = nil
+		rowsets.lookup_unit = nil
 	end, schema)
 end
 
@@ -280,7 +280,7 @@ function test.changed_rows_with_params()
 			end,
 			pk = 'id',
 		})
-		local rs = rowset.children
+		local rs = rowsets.children
 		rs:prepare()
 		local params = {t_id = 1}
 		local res = load_in_txn(rs, params)
@@ -337,8 +337,8 @@ function test.changed_rows_with_params()
 		assert(not res.reload and #res.rows == 0 and #res.removed_pks == 0)
 		assert(res.txn_id == null)
 
-		rowset.children = nil
-		rowset.lookup_t = nil
+		rowsets.children = nil
+		rowsets.lookup_t = nil
 	end, schema)
 end
 
@@ -380,10 +380,10 @@ function test.join_changed_rows()
 				return p:join(t):select'p.id player_id, team.name team_name'
 			end,
 		})
-		local rs = rowset.players
+		local rs = rowsets.players
 		rs:prepare()
-		rowset.pairs:prepare()
-		rowset.staffed:prepare()
+		rowsets.pairs:prepare()
+		rowsets.staffed:prepare()
 		local args = {team = 1}
 		local since = {since_txn_id = load_in_txn(rs, args).txn_id}
 		tdb:atomic('w', function()
@@ -396,14 +396,14 @@ function test.join_changed_rows()
 		local row = res.rows[1]
 		assert(row[1] == 3 and row[2] == 'c' and row[3] == 'red')
 		assert(res.removed_pks[1][1] == 2)
-		assert(rowset.pairs:exec_load_changed_rows({}, since).reload)
-		assert(rowset.staffed:exec_load_changed_rows({}, since).reload)
+		assert(rowsets.pairs:exec_load_changed_rows({}, since).reload)
+		assert(rowsets.staffed:exec_load_changed_rows({}, since).reload)
 		tdb:atomic('w', tdb.update, tdb, 'team', '{}', {id = 1, name = 'blue'})
 		res = rs:exec_load_changed_rows(args, since)
 		assert(res.reload and not res.rows and not res.removed_pks)
-		rowset.players = nil
-		rowset.pairs = nil
-		rowset.staffed = nil
+		rowsets.players = nil
+		rowsets.pairs = nil
+		rowsets.staffed = nil
 	end, schema)
 end
 
@@ -431,7 +431,7 @@ function test.join_save()
 					:select'p.id person_id, p.name, p.boss_id, b.id manager, b.name boss, p.id copy_id'
 			end,
 		})
-		local rs = rowset.people
+		local rs = rowsets.people
 		rs:prepare()
 		assert(rs.fields.boss.readonly and rs.fields.manager.readonly)
 		local function save(op, pk, vals)
@@ -456,7 +456,7 @@ function test.join_save()
 			assert(tdb:find('person', 'boss_id', 3) == 3)
 			assert(tdb:find('person', 'boss_id', 4) == 99)
 		end)
-		rowset.people = nil
+		rowsets.people = nil
 	end, schema)
 end
 
@@ -492,7 +492,7 @@ function test.join_row_options()
 					:select'l.id, l.invoice_id, l.name, i.closed, i.closed locked'
 			end,
 		})
-		local rs = rowset.lines
+		local rs = rowsets.lines
 		rs:prepare()
 		local rows = load_in_txn(rs, {}, {rows = true}).rows
 		assert(rows[1][5] == 1 and rows[2][5] == 0)
@@ -520,7 +520,7 @@ function test.join_row_options()
 			assert(tdb:find('line', 'invoice_id', 2) == 1)
 			assert(tdb:exists('line', 3))
 		end)
-		rowset.lines = nil
+		rowsets.lines = nil
 	end, schema)
 end
 
@@ -545,7 +545,7 @@ function test.single_table_row_options()
 				return db:scan('note', ''):select'id, closed, name'
 			end,
 		})
-		local rs = rowset.notes
+		local rs = rowsets.notes
 		rs:prepare()
 		local res = apply_changes_in_txn(rs, {rows = {
 			{type = 'update', pk = {id = 1}, values = {name = 'x'}},
@@ -561,7 +561,7 @@ function test.single_table_row_options()
 			assert(tdb:find('note', 'name', 1) == 'a')
 			assert(tdb:find('note', 'name', 2) == 'y')
 		end)
-		rowset.notes = nil
+		rowsets.notes = nil
 	end, schema)
 end
 
@@ -599,13 +599,13 @@ function test.filtered_rowset_rows_by_pk()
 			end,
 			pk = 'id',
 		})
-		local rs = rowset.docs
+		local rs = rowsets.docs
 		rs:prepare()
 		assert(load_row_in_txn(rs, {id = 1})[3] == 'a')
 		assert(load_row_in_txn(rs, {id = 2}) == nil)
 		local res = load_in_txn(rs, {})
 		assert(#res.col_vals[1] == 2 and res.can_load_changed_rows)
-		local doc_rs = rowset.doc
+		local doc_rs = rowsets.doc
 		doc_rs:prepare()
 		local doc_res = load_in_txn(doc_rs, {id = 1})
 		assert(#doc_res.col_vals[1] == 1 and doc_res.can_load_changed_rows)
@@ -632,8 +632,8 @@ function test.filtered_rowset_rows_by_pk()
 		assert(names[1] == 'a2' and not names[2] and not names[3])
 		assert(removed_ids[2] and removed_ids[3] and not removed_ids[1])
 
-		rowset.docs = nil
-		rowset.doc = nil
+		rowsets.docs = nil
+		rowsets.doc = nil
 	end, schema)
 end
 
@@ -660,7 +660,7 @@ function test.table_rowset_server_param()
 			tdb:insert('part', '{}', {id = 1, t_id = 1, name = 'a'})
 			tdb:insert('part', '{}', {id = 2, t_id = 2, name = 'b'})
 		end)
-		local rs = rowset.table_part
+		local rs = rowsets.table_part
 		rs:prepare()
 		local params = load_in_txn(rs, {}).params
 		assert(params.t_id.client_filter == false)
@@ -690,9 +690,9 @@ function test.table_rowset_server_param()
 		assert(ids(res.rows) == '2')
 		assert(#res.removed_pks == 1 and res.removed_pks[1][1] == 3)
 
-		rowset.table_part = nil
-		rowset.lookup_t = nil
-		rowset.table_t = nil
+		rowsets.table_part = nil
+		rowsets.lookup_t = nil
+		rowsets.table_t = nil
 	end, schema)
 end
 
@@ -718,17 +718,17 @@ function test.table_flags_internal_info()
 		rowset_attrs.table_grp_person = {allow_unfiltered = true}
 		prepare_table_rowsets()
 		rowset_attrs.table_grp_person = nil
-		local rs = rowset.table_grp
+		local rs = rowsets.table_grp
 		assert(rs.internal and rs.info == 'Groups text')
 		assert(rs.fields.secret.internal and not rs.fields.grp.internal)
 		assert(load_in_txn(rs, {}).info == 'Groups text')
-		assert(not rowset.table_person.internal)
-		assert(rowset.table_grp_person.internal)
-		assert(rowset.table_grp_person.label == 'Grp Person')
-		assert(rowset.table_grp_person.icon == 'users')
-		assert(rowset.table_grp_person.allow_unfiltered == true)
+		assert(not rowsets.table_person.internal)
+		assert(rowsets.table_grp_person.internal)
+		assert(rowsets.table_grp_person.label == 'Grp Person')
+		assert(rowsets.table_grp_person.icon == 'users')
+		assert(rowsets.table_grp_person.allow_unfiltered == true)
 		local listed = {} -- {rowset_name -> label}
-		for _, row in ipairs(rowset.rowsets:load{}.rows) do
+		for _, row in ipairs(rowsets.rowsets:load{}.rows) do
 			listed[row[1]] = row[2]
 		end
 		assert(listed.table_person == 'Person')
@@ -737,7 +737,7 @@ function test.table_flags_internal_info()
 		local names = {'table_grp', 'table_person', 'table_grp_person',
 			'lookup_grp', 'lookup_person'}
 		for _, name in ipairs(names) do
-			rowset[name] = nil
+			rowsets[name] = nil
 		end
 	end, schema)
 end
@@ -758,7 +758,7 @@ function test.file_fields_upload_and_paste()
 				return db:scan('doc', '', 'd'):select'd.id, d.f'
 			end,
 		})
-		local rs = rowset.docs
+		local rs = rowsets.docs
 		rs:prepare()
 		local function save_row(op, vals, pk)
 			local res = rs:exec_save({}, {changes = {rows = {
@@ -790,7 +790,7 @@ function test.file_fields_upload_and_paste()
 		with_db('file_fields_paste_destination', function(dst_db, dst_file)
 			dst_dir = mdbx_files_dir(dst_file)
 			scan_rowset('pasted_docs', {pk = 'id', scan = rs.scan})
-			local dst_rs = rowset.pasted_docs
+			local dst_rs = rowsets.pasted_docs
 			dst_rs:prepare()
 			local vals = {id = 1, f = {
 				name = 'a.txt', mime = 'text/plain', file_name = v1.file_name,
@@ -802,10 +802,10 @@ function test.file_fields_upload_and_paste()
 			local v = dst_db:atomic('r', dst_db.find, dst_db, 'doc', 'f', 1)
 			assert(load(dst_db:file_path(v.file_name)) == 'hello')
 			assert(not exists(tdb:file_path(v.file_name)))
-			rowset.pasted_docs = nil
+			rowsets.pasted_docs = nil
 		end, schema)
 		rm_rf(dst_dir)
-		rowset.docs = nil
+		rowsets.docs = nil
 	end, schema)
 	rm_rf(files_dir)
 end

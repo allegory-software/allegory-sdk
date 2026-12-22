@@ -98,7 +98,7 @@ end
 
 -- named call creation and invite tokens for signed-in users.
 
-action['call_create.json'] = function()
+action('call_create.json', function()
 	checkarg(method'POST')
 	check401(user() ~= nil and not user'anonymous', 'sign in required')
 	local name = checkarg(str_arg(post'name'))
@@ -110,7 +110,7 @@ action['call_create.json'] = function()
 			invite_token = call_db:must_find('call', 'invite_token', call_id),
 		}
 	end)
-end
+end)
 
 -- active peers and limits for signaling and reconnection.
 
@@ -424,7 +424,7 @@ local function remove_peer(call_db, call_id, call, peer, want_notify)
 	end
 end
 
-action.call_signal = function(call_id)
+action('call_signal', function(call_id)
 	-- signaling only from pages served by this site.
 
 	allow(headers'origin' == (config'base_url' or scheme()..'://'..host()),
@@ -703,4 +703,4 @@ action.call_signal = function(call_id)
 		end
 	end, 'call reader'))
 	assert(ts:wait())
-end
+end)

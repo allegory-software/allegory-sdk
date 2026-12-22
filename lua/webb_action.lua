@@ -11,9 +11,9 @@ MULTI-LANGUAGE ACTIONS & LINKS
 
 ACTIONS
 
-	action(name, args...) -> t|f          execute action as http response
+	run_action(name, args...) -> t|f      execute action as http response
 
-	function action.NAME(args) end        define a Lua action handler
+	action(name, fn|s)                    define an action (actions[name] = fn|s)
 
 CONFIG
 
@@ -41,7 +41,7 @@ It is assumed that action names are always in English even if they actually
 request a page in the default language which can configured to be different
 than English. Action name translation is done automatically provided that
 1) all links are passed through href(), 2) routing is done by calling
-action(unpack(args())) which calls find_action() and 3) action names are
+run_action(unpack(args())) which calls find_action() and 3) action names are
 translated in different languages with alias(). Using action aliases is
 the key to avoiding the appending of ?lang=xx to links. Aliases for the
 root action ('en') are also allowed in order to avoid the ?lang param.
@@ -253,7 +253,7 @@ local file_handlers = { -- {ext -> fn(filter, ext, file, ...)}
 
 local actions_ext = keys(file_handlers, true)
 
-local actions = {} --{action -> handler | s}
+actions = {} --{action -> handler | s}
 
 local function action_handler(action, ...)
 
@@ -299,7 +299,7 @@ local function action_handler(action, ...)
 				end
 			end
 		end
-		--`action` is only the first path segment; action() needs the
+		--`action` is only the first path segment; run_action() needs the
 		--mime type of the whole path to pick the 404 action for it.
 		ext = file_ext
 	end
@@ -334,7 +334,7 @@ local function set_action_headers(ext)
 	end
 end
 
-local function run_action(handler, ext, arg, ...)
+local function run_handler(handler, ext, arg, ...)
 	set_action_headers(ext)
 	if not handler then
 		return false
@@ -346,10 +346,14 @@ end
 
 function internal_action(action, ...)
 	local handler, ext, arg = action_handler(find_action(action, ...))
-	return run_action(handler, ext, arg, ...)
+	return run_handler(handler, ext, arg, ...)
 end
 
-setmetatable(actions, {__call = function(self, action, ...)
+function action(name, handler)
+	actions[name] = handler
+end
+
+function run_action(action, ...)
 	local handler, ext, arg = action_handler(find_action(action, ...))
 	if not handler then
 		local not_found_actions = {
@@ -364,8 +368,7 @@ setmetatable(actions, {__call = function(self, action, ...)
 			return false
 		end
 		local handler, ext, arg = action_handler(nf_action, ...)
-		return run_action(handler, ext, arg, action, ...)
+		return run_handler(handler, ext, arg, action, ...)
 	end
-	return run_action(handler, ext, arg, ...)
-end})
-action = actions
+	return run_handler(handler, ext, arg, ...)
+end

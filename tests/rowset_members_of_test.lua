@@ -69,13 +69,13 @@ local function with_db(name, f)
 			tdb:insert('grp_person', '{}', {grp = 2, person = 1})
 			tdb:insert('grp_person', '{}', {grp = 2, person = 3})
 		end)
-		local rs = rowset.table_grp
+		local rs = rowsets.table_grp
 		rs:prepare()
 		f(tdb, rs)
 	end, debug.traceback)
 	current_db = nil
-	rowset.table_grp = nil
-	rowset.lookup_person = nil
+	rowsets.table_grp = nil
+	rowsets.lookup_person = nil
 	if tdb.env then tdb:close() end
 	cleanup(file)
 	assert(ok, err)

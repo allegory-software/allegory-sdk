@@ -245,7 +245,7 @@ dynamic_rowset('^db_rows_(.+)$', function(tbl, name)
 end)
 
 --the keys and values of a table as stored, for an index table or a table
---without a schema. base tables with a schema are rowset.table_NAME.
+--without a schema. base tables with a schema are rowsets.table_NAME.
 virtual_rowset('db_rows_raw', function(rs)
 	rs.internal = true
 	rs.label = 'Raw rows'

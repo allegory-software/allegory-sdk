@@ -38,7 +38,7 @@ local function with_server(f)
 			listen = {{host = '*', addr = '127.0.0.1', port = PORT}},
 			gzip_cache_dir = cache,
 			respond = function(req)
-				checkfound(action(req.uri:sub(2)))
+				checkfound(run_action(req.uri:sub(2)))
 			end,
 		}
 		local client = http_client{owner = mainthread()}

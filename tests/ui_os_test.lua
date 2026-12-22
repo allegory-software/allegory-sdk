@@ -1,7 +1,7 @@
 require'cui_app'
 require'views_os'
 
-local rs = rowset.os_file
+local rs = rowsets.os_file
 rs:prepare()
 local dir = '/tmp/sdk_file_editor_'..uuid()
 mkdir(dir)

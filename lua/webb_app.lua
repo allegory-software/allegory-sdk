@@ -147,7 +147,7 @@ local function webb_app(...)
 	end
 
 	function app:respond(req)
-		checkfound(action(unpack(args())))
+		checkfound(run_action(unpack(args())))
 	end
 
 	function app:run_server()

@@ -25,7 +25,7 @@ function push_notifications_action(action_name, serialize_event, event_belongs_t
 		end
 	end
 
-	action[action_name] = function()
+	action(action_name, function()
 		setheader('cache-control', 'no-cache')
 		setconnectionclose()
 		setcompress(false)
@@ -69,5 +69,5 @@ function push_notifications_action(action_name, serialize_event, event_belongs_t
 			out(events)
 			out_flush()
 		end
-	end
+	end)
 end

@@ -22,7 +22,7 @@ local function with_server(f)
 			respond = function(req)
 				local t = {} -- {path_segment,...}
 				for s in req.uri:gmatch'[^/]+' do t[#t+1] = s end
-				checkfound(action(unpack(t)))
+				checkfound(run_action(unpack(t)))
 			end,
 		}
 		local client = http_client{owner = mainthread()}
@@ -35,9 +35,9 @@ local function with_server(f)
 end
 
 function test.function_action_gets_args()
-	action['fn_action'] = function(a, b)
+	action('fn_action', function(a, b)
 		out(_('<p>%s %s</p>', a, b))
-	end
+	end)
 	with_server(function(client)
 		local s = client:fetch(BASE..'fn_action/x/y')
 		assert(s == '<p>x y</p>', s)
@@ -45,7 +45,7 @@ function test.function_action_gets_args()
 end
 
 function test.string_action()
-	action['str_action.txt'] = 'plain text'
+	action('str_action.txt', 'plain text')
 	with_server(function(client)
 		local s = client:fetch(BASE..'str_action.txt')
 		assert(s == 'plain text', s)
@@ -103,14 +103,14 @@ function test.lua_action_file_gets_args()
 end
 
 function test.not_found_runs_404_action_with_original_action()
-	action['404.html'] = function(missing_action, a)
+	action('404.html', function(missing_action, a)
 		out(_('missing %s %s', missing_action, a))
-	end
+	end)
 	with_server(function(client)
 		local s = client:fetch(BASE..'no_such_page/q')
 		assert(s == 'missing no_such_page q', s)
 	end)
-	action['404.html'] = nil
+	action('404.html', nil)
 end
 
 function test.not_found_without_404_action()
