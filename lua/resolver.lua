@@ -534,7 +534,9 @@ local function schedule(rs, ns)
 			else
 				local qid = parse_qid(empty, buf, len)
 				local q = ns.queue[qid]
-				if q then
+				--a lost query already got 'timeout' and its thread may be gone:
+				--drop the late reply, keep the qid queued until reuse.
+				if q and not q.lost then
 					if clock() < q.expires then
 						ns.queue[qid] = nil
 						rs:dbgt(ns, q, 'DATA', len)
