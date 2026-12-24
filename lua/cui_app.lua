@@ -240,6 +240,7 @@ action('login.json', function()
 	checkarg(method'POST')
 	local email = checkarg(str_arg(post'email'))
 	local code = checkarg(str_arg(post'code'))
+	wait(0.5) --slow down code guessing.
 	login{type = 'code', email = email, code = code}
 	return user_json()
 end)

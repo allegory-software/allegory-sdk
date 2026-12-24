@@ -42,7 +42,7 @@ CONFIG
 	auth_code_lifetime  600       one-time auth code lifetime (seconds)
 	auth_code_maxtry    5         max failed attempts before code is invalidated
 	auth_code_cooldown  30        auth code min resend interval in seconds
-	noreply_email                 from address of the auth code email
+	noreply_email                 auth code email from: 'addr' | 'Name <addr>'
 	env                           'dev' makes the auth code email optional
 	session_lifetime    2 years   session lifetime in seconds
 	auth_nopass_ip                allow auth without a password from IP (for dev env)
@@ -99,7 +99,7 @@ end
 --create/update/load user --------------------------------------------------------
 
 function email_is_valid(s)
-	return #s >= 1 and #s <= 200
+	return #s <= 200 and s:find'^[^@%s]+@[^@%s]+%.[^@%s]+$' ~= nil
 end
 function phone_is_valid(s)
 	return #s >= 1 and #s <=  15
@@ -116,7 +116,7 @@ end
 
 local function check_field(NAME, is_valid, u)
 	if not (u and u[NAME] ~= nil) then return end
-	checkarg(is_valid(u[NAME]), NAME)
+	checkarg(is_valid(u[NAME]), 'Invalid %s', NAME)
 end
 local function check_fields(u)
 	check_field('email', email_is_valid, u)
@@ -335,14 +335,19 @@ end
 
 local function send_auth_code_email(email, code)
 	local minutes = floor(config('auth_code_lifetime', 10 * 60) / 60)
+	local from = assertf(config'noreply_email', 'noreply_email not configured')
+	--mail clients show the name in `Name <addr>`, or the addr's local part.
+	if not from:find'<' then
+		from = _('%s <%s>', hostname(), from)
+	end
 	sendmail{
-		from = assertf(config'noreply_email', 'noreply_email not configured'),
+		from = from,
 		to = email,
 		subject = S('auth_code_email_subject',
-			'Your authentication code is %s', code),
+			'Your %s authentication code is %s', hostname(), code),
 		text = S('auth_code_email_body',
-			'Your authentication code is %s.\n\nIt expires in %d minutes.\n',
-			code, minutes),
+			'Your %s authentication code is %s.\n\nIt expires in %d minutes.\n',
+			hostname(), code, minutes),
 	}
 end
 

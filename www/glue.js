@@ -2234,7 +2234,10 @@ function ajax(req) {
 			return S('error_http', '{error}', {
 				status: status,
 				status_message: status_message,
-				error: (isobj(content) ? content.error : content) || status_message,
+				error: (isobj(content) ? content.error : content)
+					|| status_message
+					|| S('error_server',
+						'Something went wrong. Please try again later.'),
 			})
 		} else if (type == 'network') {
 			return S('error_network', 'Network error')

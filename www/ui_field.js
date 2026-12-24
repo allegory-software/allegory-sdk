@@ -1428,7 +1428,7 @@ let email = {w: 12, icon: 'mail'}
 field_types.email = email
 
 email.validator_email = {
-	validate : (e, v) => v.includes('@'),
+	validate : (e, v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v),
 	error    : (e, v) => S('validation_error_email', 'Not a valid email.'),
 	rule     : (e) => S('validation_rule_email', 'Email must be valid.'),
 }

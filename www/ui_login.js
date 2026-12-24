@@ -9,14 +9,17 @@ ui.login_window = function() {
 	let s = ui.state('login')
 	if (!s.free) {
 		s.request = null // session, code, sign-in or sign-out request or null
+		s.request_kind = null // 'code'|'signin'|'user'
 		s.load_error = null // session request error text or null
+		s.email_field = ui.create_field({type: 'email', not_null: true})
 		ui.on_free('login', function(s) {
 			if (s.request) s.request.abort()
 		})
 	}
 	s.email ??= null // submitted email or null before requesting a code
-	s.email_text ??= null // typed email text or null
+	s.email_error ??= false // show email validation error after Continue
 	s.code ??= null // typed sign-in code or null
+	s.pending ??= false // pending view was built in the last frame
 
 	// page rendered without a user: ask the server for the session.
 	if (!window.user && !s.request && !s.load_error)
@@ -34,6 +37,15 @@ ui.login_window = function() {
 	if (has_inputs && !s.has_inputs)
 		ui.focus_first('login')
 	s.has_inputs = has_inputs
+
+	// the pending view hides the input, which drops its focus: move focus
+	// to the button or input that is visible after the switch.
+	let pending = !!s.request // code or sign-in request pending
+		&& (s.request_kind == 'code' || s.request_kind == 'signin')
+	if (pending != s.pending)
+		ui.focus(pending ? 'login_cancel_button'
+			: s.email ? 'login_code' : 'login_email')
+	s.pending = pending
 
 	if (window.user && user.signed_in)
 		return true
@@ -63,60 +75,91 @@ ui.login_window = function() {
 
 				ui.text('', s.load_error || 'Loading session...', 0, 'c', 't')
 
-			} else if (!s.email) {
-
-				ui.pb(ui.sp())
-				ui.text('', 'Email', 0, '[', 't')
-				s.email_text = ui.input('login_email', s.email_text)
-				ui.color('label')
-				ui.pt(ui.sp())
-				ui.pb(ui.sp2())
-				ui.text_wrapped('login_hint',
-					"Same for new and returning users: we'll find your "+
-					"account or create one.", 0, '[', 't')
-				ui.mt(ui.sp2())
-				ui.default_button('login_send_button')
-				if (ui.primary_button('login_send_button', 'mail-fast',
-					'Continue', 1, 's') && !s.request)
-					s.request = post('/gen_auth_code.json',
-						{email: s.email_text},
-						function(t) {
-							s.request = null
-							s.email = t.email
-							s.code = null
-							if (t.code) console.log('Sign-in code:', t.code)
-							ui.focus('login_code')
-							ui.animate()
-						},
-						function(e, type) {
-							if (type == 'abort') return
-							s.request = null
-							alert(e)
-						}
-					)
-
 			} else {
 
-				ui.pb(ui.sp())
-				ui.text('', 'Enter the 6-digit code', 0, '[', 't')
-				s.code = ui.input('login_code', s.code, null, 0)
-				ui.mt(ui.sp2())
-				ui.default_button('login_signin_button')
-				if (ui.primary_button('login_signin_button', 'key',
-					'Sign in', 1, 's') && !s.request)
-					s.request = post('/login.json',
-						{email: s.email, code: s.code},
-						function(new_user) {
-							s.request = null
-							s.email = null
-							ui.switch_user(new_user)
-						},
-						function(e, type) {
-							if (type == 'abort') return
-							s.request = null
-							alert(e)
+				// the hidden stack keeps its size, so the window keeps its size
+				// and the cancel button lands where the submit button was.
+				ui.stack('', 0, 's', 's')
+					ui.stack('', 0, 's', 's', pending)
+						ui.v(0, 0, 's', 't')
+						if (!s.email) {
+							ui.pb(ui.sp())
+							ui.text('', 'Email', 0, '[', 't')
+							ui.input('login_email', undefined, s.email_field)
+							if (s.email_error)
+								ui.error_label('login_email', null, 0, '[', 't')
+							ui.color('label')
+							ui.pt(ui.sp())
+							ui.pb(ui.sp2())
+							ui.text_wrapped('login_hint',
+								"Same for new and returning users: we'll find "+
+								"your account or create one.", 0, '[', 't')
+						} else {
+							ui.pb(ui.sp())
+							ui.text('', 'Enter the 6-digit code', 0, '[', 't')
+							s.code = ui.input('login_code', s.code, null, 0)
 						}
-					)
+						ui.end_v()
+					ui.end_stack()
+					ui.stack('', 0, 's', 's', !pending)
+						ui.text('', s.email ? 'Signing you in...'
+							: 'Signing you up...', 0, 'c', 'c')
+					ui.end_stack()
+				ui.end_stack()
+
+				ui.mt(ui.sp2())
+				if (pending) {
+					ui.cancel_button('login_cancel_button')
+					if (ui.button('login_cancel_button', 'x', 'Cancel', 1, 's')) {
+						s.request.abort()
+						s.request = null
+					}
+				} else if (!s.email) {
+					ui.default_button('login_send_button')
+					if (ui.primary_button('login_send_button', 'mail-fast',
+						'Continue', 1, 's')) {
+						let email = ui.value('login_email') // undefined: invalid
+						if (email == null) {
+							s.email_error = true
+						} else {
+							s.request_kind = 'code'
+							s.request = post('/gen_auth_code.json',
+								{email: email},
+								function(t) {
+									s.request = null
+									s.email = t.email
+									s.code = null
+									if (t.code) console.log('Sign-in code:', t.code)
+									ui.animate()
+								},
+								function(e, type) {
+									if (type == 'abort') return
+									s.request = null
+									alert(e)
+								}
+							)
+						}
+					}
+				} else {
+					ui.default_button('login_signin_button')
+					if (ui.primary_button('login_signin_button', 'key',
+						'Sign in', 1, 's')) {
+						s.request_kind = 'signin'
+						s.request = post('/login.json',
+							{email: s.email, code: s.code},
+							function(new_user) {
+								s.request = null
+								s.email = null
+								ui.switch_user(new_user)
+							},
+							function(e, type) {
+								if (type == 'abort') return
+								s.request = null
+								alert(e)
+							}
+						)
+					}
+				}
 
 			}
 
@@ -146,6 +189,7 @@ ui.switch_user = function(new_user) {
 function post_user(url, data) {
 	let s = ui.state('login')
 	if (s.request) return
+	s.request_kind = 'user'
 	s.request = post(url, data, function(new_user) {
 		s.request = null
 		ui.switch_user(new_user)
