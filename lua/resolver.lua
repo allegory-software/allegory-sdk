@@ -584,6 +584,8 @@ function resolver(opt)
 		ns.scheduler = thread(function()
 			schedule(rs, ns)
 		end, _('resolver scheduler %d: %s', i, addr))
+		--the scheduler lives as long as rs, not the thread calling resolver().
+		ns.scheduler:setowner(rs)
 		rs.nst[i] = ns
 		ns.i = i
 		rs:dbg(ns, nil, 'NS', addr)
