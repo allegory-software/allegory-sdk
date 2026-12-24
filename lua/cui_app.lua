@@ -301,6 +301,7 @@ local function main_action(vars)
 	out((([[
 <html lang={{lang}} country={{country}} theme="{{theme}}"><head>
 	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="darkreader-lock">
 	<title>{{title}}</title>
 	<link rel="icon" href="{{favicon_href}}">

@@ -254,6 +254,8 @@ FILES
 	- files can be viewed and processed with external tools directly.
 	- files get efficient remote incremental backups via rsync --dest-dir.
 	- files are saved outside txn which keeps write txns short.
+	- files get ACID: each saved file gets a unique name and unreachable files
+	  are only deleted when no txn can reach them.
 
 STATE
 

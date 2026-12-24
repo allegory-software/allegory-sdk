@@ -1000,6 +1000,7 @@ MOUSE BUTTONS STATE
 	ui.clickup         left button released this frame
 	ui.dblclick        active pointer double-clicked
 	ui.tripleclick     active pointer triple-clicked
+	ui.click_count     click count for the active pointer's latest primary press
 	ui.local_pointer   default pointer that tracks the local mouse and keyboard
 	ui.mx0, ui.my0     mouse position at the start of the drag
 
@@ -1069,6 +1070,7 @@ ui.add_pointer = function() {
 	p.mx = null
 	p.my = null
 	p.pressed = false
+	p.click_count = 0 // browser click count for the latest primary press
 	p.key_state = set() // keys held down by this pointer's user
 	reset_pointer_state(p)
 
@@ -1100,6 +1102,7 @@ ui.add_pointer = function() {
 		ui.clickup    = p.clickup
 		ui.dblclick   = p.dblclick
 		ui.tripleclick = p.tripleclick
+		ui.click_count = p.click_count
 		ui.wheel_dy   = p.wheel_dy
 		ui.trackpad   = p.trackpad
 
@@ -1139,6 +1142,7 @@ screen.addEventListener('pointerdown', function(ev) {
 	if (ev.button == 0) {
 		ui.local_pointer.click = true
 		ui.local_pointer.pressed = true
+		ui.local_pointer.click_count = 0
 		if (ev.target == canvas)
 			canvas.setPointerCapture(ev.pointerId)
 	} else if (ev.button == 2) {
@@ -1146,6 +1150,13 @@ screen.addEventListener('pointerdown', function(ev) {
 	}
 	ui.local_pointer.activate()
 	animate()
+})
+
+screen.addEventListener('mousedown', function(ev) {
+	if (ev.button == 0 && ui.local_pointer.pressed) {
+		ui.local_pointer.click_count = ev.detail
+		ui.local_pointer.activate()
+	}
 })
 
 screen.addEventListener('contextmenu', function(ev) {
@@ -9343,7 +9354,7 @@ function list_update(id, s) {
 	s.focused_item_changed = focused_item0 !== focused_item
 		? focused_item_changed : false
 	s.focused_item = focused_item
-	let has_enter = value != null && ui.focused(id)
+	let has_enter = (is_multi || value != null) && ui.focused(id)
 		&& ui.keydown('enter')
 	s.picked = !is_multi && value_changed == 'click' || !!has_enter
 	if (has_enter)

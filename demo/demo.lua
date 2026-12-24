@@ -30,6 +30,7 @@ require'views_mm'
 require'webb_call'
 require'views_cpm'
 require'views_pm'
+require'views_shopper'
 
 do
 	local test_actions = {

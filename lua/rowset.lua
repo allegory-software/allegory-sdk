@@ -643,16 +643,6 @@ function virtual_rowset(name, init, ...)
 		return fn(...)
 	end
 
-	--apply_changes() calls this after insert_row() and update_row(), in the
-	--row's txn, to save the computed fields that have a value in vals.
-	function rs:save_computed_fields(pk, vals, old_vals)
-		for _, f in ipairs(rs.fields) do
-			if f.save and vals[f.name] ~= nil then
-				f.save(rs, pk, vals, old_vals)
-			end
-		end
-	end
-
 	local repl = repl
 
 	--the sorted names of the params that leave the rowset without rows for
@@ -966,14 +956,24 @@ function virtual_rowset(name, init, ...)
 		end
 	end
 
+	--apply_changes() calls this after insert_row() and update_row(), in the
+	--row's txn, to save the computed fields that have a value in vals.
+	local function save_computed_fields(pk, vals, old_vals)
+		for _, f in ipairs(rs.fields) do
+			if f.save and vals[f.name] ~= nil then
+				f.save(rs, pk, vals, old_vals)
+			end
+		end
+	end
+
 	local function insert_row(self, pk, vals)
 		rs.insert_row(self, vals)
-		rs:save_computed_fields(pk, vals, empty)
+		save_computed_fields(pk, vals, empty)
 	end
 
 	local function update_row(self, pk, vals, old_vals)
 		if rs.update_row(self, pk, vals, old_vals) == false then return end
-		rs:save_computed_fields(pk, vals, old_vals)
+		save_computed_fields(pk, vals, old_vals)
 	end
 
 	function rs:apply_changes(changes, param_vals, file_errors)

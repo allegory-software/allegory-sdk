@@ -370,7 +370,7 @@ ui.widget('code_edit_text', {
 						round(max((scol2 - scol1) * char_w, tail_width)),
 						line_h)
 				}
-				if (scol2 != null) {
+			if (scol2 > 0) {
 					let scol1 = 0
 					cx.fillRect(
 						x0 + scol1,
@@ -589,28 +589,38 @@ function code_edit_view(id, opt, s) {
 
 	// word jump --------------------------------------------------------------
 
-	function is_word_char(cp) {
-		if (cp >= 48 && cp <= 57) return true // 0–9
-		if (cp >= 65 && cp <= 90) return true // A–Z
-		if (cp >= 97 && cp <= 122) return true // a–z
+	function is_word_char(s, i) {
+		let cp = s.charCodeAt(i)
+		if (cp >= 48 && cp <= 57) return true // 0-9
+		if (cp >= 65 && cp <= 90) return true // A-Z
+		if (cp >= 97 && cp <= 122) return true // a-z
 		return cp == 95 || cp == 36 // '_' or '$'
 	}
 
-	function next_token(cursor) {
-		let i = cursor.char
-		let s = lines[cursor.line]
+	function word_start(s, i) {
+		while (i > 0 && is_word_char(s, i-1)) i--
+		return i
+	}
+
+	function word_end(s, i) {
 		let n = s.length
-		while (i < n &&  is_word_char(s.charCodeAt(i))) i++ // goto end of current word
-		while (i < n && !is_word_char(s.charCodeAt(i))) i++ // skip non-words
+		while (i < n && is_word_char(s, i)) i++
+		return i
+	}
+
+	function next_token(cursor) {
+		let s = lines[cursor.line]
+		let i = word_end(s, cursor.char)
+		let n = s.length
+		while (i < n && !is_word_char(s, i)) i++ // skip non-words
 		return i
 	}
 
 	function prev_token(cursor) {
 		let i = cursor.char
 		let s = lines[cursor.line]
-		while (i && !is_word_char(s.charCodeAt(i-1))) i-- // skip non-words
-		while (i &&  is_word_char(s.charCodeAt(i-1))) i-- // goto beginning of current word
-		return i
+		while (i && !is_word_char(s, i-1)) i-- // skip non-words
+		return word_start(s, i)
 	}
 
 	// bookmarks --------------------------------------------------------------
@@ -907,6 +917,10 @@ function code_edit_view(id, opt, s) {
 		assert(!cursor.block)
 		undo_push_cursor()
 		find_landed = false
+		if (line >= lines.length) {
+			line = lines.length-1
+			char = lines[line].length
+		}
 		cursor.line = line
 		cursor.char = clamp(char, 0, lines[line].length)
 		if (!keep_want_col)
@@ -1397,9 +1411,27 @@ function code_edit_view(id, opt, s) {
 			hit_line = floor((ui.my - y) / line_h)
 			hit_line = clamp(hit_line, 0, lines.length-1)
 			let line_s = lines[hit_line]
-			let hit_col = floor((ui.mx - x + char_w / 2) / char_w)
-			let hit_char = col_to_char(hit_col, line_s, tab_width)
-			if (cs.dragging) {
+			let ctrl = ui.keypressed('ctrl')
+			let multi_press = ui.click_count == 2 || ui.click_count == 3
+			if (ui.tripleclick && !ctrl) { // select line
+				undo_group = 'drag'
+				set_block_mode(false)
+				set_cursor(hit_line+1, 0, null, false, hit_line, 0)
+			} else if (ui.dblclick && !ctrl) {
+				undo_group = 'drag'
+				let col = floor((ui.mx - x) / char_w)
+				let char = col_to_char(col, line_s, tab_width)
+				// The nearest caret can be past the pointer inside an indent tab.
+				if (is_word_char(line_s, char)
+						&& char_to_col(char, line_s, tab_width) <= col) {
+					let start_char = word_start(line_s, char)
+					let end_char = word_end(line_s, char+1)
+					set_block_mode(false)
+					set_cursor(hit_line, end_char, null, false, hit_line, start_char)
+				}
+			} else if (cs.dragging && (!multi_press || ctrl)) {
+				let hit_col = floor((ui.mx - x + char_w / 2) / char_w)
+				let hit_char = col_to_char(hit_col, line_s, tab_width)
 				undo_group = cs.drag || cs.drop ? 'drag' : 'ignore'
 				if (ui.keypressed('ctrl')) {
 					set_block_mode(true)
