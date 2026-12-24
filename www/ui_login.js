@@ -12,13 +12,22 @@ ui.login_window = function() {
 		s.request_kind = null // 'code'|'signin'|'user'
 		s.load_error = null // session request error text or null
 		s.email_field = ui.create_field({type: 'email', not_null: true})
+		s.code_field = ui.create_field({
+			label: 'Code', not_null: true, min_len: 6, max_len: 6,
+			validator_digits: {
+				validate: (e, v) => /^[0-9]*$/.test(v),
+				error: (e, v) => 'Code must be digits only',
+				rule: (e) => 'Code must be digits only',
+			},
+		})
 		ui.on_free('login', function(s) {
 			if (s.request) s.request.abort()
 		})
 	}
 	s.email ??= null // submitted email or null before requesting a code
 	s.email_error ??= false // show email validation error after Continue
-	s.code ??= null // typed sign-in code or null
+	s.code ??= null // typed sign-in code, null before typing, undefined if invalid
+	s.code_error ??= false // show code validation error after Sign in
 	s.pending ??= false // pending view was built in the last frame
 
 	// page rendered without a user: ask the server for the session.
@@ -86,8 +95,9 @@ ui.login_window = function() {
 							ui.pb(ui.sp())
 							ui.text('', 'Email', 0, '[', 't')
 							ui.input('login_email', undefined, s.email_field)
-							if (s.email_error)
-								ui.error_label('login_email', null, 0, '[', 't')
+							// always built: an empty label keeps its line height.
+							ui.error_label('login_email', null, 0, '[', 't',
+								s.email_error ? undefined : [])
 							ui.color('label')
 							ui.pt(ui.sp())
 							ui.pb(ui.sp2())
@@ -97,7 +107,10 @@ ui.login_window = function() {
 						} else {
 							ui.pb(ui.sp())
 							ui.text('', 'Enter the 6-digit code', 0, '[', 't')
-							s.code = ui.input('login_code', s.code, null, 0)
+							s.code = ui.input('login_code', s.code, s.code_field, 0)
+							ui.error_label('login_code', null, 0, '[', 't',
+								s.code_error || ui.input_value('login_code') != null
+									? undefined : [])
 						}
 						ui.end_v()
 					ui.end_stack()
@@ -129,6 +142,7 @@ ui.login_window = function() {
 									s.request = null
 									s.email = t.email
 									s.code = null
+									s.code_error = false
 									if (t.code) console.log('Sign-in code:', t.code)
 									ui.animate()
 								},
@@ -144,20 +158,25 @@ ui.login_window = function() {
 					ui.default_button('login_signin_button')
 					if (ui.primary_button('login_signin_button', 'key',
 						'Sign in', 1, 's')) {
-						s.request_kind = 'signin'
-						s.request = post('/login.json',
-							{email: s.email, code: s.code},
-							function(new_user) {
-								s.request = null
-								s.email = null
-								ui.switch_user(new_user)
-							},
-							function(e, type) {
-								if (type == 'abort') return
-								s.request = null
-								alert(e)
-							}
-						)
+						let code = ui.value('login_code') // undefined: invalid
+						if (code == null) {
+							s.code_error = true
+						} else {
+							s.request_kind = 'signin'
+							s.request = post('/login.json',
+								{email: s.email, code: code},
+								function(new_user) {
+									s.request = null
+									s.email = null
+									ui.switch_user(new_user)
+								},
+								function(e, type) {
+									if (type == 'abort') return
+									s.request = null
+									alert(e)
+								}
+							)
+						}
 					}
 				}
 
